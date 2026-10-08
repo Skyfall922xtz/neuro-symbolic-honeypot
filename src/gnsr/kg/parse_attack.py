@@ -295,3 +295,27 @@ def parse_default_bundle() -> dict:
     if not path.exists():
         raise FileNotFoundError(f"{path} not found -- run scripts/01_fetch_attack.py first")
     return parse_bundle(load_bundle(path))
+
+
+def technique_embedding_texts(path: Path | None = None) -> list[dict]:
+    """Active techniques with FULL description text, for the semantic layer (1.3).
+
+    `attack_entities.json` truncates descriptions to keep the committed artifact
+    small, so the embedding builder reads the raw bundle instead.
+    """
+    path = path or (RAW_DIR / config.ATTACK_BUNDLE_FILENAME)
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found -- run scripts/01_fetch_attack.py first")
+    bundle = load_bundle(path)
+    out: list[dict] = []
+    for obj in bundle.get("objects", []):
+        if obj.get("type") != "attack-pattern" or not _is_active(obj):
+            continue
+        attack_id = _attack_id(obj)
+        if not attack_id:
+            continue
+        name = obj.get("name") or ""
+        desc = (obj.get("description") or "").strip()
+        out.append({"attack_id": attack_id, "name": name, "text": f"{name}. {desc}".strip()})
+    out.sort(key=lambda r: r["attack_id"])
+    return out

@@ -3,13 +3,13 @@
 Authoritative spec: `Neuro-symbolic honeypot project scope.md` (Rough/Fuzzy, 4 configs).
 Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluation.**
 
-## Phase 1 — Knowledge graph (Oct, W1–3)
+## Phase 1 — Knowledge graph (Oct, W1–3) — ✅ COMPLETE
 
-- [x] **1.1** Parse MITRE ATT&CK STIX 2.1 *(done — gate 29/29)*
-- [x] **1.2** Load into Neo4j (Docker) + Cypher queries *(done — gate 14/14)*
-- [ ] **1.3** Semantic search via Ollama embeddings (`bge-m3` / `nomic-embed-text`)
+- [x] **1.1** Parse MITRE ATT&CK STIX 2.1 *(gate 29/29)*
+- [x] **1.2** Load into Neo4j (Docker) + Cypher queries *(gate 14/14)*
+- [x] **1.3** Semantic search via Ollama embeddings `bge-m3` *(gate 15/15)*
 - [x] **1.4** *(NEW)* Labeled behaviour dataset from Atomic Red Team
-      *(done — 1,878 records / 344 techniques, gate 14/14)*
+      *(1,878 records / 344 techniques, gate 14/14)*
 
 ## Phase 2 — Granular reasoning layer (W4–5)
 

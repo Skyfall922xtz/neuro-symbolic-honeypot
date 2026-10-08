@@ -12,13 +12,14 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 
 | Phase | Window | State |
 |---|---|---|
-| 1 — Knowledge graph | Oct (W1–3) | 🚧 1.1 ✅ · 1.2 ✅ · 1.4 ✅ · 1.3 next |
-| 2 — Granular layer | W4–5 | ⏳ |
+| 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
+| 2 — Granular layer | W4–5 | ⏳ next |
 | 3 — Reasoning engine | W6–7 | ⏳ |
 | 4 — Evaluation | W8–10 | ⏳ |
 
-**Done so far:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph loaded
-(1,813 nodes / 14,157 rels) · Atomic Red Team dataset built (1,878 records, 344 techniques).
+**Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
+(1,813 nodes / 14,157 rels) · semantic index over 697 techniques (bge-m3, 1024-d) ·
+Atomic Red Team dataset (1,878 records / 344 techniques, frozen train/test split).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 
@@ -40,10 +41,24 @@ docs/design/    roadmap + decision log
 PY="C:/Users/asus/.workbuddy-ai/binaries/python/envs/default/Scripts/python.exe"
 "$PY" -m pip install -r requirements.txt
 
-# Task 1.1 — fetch the pinned ATT&CK STIX bundle, then parse it
-"$PY" scripts/01_fetch_attack.py
-"$PY" scripts/02_parse_attack.py
-"$PY" scripts/03_verify_task_1_1.py     # verification gate
+# --- Phase 1 pipeline (each step has a pass/fail gate) ---
+"$PY" scripts/01_fetch_attack.py          # download pinned ATT&CK STIX 2.1 bundle
+"$PY" scripts/02_parse_attack.py          # parse -> data/processed/*.json
+"$PY" scripts/03_verify_task_1_1.py       # gate 1.1
+
+docker compose -f docker/docker-compose.neo4j.yml up -d
+"$PY" scripts/04_load_graph.py            # load into Neo4j
+"$PY" scripts/05_run_queries.py           # named Cypher queries
+"$PY" scripts/06_verify_task_1_2.py       # gate 1.2
+
+"$PY" scripts/07_build_behavior_dataset.py  # Atomic Red Team -> behaviour CSV
+"$PY" scripts/08_verify_task_1_4.py         # gate 1.4
+
+"$PY" scripts/09_build_embeddings.py      # bge-m3 semantic index
+"$PY" scripts/10_semantic_search.py "dump credentials from memory"
+"$PY" scripts/11_verify_task_1_3.py       # gate 1.3
+
+"$PY" -m pytest tests/ -q                 # full suite
 ```
 
 ## Conventions
