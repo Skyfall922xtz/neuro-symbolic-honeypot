@@ -13,17 +13,17 @@
       "arg_count_bucket"
     ],
     "n_attrs": 9,
-    "granules": 815,
-    "gamma": "619/1878",
-    "pct_certain": 0.32960596379126733,
-    "certain": 619,
-    "ambiguous": 1259
+    "granules": 830,
+    "gamma": "213/626",
+    "pct_certain": 0.3402555910543131,
+    "certain": 639,
+    "ambiguous": 1239
   },
   "ranking": [
     {
       "attribute": "binary_family",
-      "gamma_loss": "419/1878",
-      "gamma_loss_float": 0.22310969116080936
+      "gamma_loss": "439/1878",
+      "gamma_loss_float": 0.23375931842385517
     },
     {
       "attribute": "arg_count_bucket",
@@ -31,39 +31,39 @@
       "gamma_loss_float": 0.12406815761448349
     },
     {
-      "attribute": "elevation_required",
-      "gamma_loss": "33/313",
-      "gamma_loss_float": 0.10543130990415335
-    },
-    {
       "attribute": "executor",
-      "gamma_loss": "33/313",
-      "gamma_loss_float": 0.10543130990415335
+      "gamma_loss": "199/1878",
+      "gamma_loss_float": 0.10596379126730564
     },
     {
       "attribute": "command_length_bucket",
-      "gamma_loss": "32/313",
-      "gamma_loss_float": 0.10223642172523961
+      "gamma_loss": "193/1878",
+      "gamma_loss_float": 0.1027689030883919
+    },
+    {
+      "attribute": "elevation_required",
+      "gamma_loss": "185/1878",
+      "gamma_loss_float": 0.09850905218317359
     },
     {
       "attribute": "has_path",
-      "gamma_loss": "53/626",
-      "gamma_loss_float": 0.08466453674121406
+      "gamma_loss": "82/939",
+      "gamma_loss_float": 0.08732694355697551
     },
     {
       "attribute": "has_network",
-      "gamma_loss": "71/939",
-      "gamma_loss_float": 0.07561235356762513
+      "gamma_loss": "74/939",
+      "gamma_loss_float": 0.07880724174653887
     },
     {
       "attribute": "has_pipe_or_redirect",
-      "gamma_loss": "68/939",
-      "gamma_loss_float": 0.0724174653887114
+      "gamma_loss": "67/939",
+      "gamma_loss_float": 0.07135250266240682
     },
     {
       "attribute": "platform_group",
-      "gamma_loss": "59/939",
-      "gamma_loss_float": 0.06283280085197018
+      "gamma_loss": "61/939",
+      "gamma_loss_float": 0.06496272630457935
     }
   ],
   "approximate_reducts": {
@@ -245,8 +245,8 @@
       ],
       "gamma": "1/1878",
       "gamma_float": 0.0005324813631522897,
-      "gamma_loss": "103/313",
-      "gamma_loss_float": 0.329073482428115
+      "gamma_loss": "319/939",
+      "gamma_loss_float": 0.3397231096911608
     },
     {
       "size": 2,
@@ -254,35 +254,35 @@
         "binary_family",
         "platform_group"
       ],
-      "gamma": "4/939",
-      "gamma_float": 0.004259850905218318,
-      "gamma_loss": "611/1878",
-      "gamma_loss_float": 0.325346112886049
+      "gamma": "7/1878",
+      "gamma_float": 0.003727369542066028,
+      "gamma_loss": "316/939",
+      "gamma_loss_float": 0.3365282215122471
     },
     {
       "size": 3,
       "attrs": [
         "arg_count_bucket",
         "binary_family",
-        "platform_group"
+        "executor"
       ],
-      "gamma": "49/1878",
-      "gamma_float": 0.026091586794462194,
-      "gamma_loss": "95/313",
-      "gamma_loss_float": 0.3035143769968051
+      "gamma": "47/1878",
+      "gamma_float": 0.025026624068157616,
+      "gamma_loss": "296/939",
+      "gamma_loss_float": 0.3152289669861555
     },
     {
       "size": 4,
       "attrs": [
         "arg_count_bucket",
         "binary_family",
-        "elevation_required",
-        "executor"
+        "executor",
+        "platform_group"
       ],
-      "gamma": "101/1878",
-      "gamma_float": 0.05378061767838126,
-      "gamma_loss": "259/939",
-      "gamma_loss_float": 0.27582534611288606
+      "gamma": "107/1878",
+      "gamma_float": 0.056975505857294995,
+      "gamma_loss": "266/939",
+      "gamma_loss_float": 0.2832800851970181
     },
     {
       "size": 5,
@@ -293,10 +293,10 @@
         "elevation_required",
         "executor"
       ],
-      "gamma": "91/939",
-      "gamma_float": 0.09691160809371673,
-      "gamma_loss": "437/1878",
-      "gamma_loss_float": 0.2326943556975506
+      "gamma": "61/626",
+      "gamma_float": 0.09744408945686901,
+      "gamma_loss": "76/313",
+      "gamma_loss_float": 0.24281150159744408
     },
     {
       "size": 6,
@@ -308,10 +308,10 @@
         "executor",
         "has_network"
       ],
-      "gamma": "289/1878",
-      "gamma_float": 0.1538871139510117,
-      "gamma_loss": "55/313",
-      "gamma_loss_float": 0.1757188498402556
+      "gamma": "145/939",
+      "gamma_float": 0.154419595314164,
+      "gamma_loss": "349/1878",
+      "gamma_loss_float": 0.18583599574014908
     },
     {
       "size": 7,
@@ -324,10 +324,10 @@
         "has_network",
         "has_path"
       ],
-      "gamma": "391/1878",
-      "gamma_float": 0.20820021299254526,
-      "gamma_loss": "38/313",
-      "gamma_loss_float": 0.12140575079872204
+      "gamma": "202/939",
+      "gamma_float": 0.21512247071352503,
+      "gamma_loss": "235/1878",
+      "gamma_loss_float": 0.12513312034078808
     },
     {
       "size": 8,
@@ -341,10 +341,10 @@
         "has_path",
         "has_pipe_or_redirect"
       ],
-      "gamma": "167/626",
-      "gamma_float": 0.26677316293929715,
-      "gamma_loss": "59/939",
-      "gamma_loss_float": 0.06283280085197018
+      "gamma": "517/1878",
+      "gamma_float": 0.27529286474973375,
+      "gamma_loss": "61/939",
+      "gamma_loss_float": 0.06496272630457935
     },
     {
       "size": 9,
@@ -359,8 +359,8 @@
         "has_pipe_or_redirect",
         "platform_group"
       ],
-      "gamma": "619/1878",
-      "gamma_float": 0.32960596379126733,
+      "gamma": "213/626",
+      "gamma_float": 0.3402555910543131,
       "gamma_loss": "0",
       "gamma_loss_float": 0.0
     }
@@ -380,11 +380,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 9,
-      "granules": 815,
-      "gamma": "619/1878",
-      "pct_certain": 0.32960596379126733,
-      "certain": 619,
-      "ambiguous": 1259
+      "granules": 830,
+      "gamma": "213/626",
+      "pct_certain": 0.3402555910543131,
+      "certain": 639,
+      "ambiguous": 1239
     },
     {
       "removed": "platform_group",
@@ -399,11 +399,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 8,
-      "granules": 701,
-      "gamma": "167/626",
-      "pct_certain": 0.26677316293929715,
-      "certain": 501,
-      "ambiguous": 1377
+      "granules": 716,
+      "gamma": "517/1878",
+      "pct_certain": 0.27529286474973375,
+      "certain": 517,
+      "ambiguous": 1361
     },
     {
       "removed": "has_pipe_or_redirect",
@@ -417,11 +417,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 7,
-      "granules": 586,
-      "gamma": "391/1878",
-      "pct_certain": 0.20820021299254526,
-      "certain": 391,
-      "ambiguous": 1487
+      "granules": 604,
+      "gamma": "202/939",
+      "pct_certain": 0.21512247071352503,
+      "certain": 404,
+      "ambiguous": 1474
     },
     {
       "removed": "has_path",
@@ -434,11 +434,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 6,
-      "granules": 457,
-      "gamma": "289/1878",
-      "pct_certain": 0.1538871139510117,
-      "certain": 289,
-      "ambiguous": 1589
+      "granules": 468,
+      "gamma": "145/939",
+      "pct_certain": 0.154419595314164,
+      "certain": 290,
+      "ambiguous": 1588
     },
     {
       "removed": "has_network",
@@ -450,11 +450,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 5,
-      "granules": 343,
-      "gamma": "91/939",
-      "pct_certain": 0.09691160809371673,
-      "certain": 182,
-      "ambiguous": 1696
+      "granules": 351,
+      "gamma": "61/626",
+      "pct_certain": 0.09744408945686901,
+      "certain": 183,
+      "ambiguous": 1695
     },
     {
       "removed": "command_length_bucket",
@@ -465,11 +465,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 4,
-      "granules": 230,
-      "gamma": "101/1878",
-      "pct_certain": 0.05378061767838126,
-      "certain": 101,
-      "ambiguous": 1777
+      "granules": 236,
+      "gamma": "33/626",
+      "pct_certain": 0.052715654952076675,
+      "certain": 99,
+      "ambiguous": 1779
     },
     {
       "removed": "elevation_required",
@@ -479,11 +479,11 @@
         "arg_count_bucket"
       ],
       "n_attrs": 3,
-      "granules": 146,
-      "gamma": "23/939",
-      "pct_certain": 0.024494142705005325,
-      "certain": 46,
-      "ambiguous": 1832
+      "granules": 149,
+      "gamma": "47/1878",
+      "pct_certain": 0.025026624068157616,
+      "certain": 47,
+      "ambiguous": 1831
     },
     {
       "removed": "executor",
@@ -514,50 +514,50 @@
   "greedy_vs_best": [
     {
       "size": 9,
-      "greedy_gamma": "619/1878",
-      "best_gamma": "619/1878",
+      "greedy_gamma": "213/626",
+      "best_gamma": "213/626",
       "optimal": true
     },
     {
       "size": 8,
-      "greedy_gamma": "167/626",
-      "best_gamma": "167/626",
+      "greedy_gamma": "517/1878",
+      "best_gamma": "517/1878",
       "optimal": true
     },
     {
       "size": 7,
-      "greedy_gamma": "391/1878",
-      "best_gamma": "391/1878",
+      "greedy_gamma": "202/939",
+      "best_gamma": "202/939",
       "optimal": true
     },
     {
       "size": 6,
-      "greedy_gamma": "289/1878",
-      "best_gamma": "289/1878",
+      "greedy_gamma": "145/939",
+      "best_gamma": "145/939",
       "optimal": true
     },
     {
       "size": 5,
-      "greedy_gamma": "91/939",
-      "best_gamma": "91/939",
+      "greedy_gamma": "61/626",
+      "best_gamma": "61/626",
       "optimal": true
     },
     {
       "size": 4,
-      "greedy_gamma": "101/1878",
-      "best_gamma": "101/1878",
-      "optimal": true
+      "greedy_gamma": "33/626",
+      "best_gamma": "107/1878",
+      "optimal": false
     },
     {
       "size": 3,
-      "greedy_gamma": "23/939",
-      "best_gamma": "49/1878",
-      "optimal": false
+      "greedy_gamma": "47/1878",
+      "best_gamma": "47/1878",
+      "optimal": true
     },
     {
       "size": 2,
       "greedy_gamma": "1/313",
-      "best_gamma": "4/939",
+      "best_gamma": "7/1878",
       "optimal": false
     },
     {
@@ -581,10 +581,10 @@
       "arg_count_bucket"
     ],
     "n_attrs": 9,
-    "granules": 815,
-    "gamma": "619/1878",
-    "pct_certain": 0.32960596379126733,
-    "certain": 619,
-    "ambiguous": 1259
+    "granules": 830,
+    "gamma": "213/626",
+    "pct_certain": 0.3402555910543131,
+    "certain": 639,
+    "ambiguous": 1239
   }
 }

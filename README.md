@@ -14,7 +14,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 |---|---|---|
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
 | 2 — Granular layer | W4–5 | ✅ **complete** (2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 ✅) |
-| 3 — Reasoning engine | W6–7 | ⏳ next |
+| 3 — Reasoning engine | W6–7 | 🚧 3.1 ✅ · 3.2 ✅ · 3.3 next |
 | 4 — Evaluation | W8–10 | ⏳ |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
