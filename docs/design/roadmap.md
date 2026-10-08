@@ -43,7 +43,16 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       definition — the Task 2.1 memorisation trap). KG attaches tactics / mitigations /
       parent technique. Held-out (train-only reference): top-1 12.7%, top-3 21.6%,
       **true TTP in candidate set 57.5%** vs a 9.1% same-size random baseline
-- [ ] **3.4** Adaptive response generation
+- [x] **3.4** Adaptive response generation *(gate 31/31)* — `src/gnsr/honeypot/response.py`.
+      Explicit **explore / exploit** split: uncertain verdict → maximise expected information
+      gain over the granular candidate distribution (the response is chosen to *reduce*
+      uncertainty); certain verdict → maximise `engagement × consistency` with the confirmed
+      technique. 9-action deception catalogue, deterministic `PolicyPlanner` (also the ablation
+      baseline) + constrained `SLMPlanner`. Every policy carries a defender-facing intelligence
+      product (techniques / tactics / mitigations). **Scoring exploit mode on engagement alone
+      was a bug** — `stall` won every time; consistency weighting fixes it.
+
+## Phase 3 — COMPLETE (3.1, 3.2, 3.3, 3.4 all gated)
 
 ## Phase 4 — Evaluation (W8–10)
 

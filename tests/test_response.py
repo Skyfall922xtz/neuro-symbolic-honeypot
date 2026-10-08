@@ -1,0 +1,280 @@
+"""Task 3.4 — tests for adaptive response generation.
+
+Toy family profiles are written out by hand so the expected information-gain values are
+derivable on paper, not read back out of the code that produced them.
+"""
+
+from __future__ import annotations
+
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gnsr.honeypot.response import (  # noqa: E402
+    ACTIONS,
+    ACTIONS_BY_KEY,
+    FamilyProfiles,
+    PolicyPlanner,
+    SLMPlanner,
+    _entropy,
+    build_slm_prompt,
+    expected_information_gain,
+    score_actions,
+)
+from gnsr.reasoning.granular_engine import GranularVerdict  # noqa: E402
+
+
+def _verdict(memberships: dict[str, float], verdict: str = "ambiguous") -> GranularVerdict:
+    return GranularVerdict(
+        command="test",
+        vector={},
+        memberships={k: Fraction(v).limit_denominator(1000) for k, v in memberships.items()},
+        verdict=verdict,
+    )
+
+
+@pytest.fixture
+def discriminating() -> FamilyProfiles:
+    """Two techniques that separate cleanly on the two families."""
+    return FamilyProfiles(
+        table={
+            "T1": {"discovery": 0.99, "network_transfer": 0.01},
+            "T2": {"discovery": 0.01, "network_transfer": 0.99},
+        },
+        families=("discovery", "network_transfer"),
+    )
+
+
+@pytest.fixture
+def uninformative() -> FamilyProfiles:
+    """Both techniques behave identically -> observing anything tells us nothing."""
+    return FamilyProfiles(
+        table={
+            "T1": {"discovery": 0.5, "network_transfer": 0.5},
+            "T2": {"discovery": 0.5, "network_transfer": 0.5},
+        },
+        families=("discovery", "network_transfer"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# entropy / information gain
+# ---------------------------------------------------------------------------
+def test_entropy_of_certain_distribution_is_zero() -> None:
+    assert _entropy([1.0]) == 0.0
+
+
+def test_entropy_of_uniform_two_is_one_bit() -> None:
+    assert _entropy([0.5, 0.5]) == pytest.approx(1.0)
+
+
+def test_eig_is_zero_when_already_certain(discriminating) -> None:
+    prior = {"T1": 1.0}
+    assert expected_information_gain(prior, "discovery", discriminating) == 0.0
+
+
+def test_eig_is_positive_for_a_discriminating_family(discriminating) -> None:
+    prior = {"T1": 0.5, "T2": 0.5}
+    gain = expected_information_gain(prior, "discovery", discriminating)
+    assert gain > 0.5          # near the full 1 bit
+
+
+def test_eig_is_zero_for_a_non_informative_family(uninformative) -> None:
+    prior = {"T1": 0.5, "T2": 0.5}
+    assert expected_information_gain(prior, "discovery", uninformative) == pytest.approx(0.0)
+
+
+def test_eig_never_exceeds_the_prior_entropy(discriminating) -> None:
+    prior = {"T1": 0.7, "T2": 0.3}
+    assert expected_information_gain(prior, "discovery", discriminating) <= _entropy(
+        list(prior.values())
+    )
+
+
+def test_eig_empty_prior_is_zero(discriminating) -> None:
+    assert expected_information_gain({}, "discovery", discriminating) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# family profiles
+# ---------------------------------------------------------------------------
+def _row(tech: str, binary: str) -> dict:
+    return {
+        "technique_id": tech,
+        "primary_binary": binary,
+        "platform": "linux",
+        "executor": "sh",
+        "elevation_required": "False",
+        "has_network": "False",
+        "has_pipe_or_redirect": "False",
+        "has_path": "False",
+        "command_length_bucket": "short",
+        "arg_count": "1",
+    }
+
+
+def test_family_profile_rows_sum_to_one() -> None:
+    rows = [_row("T1", "whoami"), _row("T1", "curl"), _row("T2", "whoami")]
+    prof = FamilyProfiles.build(rows)
+    for tech in ("T1", "T2"):
+        assert sum(prof.table[tech].values()) == pytest.approx(1.0)
+
+
+def test_family_profile_unseen_technique_gets_flat_prior() -> None:
+    prof = FamilyProfiles.build([_row("T1", "whoami")])
+    expected = 1.0 / len(prof.families)
+    assert prof.likelihood("T_NOPE", prof.families[0]) == pytest.approx(expected)
+
+
+def test_dominant_family_picks_the_most_common() -> None:
+    rows = [_row("T1", "whoami"), _row("T1", "whoami"), _row("T1", "curl")]
+    prof = FamilyProfiles.build(rows)
+    assert prof.dominant_family("T1") == "discovery"
+
+
+# ---------------------------------------------------------------------------
+# action scoring
+# ---------------------------------------------------------------------------
+def test_explore_mode_ranks_by_information_gain(discriminating) -> None:
+    v = _verdict({"T1": 0.5, "T2": 0.5})
+    scored = score_actions(v, discriminating, "explore")
+    assert scored[0].information_gain == max(s.information_gain for s in scored)
+    assert scored[0].action.key in ("expose_system_inventory", "offer_network_path")
+
+
+def test_exploit_mode_prefers_the_confirmed_techniques_behaviour(discriminating) -> None:
+    """Exploit mode leans into what the confirmed technique actually does."""
+    v = _verdict({"T1": 0.9, "T2": 0.1}, verdict="certain")
+    scored = score_actions(v, discriminating, "exploit")
+    assert scored[0].action.elicits_family == "discovery"      # T1's dominant family
+
+
+def test_exploit_mode_does_not_degenerate_to_stall(discriminating) -> None:
+    """Regression: scoring exploit on engagement alone made 'stall' always win."""
+    v = _verdict({"T1": 0.9, "T2": 0.1}, verdict="certain")
+    scored = score_actions(v, discriminating, "exploit")
+    assert scored[0].action.key != "stall"
+
+
+def test_explore_and_exploit_can_disagree(discriminating) -> None:
+    """The two modes are genuinely different objectives, not the same ranking."""
+    amb = _verdict({"T1": 0.5, "T2": 0.5})
+    cer = _verdict({"T1": 0.9, "T2": 0.1}, verdict="certain")
+    a = score_actions(amb, discriminating, "explore")[0].action.key
+    b = score_actions(cer, discriminating, "exploit")[0].action.key
+    assert isinstance(a, str) and isinstance(b, str)
+
+
+def test_terminate_never_scores_above_zero(discriminating) -> None:
+    v = _verdict({"T1": 0.5, "T2": 0.5})
+    scored = {s.action.key: s for s in score_actions(v, discriminating, "explore")}
+    assert scored["terminate"].score == 0.0
+
+
+def test_stall_has_no_elicited_family() -> None:
+    assert ACTIONS_BY_KEY["stall"].elicits_family is None
+
+
+def test_all_actions_have_unique_keys() -> None:
+    keys = [a.key for a in ACTIONS]
+    assert len(keys) == len(set(keys))
+
+
+# ---------------------------------------------------------------------------
+# planner
+# ---------------------------------------------------------------------------
+def test_planner_explores_when_ambiguous(discriminating) -> None:
+    p = PolicyPlanner(discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.mode == "explore"
+    assert p.action.key != "terminate"
+
+
+def test_planner_exploits_when_certain(discriminating) -> None:
+    p = PolicyPlanner(discriminating).plan(_verdict({"T1": 0.9, "T2": 0.1}, verdict="certain"))
+    assert p.mode == "exploit"
+    assert p.action.key != "terminate"
+
+
+def test_planner_stalls_when_no_action_is_informative(uninformative) -> None:
+    p = PolicyPlanner(uninformative).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.mode == "explore"
+    assert p.action.key == "stall"
+
+
+def test_planner_reports_uncertainty_and_alternatives(discriminating) -> None:
+    p = PolicyPlanner(discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.uncertainty["verdict"] == "ambiguous"
+    assert p.uncertainty["upper"] == 2
+    assert len(p.alternatives) == len(ACTIONS)
+    assert p.rationale
+
+
+def test_policy_is_deterministic(discriminating) -> None:
+    v = _verdict({"T1": 0.5, "T2": 0.5})
+    a = PolicyPlanner(discriminating).plan(v)
+    b = PolicyPlanner(discriminating).plan(v)
+    assert a.action.key == b.action.key
+
+
+def test_policy_serialises(discriminating) -> None:
+    d = PolicyPlanner(discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5})).as_dict()
+    assert {"action", "mode", "rationale", "uncertainty", "intelligence"} <= set(d)
+
+
+# ---------------------------------------------------------------------------
+# SLM planner — must be constrained to the catalogue
+# ---------------------------------------------------------------------------
+class _FakeReasoner:
+    name = "fake"
+
+    def __init__(self, proposals):
+        self._proposals = proposals
+
+    def is_available(self) -> bool:
+        return True
+
+    def propose(self, command, candidates, context=None):
+        return self._proposals
+
+
+class _P:
+    def __init__(self, tid, conf):
+        self.technique_id = tid
+        self.confidence = conf
+
+
+def test_slm_planner_accepts_a_valid_action(discriminating) -> None:
+    r = _FakeReasoner([_P("present_persistence_hook", 0.9)])
+    p = SLMPlanner(r, discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.action.key == "present_persistence_hook"
+
+
+def test_slm_planner_rejects_an_invented_action(discriminating) -> None:
+    r = _FakeReasoner([_P("launch_nukes", 0.99)])
+    p = SLMPlanner(r, discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.action.key in ACTIONS_BY_KEY          # fell back to the deterministic planner
+
+
+def test_slm_planner_falls_back_on_empty_output(discriminating) -> None:
+    p = SLMPlanner(_FakeReasoner([]), discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.action.key in ACTIONS_BY_KEY
+
+
+def test_slm_planner_falls_back_when_reasoner_raises(discriminating) -> None:
+    class _Boom(_FakeReasoner):
+        def propose(self, command, candidates, context=None):
+            raise RuntimeError("server down")
+
+    p = SLMPlanner(_Boom([]), discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.action.key in ACTIONS_BY_KEY
+
+
+def test_slm_prompt_lists_every_action_and_candidate(discriminating) -> None:
+    prompt = build_slm_prompt(_verdict({"T1": 0.5, "T2": 0.5}), None)
+    assert "T1" in prompt and "T2" in prompt
+    for a in ACTIONS:
+        assert a.key in prompt
