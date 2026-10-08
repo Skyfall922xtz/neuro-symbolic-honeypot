@@ -138,11 +138,14 @@
   },
   "ingest": {
     "files_total": 344,
-    "files_local": 344,
-    "files_remote": 0,
+    "files_local": 342,
+    "files_remote": 2,
     "files_blocked": 0,
     "blocked": [],
-    "recovered": [],
+    "recovered": [
+      "atomics/T1518/T1518.yaml",
+      "atomics/T1548.002/T1548.002.yaml"
+    ],
     "repo_sha": "388942adbd9641f4dfdcf079d7efe9a75ec0ac43"
   }
 }

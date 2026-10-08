@@ -1,6 +1,6 @@
 # Task 1.4 — Atomic Red Team Behaviour Dataset
 
-Generated: 2026-10-08T15:53:08.868291+00:00
+Generated: 2026-10-08T22:17:41.490215+00:00
 Source: `redcanaryco/atomic-red-team` @ `388942adbd9641f4dfdcf079d7efe9a75ec0ac43` (shallow clone) · `atomics/T####/*.yaml`
 
 ## Ingestion
@@ -8,11 +8,11 @@ Source: `redcanaryco/atomic-red-team` @ `388942adbd9641f4dfdcf079d7efe9a75ec0ac4
 | Metric | Value |
 |---|---|
 | YAML files found | 344 |
-| Read locally | 344 |
-| Recovered via GitHub raw (AV-blocked locally) | 0 |
+| Read locally | 342 |
+| Recovered via GitHub raw (AV-blocked locally) | 2 |
 | Permanently blocked | 0 |
 
-Recovered: none
+Recovered: atomics/T1518/T1518.yaml, atomics/T1548.002/T1548.002.yaml
 Blocked: none
 
 Windows Defender blocks local reads of a few Atomic Red Team payload files
