@@ -24,3 +24,6 @@ docker/neo4j_data/
 Thumbs.db
 .idea/
 .vscode/
+
+# --- Agent tooling state (not part of the deliverable) ---
+.workbuddy-ai/

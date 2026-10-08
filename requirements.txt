@@ -3,5 +3,11 @@
 requests>=2.32
 stix2>=3.0
 
+# Phase 1 (Task 1.2) — Neo4j knowledge graph
+neo4j>=5.20
+
+# Phase 1 (Task 1.4) — Atomic Red Team behavior dataset
+PyYAML>=6.0
+
 # Testing
 pytest>=8

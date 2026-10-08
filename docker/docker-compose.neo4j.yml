@@ -1,0 +1,32 @@
+# Neo4j 5 Community for the ATT&CK knowledge graph (Task 1.2).
+#
+#   docker compose -f docker/docker-compose.neo4j.yml up -d
+#   docker compose -f docker/docker-compose.neo4j.yml down        # stop (keeps data)
+#   docker compose -f docker/docker-compose.neo4j.yml down -v     # stop + wipe
+#
+# Browser UI: http://localhost:7474  (neo4j / changeme)
+# Bolt:       bolt://localhost:7687
+services:
+  neo4j:
+    image: neo4j:5-community
+    container_name: gnsr-neo4j
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: neo4j/changeme
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512m
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  neo4j_data:
+  neo4j_logs:
