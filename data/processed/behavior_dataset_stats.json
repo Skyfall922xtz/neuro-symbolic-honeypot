@@ -1,0 +1,148 @@
+{
+  "rows": 1878,
+  "distinct_techniques": 344,
+  "sub_technique_rows": 1051,
+  "split_train": 1462,
+  "split_test": 416,
+  "platform_histogram": {
+    "windows": 1254,
+    "linux": 272,
+    "macos": 108,
+    "multi": 164,
+    "containers": 18,
+    "iaas:azure": 15,
+    "iaas:gcp": 5,
+    "azure-ad": 18,
+    "iaas:aws": 17,
+    "office-365": 7
+  },
+  "executor_histogram": {
+    "powershell": 734,
+    "sh": 435,
+    "command_prompt": 563,
+    "manual": 16,
+    "bash": 130
+  },
+  "elevation_required": 697,
+  "has_network": 546,
+  "primary_binary_top": [
+    [
+      "reg",
+      145
+    ],
+    [
+      "echo",
+      77
+    ],
+    [
+      "sudo",
+      74
+    ],
+    [
+      "",
+      59
+    ],
+    [
+      "iex(new-object",
+      45
+    ],
+    [
+      "if",
+      42
+    ],
+    [
+      "[net.servicepointmanager]::securityprotocol",
+      38
+    ],
+    [
+      "import-module",
+      35
+    ],
+    [
+      "net",
+      32
+    ],
+    [
+      "start-process",
+      31
+    ],
+    [
+      "find",
+      28
+    ],
+    [
+      "copy",
+      25
+    ],
+    [
+      "mkdir",
+      25
+    ],
+    [
+      "wmic",
+      20
+    ],
+    [
+      "new-item",
+      19
+    ]
+  ],
+  "techniques_with_most_tests": [
+    [
+      "T1112",
+      92
+    ],
+    [
+      "T1685",
+      78
+    ],
+    [
+      "T1082",
+      41
+    ],
+    [
+      "T1105",
+      39
+    ],
+    [
+      "T1552.001",
+      32
+    ],
+    [
+      "T1548.002",
+      28
+    ],
+    [
+      "T1686",
+      25
+    ],
+    [
+      "T1087.002",
+      24
+    ],
+    [
+      "T1018",
+      23
+    ],
+    [
+      "T1059.001",
+      22
+    ]
+  ],
+  "min_tests_per_technique": 1,
+  "max_tests_per_technique": 92,
+  "kg_coverage": {
+    "art_techniques": 344,
+    "in_attack_kg": 344,
+    "not_in_kg": []
+  },
+  "ingest": {
+    "files_total": 344,
+    "files_local": 344,
+    "files_remote": 0,
+    "files_blocked": 0,
+    "blocked": [],
+    "recovered": [],
+    "repo_sha": "388942adbd9641f4dfdcf079d7efe9a75ec0ac43"
+  }
+}
