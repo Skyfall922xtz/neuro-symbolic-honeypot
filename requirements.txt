@@ -1,0 +1,7 @@
+# Direct dependencies. Pinned-ish; bump deliberately.
+# Phase 1 (Task 1.1) — MITRE ATT&CK ingestion
+requests>=2.32
+stix2>=3.0
+
+# Testing
+pytest>=8

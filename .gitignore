@@ -1,0 +1,26 @@
+# --- Large / re-downloadable data (never commit) ---
+data/raw/
+data/interim/
+*.gguf
+*.bin
+*.safetensors
+
+# --- Models / environments ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Secrets & runtime ---
+.env
+docker/neo4j_data/
+*.log
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
