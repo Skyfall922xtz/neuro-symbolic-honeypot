@@ -24,6 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 MODEL="$PROJECT_ROOT/data/raw/models/Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+MMPROJ="$PROJECT_ROOT/data/raw/models/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
 SERVER="$PROJECT_ROOT/bin/llama-server.exe"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
@@ -38,6 +39,7 @@ MIN_P=0.05
 # --- preflight ---------------------------------------------------------------
 [[ -f "$MODEL"  ]] || { echo "ERROR: model not found: $MODEL"  >&2; exit 1; }
 [[ -x "$SERVER" ]] || { echo "ERROR: server not found: $SERVER" >&2; exit 1; }
+[[ -f "$MMPROJ" ]] || { echo "ERROR: vision tower not found: $MMPROJ" >&2; exit 1; }
 
 # KV dtype: q8_0 halves KV vs f16 with negligible quality loss.
 # Override with KVTYPE=f16 for maximum fidelity on short contexts.
@@ -94,11 +96,13 @@ echo "  server    : $(basename "$SERVER")"
 echo "  context   : $CTX"
 echo "  gpu layers: $NGL / 64"
 echo "  KV dtype  : $KV"
+echo "  vision    : $(basename "$MMPROJ")"
 echo "  endpoint  : http://$HOST:$PORT"
 echo
 
 exec "$SERVER" \
   -m "$MODEL" \
+  --mmproj "$MMPROJ" \
   -ngl "$NGL" \
   --flash-attn on \
   -c "$CTX" \

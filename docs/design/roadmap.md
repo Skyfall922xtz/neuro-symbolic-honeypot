@@ -27,7 +27,16 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       **Bonus finding for Phase 4:** semantic retrieval (top-1 20.0%) beats the granular layer
       (top-1 12.7%) on ranking — the ablation must compare them at **matched candidate
       budgets** (semantic gets 39.4% from 5 candidates; granular gets 57.5% from ~31)
-- [ ] **1.7** Rebalance the corpus toward Linux (67% Windows vs 15% Linux vs a Linux honeypot)
+- [x] **1.7** Platform transfer *(gate: `scripts/35_eval_platform_transfer.py`)* —
+      **platform weighting is NOT a lever; keep the 9-attribute set.** Two corrections to
+      earlier assumptions: (1) **unix is NOT worse than Windows** — unix top-1 16% vs
+      Windows 12%; (2) the "18.4% Linux ceiling" was **wrong for this engine** — it was the
+      *exact-key* reachable set, but Task 3.3's fuzzy similarity already crosses platforms,
+      so a unix query surfaces **229/344** techniques (237 if platform is removed entirely).
+      The system stays **platform-agnostic** and evaluates on the **full corpus with
+      per-platform reporting**. No new data needed.
+
+## Phase 1 — Data foundation: COMPLETE (1.1–1.7, seven gated tasks)
 
 ## Phase 2 — Granular reasoning layer (W4–5) — ✅ COMPLETE
 
