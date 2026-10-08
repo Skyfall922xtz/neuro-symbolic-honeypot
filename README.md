@@ -64,7 +64,8 @@ docker compose -f docker/docker-compose.neo4j.yml up -d
 "$PY" scripts/05_run_queries.py           # named Cypher queries
 "$PY" scripts/06_verify_task_1_2.py       # gate 1.2
 
-"$PY" scripts/07_build_behavior_dataset.py  # Atomic Red Team -> behaviour CSV
+bash scripts/00_fetch_atomics.sh            # Atomic Red Team, YAML metadata only (58 MB)
+"$PY" scripts/07_build_behavior_dataset.py  # -> behaviour CSV (1,878 rows / 344 techniques)
 "$PY" scripts/08_verify_task_1_4.py         # gate 1.4
 
 "$PY" scripts/09_build_embeddings.py      # bge-m3 semantic index
@@ -73,6 +74,12 @@ docker compose -f docker/docker-compose.neo4j.yml up -d
 
 "$PY" -m pytest tests/ -q                 # full suite
 ```
+
+> **Atomic Red Team is fetched metadata-only.** The upstream repo ships 961 real attack
+> payloads (`.exe`, `.dll`, `.ps1`, `.bat`, …) alongside the 360 YAML test definitions we
+> actually read. `scripts/00_fetch_atomics.sh` uses a sparse checkout so nothing malicious
+> is written to disk. Do **not** disable Defender or exclude the project folder to work
+> around the remaining detections — see the note in `src/gnsr/dataset/atomic_red_team.py`.
 
 ## Conventions
 

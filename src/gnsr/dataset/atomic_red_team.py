@@ -10,10 +10,25 @@ observation, the technique id is the decision attribute.
 
 Windows AV note
 ---------------
-Atomic Red Team ships real attack payloads, so Windows Defender blocks reads of a
-handful of files locally (observed: 3/343 -- EINVAL / Permission denied). Rather
-than silently drop those techniques we fall back to fetching the SAME file from
-GitHub raw pinned to the local clone's commit SHA, and record which files needed it.
+Atomic Red Team ships real attack payloads, so Windows Defender quarantines files.
+
+Two mitigations are in place:
+
+1. **The clone is metadata-only** (see `scripts/00_fetch_atomics.sh`). `atomics/` holds
+   1,321 tracked files but only **360 are YAML metadata**; the other **961 are payloads**
+   (63 `.dll`, 43 `.exe`, 31 `.ps1`, 31 `.bat`, 45 `.c`, ...) that we never read — the
+   command STRING is the observation, and the payload's path inside it is the feature.
+   A sparse checkout keeps only the YAML, so the clone is 58 MB instead of 418 MB and
+   almost nothing malicious is ever written to disk.
+2. **Network fallback for whatever Defender still removes.** Two YAML files
+   (`T1518.yaml`, `T1548.002.yaml`) are quarantined even in the sparse clone, because
+   their content embeds malicious command strings. Rather than silently drop those
+   techniques we fetch the SAME file from GitHub raw pinned to the local clone's commit
+   SHA, and record which files needed it.
+
+Measured after the sparse switch: 342 local + 2 recovered = **344/344 techniques, zero
+lost**. Do NOT disable real-time protection or exclude the project folder to "fix" this —
+that would leave the payloads unmonitored.
 """
 
 from __future__ import annotations
