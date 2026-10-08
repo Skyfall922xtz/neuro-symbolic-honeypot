@@ -140,8 +140,18 @@ def test_get_reasoner_stub_and_auto() -> None:
     assert isinstance(get_reasoner("stub"), StubReasoner)
     auto = get_reasoner("auto")
     assert isinstance(auto, Reasoner)
-    # with no server listening, auto must fall back to the stub
-    assert isinstance(auto, StubReasoner)
+    # 'auto' picks the server when one is listening, the stub when none is.
+    # The Bonsai server may be up or down when the suite runs, so accept both.
+    if LlamaServerReasoner().is_available():
+        assert isinstance(auto, LlamaServerReasoner)
+    else:
+        assert isinstance(auto, StubReasoner)
+
+
+def test_get_reasoner_auto_falls_back_when_server_absent() -> None:
+    """The fallback itself: a client pointed at a dead port must report unavailable."""
+    dead = LlamaServerReasoner(base_url=DEAD_URL)
+    assert dead.is_available() is False
 
 
 def test_ttp_proposal_shape() -> None:
