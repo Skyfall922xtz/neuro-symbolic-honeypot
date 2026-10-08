@@ -18,7 +18,9 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 - [x] **2.1** Observation representation + attribute coarsening *(gate 17/17)* —
       `primary_binary` (565 values) → `binary_family` (13 families); singleton
       granules cut from 18.7% → ~0.05% of records; table at `data/processed/behavior_table.csv`
-- [ ] **2.2** Build behavioural granules (equivalence classes) at scale
+- [x] **2.2** Build behavioural granules (equivalence classes) *(gate 9/9)* —
+      multi-granularity lattice L1→L5: 13→815 granules, mean purity 0.240→0.812;
+      286 ambiguous granules, of which **252 (88%) span multiple ATT&CK tactics**
 - [ ] **2.3** Rough/Fuzzy reasoning: lower/upper approximation, boundary region
 - [ ] **2.4** Attribute reduction / reducts — note the 9-attribute set has a single
       full-size reduct, so use significance-based pruning, not reducts, to shrink it
