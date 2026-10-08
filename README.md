@@ -13,7 +13,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | Phase | Window | State |
 |---|---|---|
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
-| 2 — Granular layer | W4–5 | 🚧 2.0 ✅ (rough-set core verified) · 2.1 next |
+| 2 — Granular layer | W4–5 | 🚧 2.0 ✅ · 2.1 ✅ · 2.2 next |
 | 3 — Reasoning engine | W6–7 | ⏳ |
 | 4 — Evaluation | W8–10 | ⏳ |
 
@@ -24,6 +24,8 @@ Atomic Red Team dataset (1,878 records / 344 techniques, frozen train/test split
 **Phase 2 (so far):** Rough Set core implemented (indiscernibility, lower/upper
 approximation, boundary, gamma, reducts, core). Smoke test on 60 real records gives
 gamma(C,D) = 0.45 — genuine ambiguity, so the thesis premise is not vacuous.
+Observation representation coarsens `primary_binary` (565 values) into 13 behavioural
+families, cutting singleton granules from 18.7% to ~0.05% of records.
 
 **SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).
 
