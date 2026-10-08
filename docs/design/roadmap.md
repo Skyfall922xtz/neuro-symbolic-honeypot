@@ -5,11 +5,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 
 ## Phase 1 — Knowledge graph (Oct, W1–3)
 
-- [ ] **1.1** Parse MITRE ATT&CK STIX 2.1 *(in progress)*
-- [ ] **1.2** Load into Neo4j (Docker) + Cypher queries
+- [x] **1.1** Parse MITRE ATT&CK STIX 2.1 *(done — gate 29/29)*
+- [x] **1.2** Load into Neo4j (Docker) + Cypher queries *(done — gate 14/14)*
 - [ ] **1.3** Semantic search via Ollama embeddings (`bge-m3` / `nomic-embed-text`)
-- [ ] **1.4** *(NEW)* Build the labeled behaviour dataset from Atomic Red Team
-      (`(command, args, privilege, file_access, prev_action) -> technique ID`, discrete attributes) + freeze a train/test split
+- [x] **1.4** *(NEW)* Labeled behaviour dataset from Atomic Red Team
+      *(done — 1,878 records / 344 techniques, gate 14/14)*
 
 ## Phase 2 — Granular reasoning layer (W4–5)
 

@@ -12,10 +12,13 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 
 | Phase | Window | State |
 |---|---|---|
-| 1 — Knowledge graph | Oct (W1–3) | 🚧 Task 1.1 in progress |
+| 1 — Knowledge graph | Oct (W1–3) | 🚧 1.1 ✅ · 1.2 ✅ · 1.4 ✅ · 1.3 next |
 | 2 — Granular layer | W4–5 | ⏳ |
 | 3 — Reasoning engine | W6–7 | ⏳ |
 | 4 — Evaluation | W8–10 | ⏳ |
+
+**Done so far:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph loaded
+(1,813 nodes / 14,157 rels) · Atomic Red Team dataset built (1,878 records, 344 techniques).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 
