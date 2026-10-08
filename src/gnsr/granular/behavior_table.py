@@ -46,6 +46,7 @@ _assign("execution", """
 iex invoke-expression start-process start-job add-type import-module set export
 call rundll32 rundll32.exe regsvr32 regsvr32.exe msiexec msiexec.exe mshta mshta.exe
 wmic wmic.exe forfiles at at.exe runas runas.exe
+sudo su doas psexec
 """)
 
 # discovery / enumeration
@@ -199,19 +200,37 @@ CONDITION_ATTRS = [
 DECISION_ATTR = "technique_id"
 
 
+def _bool_str(value) -> str:
+    """Normalise a boolean-ish value to the exact strings used in the CSV table.
+
+    The decision table is stored as CSV, so every attribute comes back as a string.
+    Live observations, however, are built in memory from Python bools. If the two are
+    not normalised identically, the indiscernibility key for a live observation never
+    matches any granule and every lookup silently returns zero candidates.
+    """
+    if isinstance(value, str):
+        return "True" if value.strip().lower() in ("true", "1", "yes") else "False"
+    return "True" if value else "False"
+
+
 def to_decision_row(row: dict) -> dict:
-    """Convert a behaviour_dataset.csv row into a coarsened decision-table row."""
+    """Convert a behaviour_dataset.csv row into a coarsened decision-table row.
+
+    `technique_id` is read with .get() so the same function also works for LIVE
+    observations, which have no ground-truth label. Booleans are normalised to the
+    CSV string form so live and stored rows share one representation.
+    """
     out = {
-        "technique_id": row["technique_id"],
+        "technique_id": row.get("technique_id"),
         "test_guid": row.get("test_guid"),
         "split": row.get("split"),
         "binary_family": binary_family(row.get("primary_binary", "")),
         "platform_group": platform_group(row.get("platform", "")),
         "executor": row.get("executor"),
-        "elevation_required": row.get("elevation_required"),
-        "has_network": row.get("has_network"),
-        "has_pipe_or_redirect": row.get("has_pipe_or_redirect"),
-        "has_path": row.get("has_path"),
+        "elevation_required": _bool_str(row.get("elevation_required")),
+        "has_network": _bool_str(row.get("has_network")),
+        "has_pipe_or_redirect": _bool_str(row.get("has_pipe_or_redirect")),
+        "has_path": _bool_str(row.get("has_path")),
         "command_length_bucket": row.get("command_length_bucket"),
         "arg_count_bucket": arg_count_bucket(row.get("arg_count", "")),
         "primary_binary": row.get("primary_binary"),

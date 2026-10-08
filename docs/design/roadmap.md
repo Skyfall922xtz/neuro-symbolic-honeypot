@@ -30,9 +30,15 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 
 ## Phase 3 — Neuro-symbolic reasoning engine (W6–7)
 
-- [ ] **3.1** Log parser
-- [ ] **3.2** `Reasoner` interface + stub (SLM deferred → Bonsai-2 Qwen via llama.cpp)
-- [ ] **3.3** Granular + KG reasoning
+- [x] **3.1** Log parser *(gate 13/13)* — JSONL sessions → observations → the same 9
+      coarsened attributes the decision table uses; synthetic sessions from Atomic Red Team
+- [x] **3.2** `Reasoner` interface + `StubReasoner` + `LlamaServerReasoner` *(gate 19/19)* —
+      SLM is **Ternary-Bonsai-2-27B-PTQ1_0** served by `bin/llama-server.exe` at
+      `http://127.0.0.1:8080`. The client only **connects**; it never launches the server.
+      `max_tokens >= 16384` (model quirk: reasoning counts against the output budget)
+- [ ] **3.3** Granular + KG reasoning — must use **nearest-granule / fuzzy matching**, not
+      exact vector equality (a live command whose attribute vector was never seen in the
+      corpus matches no granule and yields zero candidates)
 - [ ] **3.4** Adaptive response generation
 
 ## Phase 4 — Evaluation (W8–10)

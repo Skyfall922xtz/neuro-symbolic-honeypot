@@ -15,42 +15,42 @@
     {
       "beta": "1",
       "beta_float": 1.0,
-      "lower_total": 619,
-      "upper_total": 7369,
-      "boundary_total": 6750,
-      "pct_certain": 0.32960596379126733
+      "lower_total": 639,
+      "upper_total": 7298,
+      "boundary_total": 6659,
+      "pct_certain": 0.3402555910543131
     },
     {
       "beta": "9/10",
       "beta_float": 0.9,
-      "lower_total": 619,
-      "upper_total": 4027,
-      "boundary_total": 3408,
-      "pct_certain": 0.32960596379126733
+      "lower_total": 639,
+      "upper_total": 3968,
+      "boundary_total": 3329,
+      "pct_certain": 0.3402555910543131
     },
     {
       "beta": "3/4",
       "beta_float": 0.75,
-      "lower_total": 689,
-      "upper_total": 2142,
-      "boundary_total": 1453,
-      "pct_certain": 0.36687965921192756
+      "lower_total": 709,
+      "upper_total": 2141,
+      "boundary_total": 1432,
+      "pct_certain": 0.37752928647497336
     },
     {
       "beta": "2/3",
       "beta_float": 0.6666666666666666,
-      "lower_total": 873,
-      "upper_total": 1604,
-      "boundary_total": 731,
-      "pct_certain": 0.46485623003194887
+      "lower_total": 887,
+      "upper_total": 1611,
+      "boundary_total": 724,
+      "pct_certain": 0.47231096911608095
     },
     {
       "beta": "3/5",
       "beta_float": 0.6,
-      "lower_total": 914,
-      "upper_total": 1493,
-      "boundary_total": 579,
-      "pct_certain": 0.48668796592119273
+      "lower_total": 928,
+      "upper_total": 1515,
+      "boundary_total": 587,
+      "pct_certain": 0.4941427050053248
     }
   ],
   "per_ttp_beta1": {
@@ -145,16 +145,16 @@
       "certainty": 0.013157894736842105
     },
     "T1082": {
-      "lower": 13,
-      "upper": 117,
-      "boundary": 104,
-      "certainty": 0.1111111111111111
+      "lower": 14,
+      "upper": 114,
+      "boundary": 100,
+      "certainty": 0.12280701754385964
     },
     "T1529": {
-      "lower": 2,
-      "upper": 56,
-      "boundary": 54,
-      "certainty": 0.03571428571428571
+      "lower": 4,
+      "upper": 53,
+      "boundary": 49,
+      "certainty": 0.07547169811320754
     },
     "T1614.001": {
       "lower": 3,
@@ -194,9 +194,9 @@
     },
     "T1547.006": {
       "lower": 2,
-      "upper": 14,
-      "boundary": 12,
-      "certainty": 0.14285714285714285
+      "upper": 11,
+      "boundary": 9,
+      "certainty": 0.18181818181818182
     },
     "T1021.001": {
       "lower": 0,
@@ -205,10 +205,10 @@
       "certainty": 0.0
     },
     "T1053.005": {
-      "lower": 4,
-      "upper": 79,
-      "boundary": 75,
-      "certainty": 0.05063291139240506
+      "lower": 3,
+      "upper": 80,
+      "boundary": 77,
+      "certainty": 0.0375
     },
     "T1070.005": {
       "lower": 0,
@@ -248,15 +248,15 @@
     },
     "T1686": {
       "lower": 8,
-      "upper": 94,
-      "boundary": 86,
-      "certainty": 0.0851063829787234
+      "upper": 90,
+      "boundary": 82,
+      "certainty": 0.08888888888888889
     },
     "T1040": {
-      "lower": 9,
-      "upper": 40,
-      "boundary": 31,
-      "certainty": 0.225
+      "lower": 11,
+      "upper": 38,
+      "boundary": 27,
+      "certainty": 0.2894736842105263
     },
     "T1069.002": {
       "lower": 1,
@@ -296,9 +296,9 @@
     },
     "T1685": {
       "lower": 33,
-      "upper": 283,
-      "boundary": 250,
-      "certainty": 0.1166077738515901
+      "upper": 277,
+      "boundary": 244,
+      "certainty": 0.11913357400722022
     },
     "T1027.007": {
       "lower": 0,
@@ -313,10 +313,10 @@
       "certainty": 0.25
     },
     "T1518.001": {
-      "lower": 9,
-      "upper": 20,
-      "boundary": 11,
-      "certainty": 0.45
+      "lower": 8,
+      "upper": 21,
+      "boundary": 13,
+      "certainty": 0.38095238095238093
     },
     "T1021.003": {
       "lower": 0,
@@ -325,10 +325,10 @@
       "certainty": 0.0
     },
     "T1046": {
-      "lower": 3,
-      "upper": 57,
-      "boundary": 54,
-      "certainty": 0.05263157894736842
+      "lower": 4,
+      "upper": 56,
+      "boundary": 52,
+      "certainty": 0.07142857142857142
     },
     "T1087.002": {
       "lower": 9,
@@ -350,9 +350,9 @@
     },
     "T1135": {
       "lower": 3,
-      "upper": 105,
-      "boundary": 102,
-      "certainty": 0.02857142857142857
+      "upper": 103,
+      "boundary": 100,
+      "certainty": 0.02912621359223301
     },
     "T1518": {
       "lower": 1,
@@ -397,10 +397,10 @@
       "certainty": 0.022727272727272728
     },
     "T1003.003": {
-      "lower": 5,
-      "upper": 29,
-      "boundary": 24,
-      "certainty": 0.1724137931034483
+      "lower": 4,
+      "upper": 30,
+      "boundary": 26,
+      "certainty": 0.13333333333333333
     },
     "T1490": {
       "lower": 4,
@@ -452,9 +452,9 @@
     },
     "T1547.001": {
       "lower": 1,
-      "upper": 144,
-      "boundary": 143,
-      "certainty": 0.006944444444444444
+      "upper": 143,
+      "boundary": 142,
+      "certainty": 0.006993006993006993
     },
     "T1553.004": {
       "lower": 4,
@@ -572,9 +572,9 @@
     },
     "T1003.008": {
       "lower": 1,
-      "upper": 14,
-      "boundary": 13,
-      "certainty": 0.07142857142857142
+      "upper": 13,
+      "boundary": 12,
+      "certainty": 0.07692307692307693
     },
     "T1574.006": {
       "lower": 1,
@@ -590,39 +590,33 @@
     },
     "T1546.004": {
       "lower": 0,
-      "upper": 17,
-      "boundary": 17,
+      "upper": 16,
+      "boundary": 16,
       "certainty": 0.0
     },
     "T1036.004": {
       "lower": 0,
-      "upper": 76,
-      "boundary": 76,
+      "upper": 75,
+      "boundary": 75,
       "certainty": 0.0
     },
     "T1078.003": {
-      "lower": 6,
-      "upper": 31,
-      "boundary": 25,
-      "certainty": 0.1935483870967742
+      "lower": 8,
+      "upper": 27,
+      "boundary": 19,
+      "certainty": 0.2962962962962963
     },
     "T1136.001": {
       "lower": 3,
-      "upper": 29,
-      "boundary": 26,
-      "certainty": 0.10344827586206896
-    },
-    "T1548.003": {
-      "lower": 3,
-      "upper": 15,
-      "boundary": 12,
-      "certainty": 0.2
+      "upper": 26,
+      "boundary": 23,
+      "certainty": 0.11538461538461539
     },
     "T1569.003": {
       "lower": 4,
-      "upper": 15,
-      "boundary": 11,
-      "certainty": 0.26666666666666666
+      "upper": 14,
+      "boundary": 10,
+      "certainty": 0.2857142857142857
     },
     "T1134.001": {
       "lower": 1,
@@ -632,9 +626,9 @@
     },
     "T1018": {
       "lower": 7,
-      "upper": 100,
-      "boundary": 93,
-      "certainty": 0.07
+      "upper": 99,
+      "boundary": 92,
+      "certainty": 0.0707070707070707
     },
     "T1027.004": {
       "lower": 2,
@@ -752,9 +746,9 @@
     },
     "T1569.002": {
       "lower": 4,
-      "upper": 86,
-      "boundary": 82,
-      "certainty": 0.046511627906976744
+      "upper": 84,
+      "boundary": 80,
+      "certainty": 0.047619047619047616
     },
     "T1546.012": {
       "lower": 0,
@@ -769,28 +763,10 @@
       "certainty": 0.0
     },
     "T1014": {
-      "lower": 0,
-      "upper": 22,
-      "boundary": 22,
-      "certainty": 0.0
-    },
-    "T1685.006": {
-      "lower": 16,
-      "upper": 30,
-      "boundary": 14,
-      "certainty": 0.5333333333333333
-    },
-    "T1685.004": {
-      "lower": 0,
-      "upper": 11,
-      "boundary": 11,
-      "certainty": 0.0
-    },
-    "T1056.001": {
       "lower": 2,
-      "upper": 17,
-      "boundary": 15,
-      "certainty": 0.11764705882352941
+      "upper": 10,
+      "boundary": 8,
+      "certainty": 0.2
     },
     "T1016.002": {
       "lower": 0,
@@ -1039,10 +1015,10 @@
       "certainty": 0.1111111111111111
     },
     "T1222.002": {
-      "lower": 8,
-      "upper": 21,
-      "boundary": 13,
-      "certainty": 0.38095238095238093
+      "lower": 9,
+      "upper": 19,
+      "boundary": 10,
+      "certainty": 0.47368421052631576
     },
     "T1027.006": {
       "lower": 0,
@@ -1093,10 +1069,10 @@
       "certainty": 0.0
     },
     "T1531": {
-      "lower": 3,
-      "upper": 19,
-      "boundary": 16,
-      "certainty": 0.15789473684210525
+      "lower": 5,
+      "upper": 16,
+      "boundary": 11,
+      "certainty": 0.3125
     },
     "T1497.001": {
       "lower": 5,
@@ -1201,10 +1177,10 @@
       "certainty": 0.16666666666666666
     },
     "T1037.004": {
-      "lower": 3,
-      "upper": 3,
-      "boundary": 0,
-      "certainty": 1.0
+      "lower": 2,
+      "upper": 4,
+      "boundary": 2,
+      "certainty": 0.5
     },
     "T1037.005": {
       "lower": 3,
@@ -1344,11 +1320,23 @@
       "boundary": 4,
       "certainty": 0.42857142857142855
     },
+    "T1056.001": {
+      "lower": 3,
+      "upper": 15,
+      "boundary": 12,
+      "certainty": 0.2
+    },
     "T1053.003": {
       "lower": 2,
       "upper": 11,
       "boundary": 9,
       "certainty": 0.18181818181818182
+    },
+    "T1685.006": {
+      "lower": 16,
+      "upper": 29,
+      "boundary": 13,
+      "certainty": 0.5517241379310345
     },
     "T1055.012": {
       "lower": 0,
@@ -1470,6 +1458,12 @@
       "boundary": 4,
       "certainty": 0.2
     },
+    "T1548.003": {
+      "lower": 5,
+      "upper": 7,
+      "boundary": 2,
+      "certainty": 0.7142857142857143
+    },
     "T1059.006": {
       "lower": 1,
       "upper": 6,
@@ -1513,16 +1507,10 @@
       "certainty": 0.0
     },
     "T1070.006": {
-      "lower": 2,
-      "upper": 20,
-      "boundary": 18,
-      "certainty": 0.1
-    },
-    "T1548.001": {
-      "lower": 7,
-      "upper": 12,
-      "boundary": 5,
-      "certainty": 0.5833333333333334
+      "lower": 3,
+      "upper": 18,
+      "boundary": 15,
+      "certainty": 0.16666666666666666
     },
     "T1553.001": {
       "lower": 0,
@@ -1579,16 +1567,16 @@
       "certainty": 0.5
     },
     "T1078.001": {
-      "lower": 1,
-      "upper": 6,
-      "boundary": 5,
-      "certainty": 0.16666666666666666
+      "lower": 2,
+      "upper": 5,
+      "boundary": 3,
+      "certainty": 0.4
     },
     "T1564.002": {
-      "lower": 0,
-      "upper": 5,
-      "boundary": 5,
-      "certainty": 0.0
+      "lower": 2,
+      "upper": 4,
+      "boundary": 2,
+      "certainty": 0.5
     },
     "T1078.004": {
       "lower": 2,
@@ -1800,6 +1788,12 @@
       "boundary": 0,
       "certainty": 1.0
     },
+    "T1685.004": {
+      "lower": 0,
+      "upper": 10,
+      "boundary": 10,
+      "certainty": 0.0
+    },
     "T1136.003": {
       "lower": 3,
       "upper": 3,
@@ -1843,10 +1837,10 @@
       "certainty": 0.0
     },
     "T1550.003": {
-      "lower": 0,
-      "upper": 5,
-      "boundary": 5,
-      "certainty": 0.0
+      "lower": 1,
+      "upper": 4,
+      "boundary": 3,
+      "certainty": 0.25
     },
     "T1530": {
       "lower": 1,
@@ -1957,10 +1951,16 @@
       "certainty": 0.16666666666666666
     },
     "T1547.012": {
-      "lower": 0,
-      "upper": 2,
+      "lower": 1,
+      "upper": 1,
+      "boundary": 0,
+      "certainty": 1.0
+    },
+    "T1548.001": {
+      "lower": 9,
+      "upper": 11,
       "boundary": 2,
-      "certainty": 0.0
+      "certainty": 0.8181818181818182
     },
     "T1611": {
       "lower": 2,
@@ -2121,16 +2121,16 @@
   },
   "verdict_summary": {
     "records": 1878,
-    "certain": 619,
-    "ambiguous": 1259,
-    "pct_certain": 0.32960596379126733,
+    "certain": 639,
+    "ambiguous": 1239,
+    "pct_certain": 0.3402555910543131,
     "candidate_count_histogram": {
-      "1": 619,
-      "2": 403,
-      "3": 175,
-      "4": 121,
-      "5": 106,
-      "6": 78,
+      "1": 639,
+      "2": 399,
+      "3": 174,
+      "4": 108,
+      "5": 122,
+      "6": 60,
       "7": 29,
       "8": 31,
       "9": 58,
@@ -2528,12 +2528,13 @@
     },
     {
       "index": 30,
-      "certain": true,
-      "n_candidates": 1,
+      "certain": false,
+      "n_candidates": 2,
       "top": "T1003.003",
-      "top_mu": 1.0,
+      "top_mu": 0.5,
       "candidates": [
-        "T1003.003"
+        "T1003.003",
+        "T1053.005"
       ]
     },
     {
@@ -2743,30 +2744,28 @@
     {
       "index": 48,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1003.008",
         "T1036.004",
         "T1078.003",
         "T1136.001",
-        "T1548.003",
         "T1569.003"
       ]
     },
     {
       "index": 49,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1003.008",
         "T1036.004",
         "T1078.003",
         "T1136.001",
-        "T1548.003",
         "T1569.003"
       ]
     },
@@ -3107,29 +3106,23 @@
     },
     {
       "index": 76,
-      "certain": false,
-      "n_candidates": 3,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1014",
-      "top_mu": 0.3333333333333333,
+      "top_mu": 1.0,
       "candidates": [
-        "T1014",
-        "T1685.006",
-        "T1686"
+        "T1014"
       ]
     },
     {
       "index": 77,
       "certain": false,
-      "n_candidates": 6,
-      "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "n_candidates": 2,
+      "top": "T1014",
+      "top_mu": 0.5,
       "candidates": [
-        "T1529",
-        "T1685",
-        "T1685.004",
-        "T1686",
         "T1014",
-        "T1135"
+        "T1685"
       ]
     },
     {
@@ -3146,13 +3139,12 @@
     },
     {
       "index": 79,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1014",
-      "top_mu": 0.5,
+      "top_mu": 1.0,
       "candidates": [
-        "T1014",
-        "T1056.001"
+        "T1014"
       ]
     },
     {
@@ -3487,13 +3479,12 @@
     {
       "index": 104,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1018",
-      "top_mu": 0.25,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1018",
         "T1547.001",
-        "T1569.002",
         "T1685"
       ]
     },
@@ -4635,15 +4626,14 @@
     {
       "index": 192,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1003.008",
         "T1036.004",
         "T1078.003",
         "T1136.001",
-        "T1548.003",
         "T1569.003"
       ]
     },
@@ -4792,12 +4782,13 @@
     },
     {
       "index": 205,
-      "certain": true,
-      "n_candidates": 1,
+      "certain": false,
+      "n_candidates": 2,
       "top": "T1037.004",
-      "top_mu": 1.0,
+      "top_mu": 0.5,
       "candidates": [
-        "T1037.004"
+        "T1037.004",
+        "T1547.006"
       ]
     },
     {
@@ -4886,24 +4877,22 @@
     {
       "index": 214,
       "certain": false,
-      "n_candidates": 3,
-      "top": "T1040",
-      "top_mu": 0.4,
+      "n_candidates": 2,
+      "top": "T1686",
+      "top_mu": 0.6666666666666666,
       "candidates": [
-        "T1040",
         "T1686",
-        "T1685"
+        "T1040"
       ]
     },
     {
       "index": 215,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1040",
-      "top_mu": 0.5,
+      "top_mu": 1.0,
       "candidates": [
-        "T1040",
-        "T1078.003"
+        "T1040"
       ]
     },
     {
@@ -4972,13 +4961,12 @@
     },
     {
       "index": 221,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1040",
-      "top_mu": 0.5,
+      "top_mu": 1.0,
       "candidates": [
-        "T1040",
-        "T1078.003"
+        "T1040"
       ]
     },
     {
@@ -4995,12 +4983,11 @@
     {
       "index": 223,
       "certain": false,
-      "n_candidates": 3,
+      "n_candidates": 2,
       "top": "T1040",
-      "top_mu": 0.4,
+      "top_mu": 0.5,
       "candidates": [
         "T1040",
-        "T1686",
         "T1685"
       ]
     },
@@ -5268,13 +5255,12 @@
     },
     {
       "index": 242,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1046",
-      "top_mu": 0.5,
+      "top_mu": 1.0,
       "candidates": [
-        "T1046",
-        "T1685"
+        "T1046"
       ]
     },
     {
@@ -5925,11 +5911,12 @@
     },
     {
       "index": 295,
-      "certain": true,
-      "n_candidates": 1,
-      "top": "T1053.005",
-      "top_mu": 1.0,
+      "certain": false,
+      "n_candidates": 2,
+      "top": "T1003.003",
+      "top_mu": 0.5,
       "candidates": [
+        "T1003.003",
         "T1053.005"
       ]
     },
@@ -6465,25 +6452,23 @@
     },
     {
       "index": 339,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1014",
-      "top_mu": 0.5,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1056.001",
+      "top_mu": 1.0,
       "candidates": [
-        "T1014",
         "T1056.001"
       ]
     },
     {
       "index": 340,
       "certain": false,
-      "n_candidates": 3,
+      "n_candidates": 2,
       "top": "T1056.001",
-      "top_mu": 0.3333333333333333,
+      "top_mu": 0.5,
       "candidates": [
         "T1056.001",
-        "T1136.001",
-        "T1548.003"
+        "T1136.001"
       ]
     },
     {
@@ -8240,12 +8225,11 @@
     },
     {
       "index": 475,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1548.001",
-      "top_mu": 0.6666666666666666,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1070.006",
+      "top_mu": 1.0,
       "candidates": [
-        "T1548.001",
         "T1070.006"
       ]
     },
@@ -8598,13 +8582,12 @@
     },
     {
       "index": 507,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1078.001",
-      "top_mu": 0.5,
+      "top_mu": 1.0,
       "candidates": [
-        "T1078.001",
-        "T1531"
+        "T1078.001"
       ]
     },
     {
@@ -8641,23 +8624,21 @@
     },
     {
       "index": 511,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1040",
-      "top_mu": 0.5,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1078.003",
+      "top_mu": 1.0,
       "candidates": [
-        "T1040",
         "T1078.003"
       ]
     },
     {
       "index": 512,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1040",
-      "top_mu": 0.5,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1078.003",
+      "top_mu": 1.0,
       "candidates": [
-        "T1040",
         "T1078.003"
       ]
     },
@@ -8684,12 +8665,11 @@
     {
       "index": 515,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1078.003",
-      "top_mu": 0.25,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1078.003",
-        "T1082",
         "T1136.001",
         "T1546.004"
       ]
@@ -8707,15 +8687,14 @@
     {
       "index": 517,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1003.008",
         "T1036.004",
         "T1078.003",
         "T1136.001",
-        "T1548.003",
         "T1569.003"
       ]
     },
@@ -8836,15 +8815,12 @@
     },
     {
       "index": 528,
-      "certain": false,
-      "n_candidates": 4,
-      "top": "T1078.003",
-      "top_mu": 0.25,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1082",
+      "top_mu": 1.0,
       "candidates": [
-        "T1078.003",
-        "T1082",
-        "T1136.001",
-        "T1546.004"
+        "T1082"
       ]
     },
     {
@@ -13498,28 +13474,26 @@
     {
       "index": 864,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1529",
-      "top_mu": 0.4,
+      "top_mu": 0.5,
       "candidates": [
         "T1529",
         "T1135",
-        "T1547.006",
         "T1685"
       ]
     },
     {
       "index": 865,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
@@ -13679,13 +13653,12 @@
     {
       "index": 876,
       "certain": false,
-      "n_candidates": 3,
+      "n_candidates": 2,
       "top": "T1056.001",
-      "top_mu": 0.3333333333333333,
+      "top_mu": 0.5,
       "candidates": [
         "T1056.001",
-        "T1136.001",
-        "T1548.003"
+        "T1136.001"
       ]
     },
     {
@@ -13727,12 +13700,11 @@
     {
       "index": 880,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1078.003",
-      "top_mu": 0.25,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1078.003",
-        "T1082",
         "T1136.001",
         "T1546.004"
       ]
@@ -13740,15 +13712,14 @@
     {
       "index": 881,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1003.008",
         "T1036.004",
         "T1078.003",
         "T1136.001",
-        "T1548.003",
         "T1569.003"
       ]
     },
@@ -16560,12 +16531,11 @@
     },
     {
       "index": 1097,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1529",
-      "top_mu": 0.6666666666666666,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1222.002",
+      "top_mu": 1.0,
       "candidates": [
-        "T1529",
         "T1222.002"
       ]
     },
@@ -17590,12 +17560,13 @@
     },
     {
       "index": 1178,
-      "certain": true,
-      "n_candidates": 1,
+      "certain": false,
+      "n_candidates": 2,
       "top": "T1518.001",
-      "top_mu": 1.0,
+      "top_mu": 0.5,
       "candidates": [
-        "T1518.001"
+        "T1518.001",
+        "T1569.002"
       ]
     },
     {
@@ -17861,24 +17832,22 @@
     },
     {
       "index": 1197,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1529",
-      "top_mu": 0.6666666666666666,
+      "top_mu": 1.0,
       "candidates": [
-        "T1529",
-        "T1222.002"
+        "T1529"
       ]
     },
     {
       "index": 1198,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1529",
-      "top_mu": 0.6666666666666666,
+      "top_mu": 1.0,
       "candidates": [
-        "T1529",
-        "T1222.002"
+        "T1529"
       ]
     },
     {
@@ -17894,43 +17863,40 @@
     {
       "index": 1200,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
     {
       "index": 1201,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
     {
       "index": 1202,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1529",
-      "top_mu": 0.4,
+      "top_mu": 0.5,
       "candidates": [
         "T1529",
         "T1135",
-        "T1547.006",
         "T1685"
       ]
     },
@@ -17947,28 +17913,26 @@
     {
       "index": 1204,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
     {
       "index": 1205,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1529",
-      "top_mu": 0.4,
+      "top_mu": 0.5,
       "candidates": [
         "T1529",
         "T1135",
-        "T1547.006",
         "T1685"
       ]
     },
@@ -18118,23 +18082,21 @@
     },
     {
       "index": 1217,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1564.002",
-      "top_mu": 0.6666666666666666,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1531",
+      "top_mu": 1.0,
       "candidates": [
-        "T1564.002",
         "T1531"
       ]
     },
     {
       "index": 1218,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1078.001",
-      "top_mu": 0.5,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1531",
+      "top_mu": 1.0,
       "candidates": [
-        "T1078.001",
         "T1531"
       ]
     },
@@ -18565,12 +18527,11 @@
     {
       "index": 1253,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1078.003",
-      "top_mu": 0.25,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1078.003",
-        "T1082",
         "T1136.001",
         "T1546.004"
       ]
@@ -19396,13 +19357,12 @@
     {
       "index": 1314,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1018",
-      "top_mu": 0.25,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1018",
         "T1547.001",
-        "T1569.002",
         "T1685"
       ]
     },
@@ -19611,24 +19571,22 @@
     },
     {
       "index": 1330,
-      "certain": false,
-      "n_candidates": 4,
-      "top": "T1529",
-      "top_mu": 0.4,
-      "candidates": [
-        "T1529",
-        "T1135",
-        "T1547.006",
-        "T1685"
-      ]
-    },
-    {
-      "index": 1331,
       "certain": true,
       "n_candidates": 1,
       "top": "T1547.006",
       "top_mu": 1.0,
       "candidates": [
+        "T1547.006"
+      ]
+    },
+    {
+      "index": 1331,
+      "certain": false,
+      "n_candidates": 2,
+      "top": "T1037.004",
+      "top_mu": 0.5,
+      "candidates": [
+        "T1037.004",
         "T1547.006"
       ]
     },
@@ -19753,13 +19711,12 @@
     },
     {
       "index": 1341,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1547.012",
-      "top_mu": 0.5,
+      "top_mu": 1.0,
       "candidates": [
-        "T1547.012",
-        "T1550.003"
+        "T1547.012"
       ]
     },
     {
@@ -19887,13 +19844,12 @@
     },
     {
       "index": 1352,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1548.001",
-      "top_mu": 0.6666666666666666,
+      "top_mu": 1.0,
       "candidates": [
-        "T1548.001",
-        "T1070.006"
+        "T1548.001"
       ]
     },
     {
@@ -19908,13 +19864,12 @@
     },
     {
       "index": 1354,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1548.001",
-      "top_mu": 0.6666666666666666,
+      "top_mu": 1.0,
       "candidates": [
-        "T1548.001",
-        "T1070.006"
+        "T1548.001"
       ]
     },
     {
@@ -20409,13 +20364,11 @@
     },
     {
       "index": 1389,
-      "certain": false,
-      "n_candidates": 3,
-      "top": "T1056.001",
-      "top_mu": 0.3333333333333333,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1548.003",
+      "top_mu": 1.0,
       "candidates": [
-        "T1056.001",
-        "T1136.001",
         "T1548.003"
       ]
     },
@@ -20451,17 +20404,12 @@
     },
     {
       "index": 1393,
-      "certain": false,
-      "n_candidates": 6,
-      "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1548.003",
+      "top_mu": 1.0,
       "candidates": [
-        "T1003.008",
-        "T1036.004",
-        "T1078.003",
-        "T1136.001",
-        "T1548.003",
-        "T1569.003"
+        "T1548.003"
       ]
     },
     {
@@ -20516,12 +20464,11 @@
     },
     {
       "index": 1398,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1547.012",
-      "top_mu": 0.5,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1550.003",
+      "top_mu": 1.0,
       "candidates": [
-        "T1547.012",
         "T1550.003"
       ]
     },
@@ -22734,24 +22681,22 @@
     },
     {
       "index": 1571,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1564.002",
-      "top_mu": 0.6666666666666666,
+      "top_mu": 1.0,
       "candidates": [
-        "T1564.002",
-        "T1531"
+        "T1564.002"
       ]
     },
     {
       "index": 1572,
-      "certain": false,
-      "n_candidates": 2,
+      "certain": true,
+      "n_candidates": 1,
       "top": "T1564.002",
-      "top_mu": 0.6666666666666666,
+      "top_mu": 1.0,
       "candidates": [
-        "T1564.002",
-        "T1531"
+        "T1564.002"
       ]
     },
     {
@@ -23142,14 +23087,12 @@
     {
       "index": 1605,
       "certain": false,
-      "n_candidates": 4,
-      "top": "T1018",
-      "top_mu": 0.25,
+      "n_candidates": 2,
+      "top": "T1518.001",
+      "top_mu": 0.5,
       "candidates": [
-        "T1018",
-        "T1547.001",
-        "T1569.002",
-        "T1685"
+        "T1518.001",
+        "T1569.002"
       ]
     },
     {
@@ -23275,15 +23218,14 @@
     {
       "index": 1616,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1003.008",
-      "top_mu": 0.2857142857142857,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1003.008",
         "T1036.004",
         "T1078.003",
         "T1136.001",
-        "T1548.003",
         "T1569.003"
       ]
     },
@@ -24647,30 +24589,28 @@
     {
       "index": 1731,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
     {
       "index": 1732,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
@@ -24848,11 +24788,10 @@
     {
       "index": 1749,
       "certain": false,
-      "n_candidates": 3,
-      "top": "T1014",
-      "top_mu": 0.3333333333333333,
+      "n_candidates": 2,
+      "top": "T1685.006",
+      "top_mu": 0.5,
       "candidates": [
-        "T1014",
         "T1685.006",
         "T1686"
       ]
@@ -24949,12 +24888,11 @@
     {
       "index": 1758,
       "certain": false,
-      "n_candidates": 3,
+      "n_candidates": 2,
       "top": "T1040",
-      "top_mu": 0.4,
+      "top_mu": 0.5,
       "candidates": [
         "T1040",
-        "T1686",
         "T1685"
       ]
     },
@@ -25003,15 +24941,14 @@
     {
       "index": 1763,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
@@ -25274,13 +25211,12 @@
     {
       "index": 1786,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1018",
-      "top_mu": 0.25,
+      "top_mu": 0.3333333333333333,
       "candidates": [
         "T1018",
         "T1547.001",
-        "T1569.002",
         "T1685"
       ]
     },
@@ -25431,25 +25367,25 @@
     {
       "index": 1798,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
     {
       "index": 1799,
-      "certain": true,
-      "n_candidates": 1,
-      "top": "T1685",
-      "top_mu": 1.0,
+      "certain": false,
+      "n_candidates": 2,
+      "top": "T1014",
+      "top_mu": 0.5,
       "candidates": [
+        "T1014",
         "T1685"
       ]
     },
@@ -25532,12 +25468,11 @@
     },
     {
       "index": 1806,
-      "certain": false,
-      "n_candidates": 2,
-      "top": "T1046",
-      "top_mu": 0.5,
+      "certain": true,
+      "n_candidates": 1,
+      "top": "T1685",
+      "top_mu": 1.0,
       "candidates": [
-        "T1046",
         "T1685"
       ]
     },
@@ -25701,13 +25636,12 @@
     {
       "index": 1818,
       "certain": false,
-      "n_candidates": 4,
+      "n_candidates": 3,
       "top": "T1529",
-      "top_mu": 0.4,
+      "top_mu": 0.5,
       "candidates": [
         "T1529",
         "T1135",
-        "T1547.006",
         "T1685"
       ]
     },
@@ -26006,15 +25940,14 @@
     {
       "index": 1843,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
@@ -26042,28 +25975,26 @@
     {
       "index": 1846,
       "certain": false,
-      "n_candidates": 6,
+      "n_candidates": 5,
       "top": "T1529",
-      "top_mu": 0.2727272727272727,
+      "top_mu": 0.3,
       "candidates": [
         "T1529",
         "T1685",
         "T1685.004",
         "T1686",
-        "T1014",
         "T1135"
       ]
     },
     {
       "index": 1847,
       "certain": false,
-      "n_candidates": 3,
-      "top": "T1040",
-      "top_mu": 0.4,
+      "n_candidates": 2,
+      "top": "T1686",
+      "top_mu": 0.6666666666666666,
       "candidates": [
-        "T1040",
         "T1686",
-        "T1685"
+        "T1040"
       ]
     },
     {
@@ -26127,11 +26058,10 @@
     {
       "index": 1853,
       "certain": false,
-      "n_candidates": 3,
-      "top": "T1014",
-      "top_mu": 0.3333333333333333,
+      "n_candidates": 2,
+      "top": "T1685.006",
+      "top_mu": 0.5,
       "candidates": [
-        "T1014",
         "T1685.006",
         "T1686"
       ]
@@ -26149,13 +26079,12 @@
     {
       "index": 1855,
       "certain": false,
-      "n_candidates": 3,
-      "top": "T1040",
-      "top_mu": 0.4,
+      "n_candidates": 2,
+      "top": "T1686",
+      "top_mu": 0.6666666666666666,
       "candidates": [
-        "T1040",
         "T1686",
-        "T1685"
+        "T1040"
       ]
     },
     {

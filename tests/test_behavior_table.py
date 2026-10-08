@@ -32,7 +32,9 @@ TABLE = PROCESSED_DIR / "behavior_table.csv"
     [
         ("reg", "persistence"),
         ("reg.exe", "persistence"),
-        ("sudo", "other"),                    # not in the curated map -> other
+        ("sudo", "execution"),
+        ("su", "execution"),
+        ("doas", "execution"),
         ("cmd", "shell"),
         ("cmd.exe", "shell"),
         ("C:\\Windows\\System32\\cmd.exe", "shell"),

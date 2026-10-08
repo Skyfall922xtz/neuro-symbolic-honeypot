@@ -1,6 +1,6 @@
 # Task 2.1 — Observation Representation & Attribute Coarsening
 
-Generated: 2026-10-08T16:33:25.713203+00:00
+Generated: 2026-10-08T17:26:53.293859+00:00
 Source: `data/processed/behavior_dataset.csv` (1,878 records) -> `behavior_table.csv`
 
 ## Attribute cardinalities
@@ -31,7 +31,7 @@ command. The singleton fraction is therefore the real test of a reusable represe
 |---|---|---|---|---|---|---|---|
 | primary_binary (RAW, 1 attr) | 565 | 565 | 352 | 18.7% | 3.32 | 1 | 0.293 |
 | binary_family (COARSENED, 1 attr) | 13 | 13 | 1 | 0.1% | 144.46 | 59 | 0.001 |
-| full condition set (9 attrs) | 815 | 815 | 468 | 24.9% | 2.30 | 1 | 0.330 |
+| full condition set (9 attrs) | 830 | 830 | 485 | 25.8% | 2.26 | 1 | 0.340 |
 
 Coarsening `primary_binary` (565 values) into `binary_family`
 (13 values) removes **351
@@ -51,7 +51,7 @@ measurements were rejected during this task:
    is a **sample-size artifact**: the test split is smaller, so its granules are more often
    decision-pure. Reporting it would have been misleading.
 2. **singletons of the full set vs one raw attribute** — the 9-attribute set has *more*
-   singletons (468) than raw `primary_binary` alone, but only
+   singletons (485) than raw `primary_binary` alone, but only
    because 9 dimensions always partition finer than 1. Not evidence either way.
 
 The Task 2.0 subset result (adding `primary_binary` pushed gamma 0.450 -> 0.767 by
@@ -62,8 +62,8 @@ failure mode.
 
 | family | records | share |
 |---|---|---|
-| other | 573 | 30.5% |
-| execution | 254 | 13.5% |
+| other | 494 | 26.3% |
+| execution | 333 | 17.7% |
 | script_construct | 253 | 13.5% |
 | file_ops | 248 | 13.2% |
 | persistence | 220 | 11.7% |
@@ -93,28 +93,28 @@ significance-based pruning rather than relying on reducts to shrink the set.
 
 | attribute | gamma loss if removed |
 |---|---|
-| binary_family | 419/1878 |
+| binary_family | 439/1878 |
 | arg_count_bucket | 233/1878 |
-| executor | 33/313 |
-| elevation_required | 33/313 |
-| command_length_bucket | 32/313 |
-| has_path | 53/626 |
-| has_network | 71/939 |
-| has_pipe_or_redirect | 68/939 |
-| platform_group | 59/939 |
+| executor | 199/1878 |
+| command_length_bucket | 193/1878 |
+| elevation_required | 185/1878 |
+| has_path | 82/939 |
+| has_network | 74/939 |
+| has_pipe_or_redirect | 67/939 |
+| platform_group | 61/939 |
 
 ## Most ambiguous techniques (largest boundary region)
 
 | technique | lower (certain) | upper (possible) | boundary | certainty |
 |---|---|---|---|---|
-| T1685 | 33 | 283 | 250 | 0.1166 |
+| T1685 | 33 | 277 | 244 | 0.1191 |
 | T1112 | 4 | 215 | 211 | 0.0186 |
 | T1548.002 | 1 | 171 | 170 | 0.0058 |
-| T1547.001 | 1 | 144 | 143 | 0.0069 |
+| T1547.001 | 1 | 143 | 142 | 0.007 |
 | T1087.002 | 9 | 137 | 128 | 0.0657 |
 | T1546 | 2 | 111 | 109 | 0.018 |
-| T1082 | 13 | 117 | 104 | 0.1111 |
-| T1135 | 3 | 105 | 102 | 0.0286 |
+| T1082 | 14 | 114 | 100 | 0.1228 |
+| T1135 | 3 | 103 | 100 | 0.0291 |
 | T1110.003 | 2 | 99 | 97 | 0.0202 |
 | T1218 | 3 | 99 | 96 | 0.0303 |
 
