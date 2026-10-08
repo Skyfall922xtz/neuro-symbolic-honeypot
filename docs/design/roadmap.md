@@ -15,12 +15,13 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 
 - [x] **2.0** *(NEW)* Rough-Set smoke test on a 60-record subset *(gate 12/12)* —
       gamma(C,D) = 0.45, 30 classes, 1 reduct, core of 6 attributes
-- [ ] **2.1** Collect / represent attacker observations — **must coarsen
-      high-cardinality attributes** (`primary_binary` has 565 values and collapses
-      the partition to near-singletons; discretize before use)
-- [ ] **2.2** Build behavioural granules (equivalence classes)
+- [x] **2.1** Observation representation + attribute coarsening *(gate 17/17)* —
+      `primary_binary` (565 values) → `binary_family` (13 families); singleton
+      granules cut from 18.7% → ~0.05% of records; table at `data/processed/behavior_table.csv`
+- [ ] **2.2** Build behavioural granules (equivalence classes) at scale
 - [ ] **2.3** Rough/Fuzzy reasoning: lower/upper approximation, boundary region
-- [ ] **2.4** Attribute reduction / reducts
+- [ ] **2.4** Attribute reduction / reducts — note the 9-attribute set has a single
+      full-size reduct, so use significance-based pruning, not reducts, to shrink it
 
 ## Phase 3 — Neuro-symbolic reasoning engine (W6–7)
 
