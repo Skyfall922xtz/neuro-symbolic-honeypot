@@ -1,0 +1,460 @@
+"""Phase 3 / Task 3.4 — adaptive response generation.
+
+This is where the SLM **drives** rather than advises. Classification (Task 3.3) asks "what is
+the attacker doing?"; response generation asks "what should the honeypot do about it?" — a
+generative policy question the granular layer cannot answer on its own.
+
+The core idea is an explicit **explore / exploit** split, and it is the whole point of having
+granular uncertainty in the loop:
+
+* **Uncertain** (ambiguous / unknown verdict) -> **explore**. Choose the deception action that
+  is expected to *reduce* the uncertainty most: an action whose elicited behaviour would
+  separate the surviving candidates. This is textbook expected information gain (EIG) over the
+  granular candidate distribution, and it is what makes the honeypot *adaptive* rather than
+  merely deceptive.
+* **Certain** (a TTP reached the membership threshold) -> **exploit**. The information gain of
+  further probing is ~0, so the objective switches to **engagement**: sustain the attacker's
+  attention on the confirmed TTP to maximise dwell time and intelligence yield.
+
+Everything is computed against the SAME candidate distribution the granular layer produced, so
+the response is uncertainty-aware by construction rather than by assertion.
+
+Design mirrors Task 3.2: a deterministic `PolicyPlanner` (always available, testable, and the
+ablation baseline) plus an optional `SLMPlanner` constrained to the same action set so it
+cannot invent a response the honeypot cannot execute.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from dataclasses import dataclass, field
+
+from ..granular.behavior_table import to_decision_row
+from ..reasoning.granular_engine import GranularVerdict, KnowledgeGraphView
+
+# ---------------------------------------------------------------------------
+# Action catalogue
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class DeceptionAction:
+    """One thing a honeypot can actually do.
+
+    `elicits_family` is the behavioural family of command the action is designed to draw out —
+    the hook that lets us compute information gain against the granular candidate set.
+    `engagement` is a rough weight on how much the action prolongs the session (dwell time).
+    """
+
+    key: str
+    description: str
+    elicits_family: str | None
+    engagement: float
+    rationale: str
+
+
+ACTIONS: tuple[DeceptionAction, ...] = (
+    DeceptionAction(
+        "expose_credential_store",
+        "Present a believable credential store (shadow/registry hive)",
+        "credential_access", 0.75,
+        "Invites credential-access commands, which are highly diagnostic between TTPs.",
+    ),
+    DeceptionAction(
+        "expose_system_inventory",
+        "Expose host inventory, users and running services",
+        "discovery", 0.70,
+        "Discovery is the most common precursor; cheap to serve and keeps the session alive.",
+    ),
+    DeceptionAction(
+        "expose_shell",
+        "Offer an interactive shell with plausible history",
+        "execution", 0.80,
+        "Deepens the illusion of a real foothold and elicits execution-family commands.",
+    ),
+    DeceptionAction(
+        "offer_network_path",
+        "Advertise a reachable internal host or egress path",
+        "network_transfer", 0.65,
+        "Draws transfer/command-and-control behaviour, separating exfiltration TTPs.",
+    ),
+    DeceptionAction(
+        "expose_file_share",
+        "Mount a fake document share with realistic files",
+        "file_ops", 0.60,
+        "Elicits file operations; useful for separating collection-style techniques.",
+    ),
+    DeceptionAction(
+        "present_persistence_hook",
+        "Leave a writable service or startup path visible",
+        "persistence", 0.85,
+        "Persistence attempts are strongly technique-specific and prolong engagement.",
+    ),
+    DeceptionAction(
+        "degrade_defences",
+        "Show a disabled or misconfigured security control",
+        "defense_evasion", 0.60,
+        "Encourages defence-evasion behaviour instead of the attacker leaving.",
+    ),
+    DeceptionAction(
+        "stall",
+        "Introduce plausible latency without changing the surface",
+        None, 0.45,
+        "Buys time and elicits retries, but does not deepen engagement on its own.",
+    ),
+    DeceptionAction(
+        "terminate",
+        "Close the session cleanly",
+        None, 0.0,
+        "Ends engagement. Only chosen when the session is no longer informative.",
+    ),
+)
+
+ACTIONS_BY_KEY: dict[str, DeceptionAction] = {a.key: a for a in ACTIONS}
+
+# exploit-mode fallback when the confirmed technique has no usable family profile
+_DEFAULT_EXPLOIT = "expose_system_inventory"
+
+
+# ---------------------------------------------------------------------------
+# Family profiles (from the labelled corpus)
+# ---------------------------------------------------------------------------
+@dataclass
+class FamilyProfiles:
+    """P(binary_family | technique), Laplace-smoothed.
+
+    Built from the Atomic Red Team corpus: for each technique, how often its known commands
+    fall into each behavioural family. This is what lets us ask "if we expose X, which
+    candidates would bite?"
+    """
+
+    table: dict[str, dict[str, float]] = field(default_factory=dict)
+    families: tuple[str, ...] = ()
+    alpha: float = 1.0
+
+    @classmethod
+    def build(cls, rows: list[dict], alpha: float = 1.0) -> "FamilyProfiles":
+        counts: dict[str, Counter] = {}
+        families: set[str] = set()
+        for r in rows:
+            fam = to_decision_row(r)["binary_family"]
+            families.add(fam)
+            counts.setdefault(r["technique_id"], Counter())[fam] += 1
+
+        fam_list = tuple(sorted(families))
+        n_fam = len(fam_list)
+        table: dict[str, dict[str, float]] = {}
+        for tech, c in counts.items():
+            total = sum(c.values())
+            table[tech] = {
+                f: (c.get(f, 0) + alpha) / (total + alpha * n_fam) for f in fam_list
+            }
+        return cls(table=table, families=fam_list, alpha=alpha)
+
+    def likelihood(self, technique: str, family: str) -> float:
+        """P(family | technique). Unseen techniques fall back to a flat prior."""
+        row = self.table.get(technique)
+        if not row:
+            return 1.0 / len(self.families) if self.families else 0.0
+        return row.get(family, 0.0)
+
+    def dominant_family(self, technique: str) -> str | None:
+        row = self.table.get(technique)
+        if not row:
+            return None
+        return max(row, key=lambda f: (row[f], f))
+
+
+# ---------------------------------------------------------------------------
+# Scoring
+# ---------------------------------------------------------------------------
+@dataclass
+class ScoredAction:
+    action: DeceptionAction
+    information_gain: float
+    elicitation_probability: float
+    engagement: float
+    score: float
+
+    def as_dict(self) -> dict:
+        return {
+            "action": self.action.key,
+            "description": self.action.description,
+            "information_gain": round(self.information_gain, 4),
+            "elicitation_probability": round(self.elicitation_probability, 4),
+            "engagement": self.engagement,
+            "score": round(self.score, 4),
+        }
+
+
+def _entropy(p: list[float]) -> float:
+    return -sum(x * math.log2(x) for x in p if x > 0)
+
+
+def _prior(verdict: GranularVerdict) -> dict[str, float]:
+    """Normalise memberships into a probability distribution over candidates."""
+    total = sum(verdict.memberships.values(), 0)
+    if not total:
+        return {}
+    return {t: float(mu) / float(total) for t, mu in verdict.memberships.items()}
+
+
+def expected_information_gain(prior: dict[str, float], family: str,
+                              profiles: FamilyProfiles) -> float:
+    """Expected reduction in candidate entropy from observing `family`.
+
+    Standard EIG over a binary observation (family seen / not seen):
+
+        EIG = H(p) - [ P(F)·H(p|F) + P(not F)·H(p|not F) ]
+
+    with the posterior proportional to the prior times the per-technique likelihood.
+    """
+    if not prior or not profiles.families:
+        return 0.0
+
+    h_prior = _entropy(list(prior.values()))
+    if h_prior == 0.0:
+        return 0.0                                   # already certain: nothing to learn
+
+    lik = {t: profiles.likelihood(t, family) for t in prior}
+    p_f = sum(prior[t] * lik[t] for t in prior)
+    if p_f <= 0.0 or p_f >= 1.0:
+        return 0.0                                   # observation is not informative
+
+    post_f = {t: prior[t] * lik[t] / p_f for t in prior}
+    post_nf = {t: prior[t] * (1 - lik[t]) / (1 - p_f) for t in prior}
+
+    h_post = p_f * _entropy(list(post_f.values())) + (1 - p_f) * _entropy(list(post_nf.values()))
+    return max(0.0, h_prior - h_post)
+
+
+def score_actions(verdict: GranularVerdict, profiles: FamilyProfiles,
+                  mode: str) -> list[ScoredAction]:
+    """Score every executable action for the chosen objective.
+
+    **explore** scores by expected information gain — what would teach us the most.
+
+    **exploit** scores by ``engagement x consistency``, where consistency is the probability
+    that the *confirmed* technique would exhibit the behaviour the action elicits. Scoring on
+    engagement alone was tried first and is wrong: `stall` has a high engagement weight, so
+    exploit mode collapsed to always stalling. Leaning into the attacker's own behaviour is
+    both more engaging and more diagnostic of intent.
+    """
+    prior = _prior(verdict)
+    confirmed = verdict.top[0] if verdict.top else None
+    out: list[ScoredAction] = []
+    for action in ACTIONS:
+        if action.key == "terminate":
+            out.append(ScoredAction(action, 0.0, 0.0, action.engagement, 0.0))
+            continue
+
+        if not action.elicits_family or action.elicits_family not in profiles.families:
+            gain, p_elicit = 0.0, 0.0
+        else:
+            gain = expected_information_gain(prior, action.elicits_family, profiles)
+            p_elicit = sum(prior[t] * profiles.likelihood(t, action.elicits_family) for t in prior)
+
+        if mode == "explore":
+            score = gain
+        else:
+            if action.elicits_family is None:
+                consistency = 0.5                     # neutral: latency contradicts nothing
+            elif confirmed is None:
+                consistency = p_elicit
+            else:
+                consistency = profiles.likelihood(confirmed, action.elicits_family)
+            score = action.engagement * consistency
+        out.append(ScoredAction(action, gain, p_elicit, action.engagement, score))
+    out.sort(key=lambda s: (-s.score, -s.information_gain, s.action.key))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Policy
+# ---------------------------------------------------------------------------
+@dataclass
+class ResponsePolicy:
+    action: DeceptionAction
+    mode: str                                   # "explore" | "exploit"
+    expected_information_gain: float
+    rationale: str
+    alternatives: list[ScoredAction] = field(default_factory=list)
+    uncertainty: dict = field(default_factory=dict)
+    intelligence: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {
+            "action": self.action.key,
+            "description": self.action.description,
+            "mode": self.mode,
+            "expected_information_gain": round(self.expected_information_gain, 4),
+            "rationale": self.rationale,
+            "uncertainty": self.uncertainty,
+            "intelligence": self.intelligence,
+            "alternatives": [s.as_dict() for s in self.alternatives[:4]],
+        }
+
+
+class PolicyPlanner:
+    """Deterministic response planner. No model required.
+
+    Doubles as the ablation baseline: "static/dumb" response can be modelled as always
+    returning the same action, and "granular-aware" is this planner.
+    """
+
+    name = "policy"
+
+    def __init__(self, profiles: FamilyProfiles, kg: KnowledgeGraphView | None = None,
+                 min_gain: float = 0.05) -> None:
+        self.profiles = profiles
+        self.kg = kg
+        self.min_gain = min_gain
+
+    def plan(self, verdict: GranularVerdict,
+             session_features: dict | None = None) -> ResponsePolicy:
+        certain = verdict.verdict == "certain"
+        mode = "exploit" if certain else "explore"
+
+        scored = score_actions(verdict, self.profiles, mode)
+
+        if mode == "explore":
+            best = scored[0]
+            if best.information_gain < self.min_gain:
+                # no action would teach us anything: buy time instead of guessing
+                stall = next(s for s in scored if s.action.key == "stall")
+                chosen = stall
+                why = (f"No action is expected to reduce the candidate set "
+                       f"(best EIG {best.information_gain:.3f} < {self.min_gain}); "
+                       f"stalling to elicit more evidence before committing.")
+            else:
+                chosen = best
+                why = (f"Uncertain ({verdict.verdict}); chose the action with the highest "
+                       f"expected information gain ({best.information_gain:.3f} bits) to "
+                       f"separate {len(verdict.upper)} surviving candidates.")
+        else:
+            top = verdict.top[0] if verdict.top else None
+            fam = self.profiles.dominant_family(top) if top else None
+            pick = next((s for s in scored if s.action.elicits_family == fam), None)
+            if pick is None:
+                pick = next(s for s in scored if s.action.key == _DEFAULT_EXPLOIT)
+            chosen = pick
+            why = (f"{top} is confirmed (membership {float(verdict.confidence):.3f}); further "
+                   f"probing has ~0 information gain, so the objective switches to engagement "
+                   f"and the honeypot leans into the attacker's own dominant behaviour "
+                   f"({fam}).")
+
+        return ResponsePolicy(
+            action=chosen.action,
+            mode=mode,
+            expected_information_gain=chosen.information_gain,
+            rationale=why,
+            alternatives=scored,
+            uncertainty={
+                "verdict": verdict.verdict,
+                "confidence": float(verdict.confidence),
+                "support": verdict.support,
+                "upper": len(verdict.upper),
+                "boundary": len(verdict.boundary),
+                "cross_goal": verdict.cross_goal,
+            },
+            intelligence=self._intelligence(verdict),
+        )
+
+    def _intelligence(self, verdict: GranularVerdict) -> dict:
+        """The defender-facing product: what we believe and what can be done about it."""
+        if self.kg is None:
+            return {}
+        ranked = verdict.ranked[:5]
+        mitigations: set[str] = set()
+        for t in (verdict.lower or ([verdict.top[0]] if verdict.top else [])):
+            mitigations.update(self.kg.mitigations(t))
+        return {
+            "techniques": [
+                {"technique_id": t, "name": self.kg.name(t), "membership": round(float(mu), 4)}
+                for t, mu in ranked
+            ],
+            "tactics": {self.kg.tactic_label(k): round(float(v), 4)
+                        for k, v in sorted(verdict.tactics.items(), key=lambda kv: -kv[1])},
+            "recommended_mitigations": sorted(mitigations),
+            "cross_goal": verdict.cross_goal,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Optional SLM planner
+# ---------------------------------------------------------------------------
+_SLM_SYSTEM = (
+    "You are a deception controller for a honeypot. You are given the observed attacker "
+    "behaviour, a ranked candidate set of MITRE ATT&CK techniques with uncertainty, and a "
+    "fixed menu of deception actions. Choose the single best action. Reply with JSON ONLY: "
+    '{"action":"<key>","rationale":"short reason"}. The action MUST be one of the supplied '
+    "keys — never invent one."
+)
+
+
+def build_slm_prompt(verdict: GranularVerdict, kg: KnowledgeGraphView | None,
+                     session_features: dict | None = None) -> str:
+    lines = []
+    if session_features:
+        lines.append(f"Session: {session_features.get('n_commands')} commands, "
+                     f"families {', '.join(session_features.get('distinct_families', []))}")
+    lines.append(f"Granular verdict: {verdict.verdict} "
+                 f"(confidence {float(verdict.confidence):.3f}, "
+                 f"{len(verdict.upper)} candidates, boundary {len(verdict.boundary)})")
+    lines.append("Candidates (technique, membership):")
+    for t, mu in verdict.ranked[:8]:
+        nm = kg.name(t) if kg else None
+        lines.append(f"  - {t} {nm or ''} ({float(mu):.3f})")
+    lines.append("Available actions:")
+    for a in ACTIONS:
+        lines.append(f"  - {a.key}: {a.description}")
+    return "\n".join(lines)
+
+
+class SLMPlanner:
+    """Drives response selection with the SLM, constrained to the action catalogue.
+
+    Unlike the Task 3.3 ranking role (advisory), here the model genuinely chooses. It is
+    still bounded: an action key outside the catalogue is rejected, exactly as an invented
+    technique id is rejected during classification.
+    """
+
+    def __init__(self, reasoner, profiles: FamilyProfiles,
+                 kg: KnowledgeGraphView | None = None, min_gain: float = 0.05) -> None:
+        self.reasoner = reasoner
+        self.fallback = PolicyPlanner(profiles, kg, min_gain)
+        self.profiles = profiles
+        self.kg = kg
+        self.name = f"slm+{getattr(reasoner, 'name', 'reasoner')}"
+
+    def is_available(self) -> bool:
+        return self.reasoner.is_available()
+
+    def plan(self, verdict: GranularVerdict,
+             session_features: dict | None = None) -> ResponsePolicy:
+        base = self.fallback.plan(verdict, session_features)
+        prompt = build_slm_prompt(verdict, self.kg, session_features)
+        try:
+            proposals = self.reasoner.propose(prompt, [a.key for a in ACTIONS],
+                                              {"technique_names": {}})
+        except Exception:                                   # noqa: BLE001
+            return base
+
+        chosen_key = None
+        for p in proposals:
+            if p.confidence > 0 and p.technique_id in ACTIONS_BY_KEY:
+                chosen_key = p.technique_id
+                break
+        if chosen_key is None:
+            return base
+
+        action = ACTIONS_BY_KEY[chosen_key]
+        scored = {s.action.key: s for s in base.alternatives}
+        return ResponsePolicy(
+            action=action,
+            mode=base.mode,
+            expected_information_gain=scored[chosen_key].information_gain,
+            rationale=f"SLM chose '{chosen_key}' (planner default was '{base.action.key}').",
+            alternatives=base.alternatives,
+            uncertainty=base.uncertainty,
+            intelligence=base.intelligence,
+        )
