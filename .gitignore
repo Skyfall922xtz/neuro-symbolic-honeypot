@@ -7,6 +7,11 @@ data/interim/
 # derived embedding matrices (rebuild with scripts/09_build_embeddings.py)
 data/processed/*.npz
 
+# --- llama.cpp runtime (installed locally, ~700MB of binaries) ---
+bin/
+*.dll
+*.exe
+
 # --- Models / environments ---
 .venv/
 venv/

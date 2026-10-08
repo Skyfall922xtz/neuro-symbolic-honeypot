@@ -11,21 +11,22 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 - [x] **1.4** *(NEW)* Labeled behaviour dataset from Atomic Red Team
       *(1,878 records / 344 techniques, gate 14/14)*
 
-## Phase 2 — Granular reasoning layer (W4–5)
+## Phase 2 — Granular reasoning layer (W4–5) — ✅ COMPLETE
 
-- [x] **2.0** *(NEW)* Rough-Set smoke test on a 60-record subset *(gate 12/12)* —
+- [x] **2.0** Rough-Set smoke test on a 60-record subset *(gate 12/12)* —
       gamma(C,D) = 0.45, 30 classes, 1 reduct, core of 6 attributes
 - [x] **2.1** Observation representation + attribute coarsening *(gate 17/17)* —
       `primary_binary` (565 values) → `binary_family` (13 families); singleton
       granules cut from 18.7% → ~0.05% of records; table at `data/processed/behavior_table.csv`
-- [x] **2.2** Build behavioural granules (equivalence classes) *(gate 9/9)* —
-      multi-granularity lattice L1→L5: 13→815 granules, mean purity 0.240→0.812;
-      286 ambiguous granules, of which **252 (88%) span multiple ATT&CK tactics**
-- [x] **2.3** Rough/Fuzzy reasoning: lower/upper approximation, boundary region *(gate 12/12)* —
-      rough membership = fuzzy membership; VPRS beta-sweep (boundary 6,750 → 579 records);
-      33.0% of records certain, 67% ambiguous
-- [ ] **2.4** Attribute reduction / reducts — note the 9-attribute set has a single
-      full-size reduct, so use significance-based pruning, not reducts, to shrink it
+- [x] **2.2** Behavioural granules *(gate 9/9)* — multi-granularity lattice L1→L5:
+      13→815 granules, mean purity 0.240→0.812; 286 ambiguous granules, of which
+      **252 (88%) span multiple ATT&CK tactics**
+- [x] **2.3** Rough/Fuzzy approximations + boundary *(gate 12/12)* — rough membership =
+      fuzzy degree; VPRS beta-sweep (boundary 6,750 → 579 records); 33.0% certain / 67% ambiguous
+- [x] **2.4** Attribute reduction *(gate 11/11)* — **negative result: reduction is not
+      viable.** Classical reduct = full set; at 100 records of allowed loss the only
+      epsilon-reduct is still the full set; best 8-attr subset loses 118 consistent
+      records. Phase 3 should carry the full feature set.
 
 ## Phase 3 — Neuro-symbolic reasoning engine (W6–7)
 

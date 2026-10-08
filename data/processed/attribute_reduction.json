@@ -1,0 +1,590 @@
+{
+  "decision": "technique_id",
+  "full": {
+    "attrs": [
+      "binary_family",
+      "platform_group",
+      "executor",
+      "elevation_required",
+      "has_network",
+      "has_pipe_or_redirect",
+      "has_path",
+      "command_length_bucket",
+      "arg_count_bucket"
+    ],
+    "n_attrs": 9,
+    "granules": 815,
+    "gamma": "619/1878",
+    "pct_certain": 0.32960596379126733,
+    "certain": 619,
+    "ambiguous": 1259
+  },
+  "ranking": [
+    {
+      "attribute": "binary_family",
+      "gamma_loss": "419/1878",
+      "gamma_loss_float": 0.22310969116080936
+    },
+    {
+      "attribute": "arg_count_bucket",
+      "gamma_loss": "233/1878",
+      "gamma_loss_float": 0.12406815761448349
+    },
+    {
+      "attribute": "elevation_required",
+      "gamma_loss": "33/313",
+      "gamma_loss_float": 0.10543130990415335
+    },
+    {
+      "attribute": "executor",
+      "gamma_loss": "33/313",
+      "gamma_loss_float": 0.10543130990415335
+    },
+    {
+      "attribute": "command_length_bucket",
+      "gamma_loss": "32/313",
+      "gamma_loss_float": 0.10223642172523961
+    },
+    {
+      "attribute": "has_path",
+      "gamma_loss": "53/626",
+      "gamma_loss_float": 0.08466453674121406
+    },
+    {
+      "attribute": "has_network",
+      "gamma_loss": "71/939",
+      "gamma_loss_float": 0.07561235356762513
+    },
+    {
+      "attribute": "has_pipe_or_redirect",
+      "gamma_loss": "68/939",
+      "gamma_loss_float": 0.0724174653887114
+    },
+    {
+      "attribute": "platform_group",
+      "gamma_loss": "59/939",
+      "gamma_loss_float": 0.06283280085197018
+    }
+  ],
+  "approximate_reducts": {
+    "0": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ],
+    "10": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ],
+    "25": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ],
+    "50": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ],
+    "100": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ],
+    "150": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "platform_group"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ],
+    "200": [
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "platform_group"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ],
+      [
+        "arg_count_bucket",
+        "binary_family",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ]
+    ]
+  },
+  "best_subset_by_size": [
+    {
+      "size": 1,
+      "attrs": [
+        "binary_family"
+      ],
+      "gamma": "1/1878",
+      "gamma_float": 0.0005324813631522897,
+      "gamma_loss": "103/313",
+      "gamma_loss_float": 0.329073482428115
+    },
+    {
+      "size": 2,
+      "attrs": [
+        "binary_family",
+        "platform_group"
+      ],
+      "gamma": "4/939",
+      "gamma_float": 0.004259850905218318,
+      "gamma_loss": "611/1878",
+      "gamma_loss_float": 0.325346112886049
+    },
+    {
+      "size": 3,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "platform_group"
+      ],
+      "gamma": "49/1878",
+      "gamma_float": 0.026091586794462194,
+      "gamma_loss": "95/313",
+      "gamma_loss_float": 0.3035143769968051
+    },
+    {
+      "size": 4,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "elevation_required",
+        "executor"
+      ],
+      "gamma": "101/1878",
+      "gamma_float": 0.05378061767838126,
+      "gamma_loss": "259/939",
+      "gamma_loss_float": 0.27582534611288606
+    },
+    {
+      "size": 5,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor"
+      ],
+      "gamma": "91/939",
+      "gamma_float": 0.09691160809371673,
+      "gamma_loss": "437/1878",
+      "gamma_loss_float": 0.2326943556975506
+    },
+    {
+      "size": 6,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network"
+      ],
+      "gamma": "289/1878",
+      "gamma_float": 0.1538871139510117,
+      "gamma_loss": "55/313",
+      "gamma_loss_float": 0.1757188498402556
+    },
+    {
+      "size": 7,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path"
+      ],
+      "gamma": "391/1878",
+      "gamma_float": 0.20820021299254526,
+      "gamma_loss": "38/313",
+      "gamma_loss_float": 0.12140575079872204
+    },
+    {
+      "size": 8,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect"
+      ],
+      "gamma": "167/626",
+      "gamma_float": 0.26677316293929715,
+      "gamma_loss": "59/939",
+      "gamma_loss_float": 0.06283280085197018
+    },
+    {
+      "size": 9,
+      "attrs": [
+        "arg_count_bucket",
+        "binary_family",
+        "command_length_bucket",
+        "elevation_required",
+        "executor",
+        "has_network",
+        "has_path",
+        "has_pipe_or_redirect",
+        "platform_group"
+      ],
+      "gamma": "619/1878",
+      "gamma_float": 0.32960596379126733,
+      "gamma_loss": "0",
+      "gamma_loss_float": 0.0
+    }
+  ],
+  "backward_elimination": [
+    {
+      "removed": null,
+      "attrs": [
+        "binary_family",
+        "platform_group",
+        "executor",
+        "elevation_required",
+        "has_network",
+        "has_pipe_or_redirect",
+        "has_path",
+        "command_length_bucket",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 9,
+      "granules": 815,
+      "gamma": "619/1878",
+      "pct_certain": 0.32960596379126733,
+      "certain": 619,
+      "ambiguous": 1259
+    },
+    {
+      "removed": "platform_group",
+      "attrs": [
+        "binary_family",
+        "executor",
+        "elevation_required",
+        "has_network",
+        "has_pipe_or_redirect",
+        "has_path",
+        "command_length_bucket",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 8,
+      "granules": 701,
+      "gamma": "167/626",
+      "pct_certain": 0.26677316293929715,
+      "certain": 501,
+      "ambiguous": 1377
+    },
+    {
+      "removed": "has_pipe_or_redirect",
+      "attrs": [
+        "binary_family",
+        "executor",
+        "elevation_required",
+        "has_network",
+        "has_path",
+        "command_length_bucket",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 7,
+      "granules": 586,
+      "gamma": "391/1878",
+      "pct_certain": 0.20820021299254526,
+      "certain": 391,
+      "ambiguous": 1487
+    },
+    {
+      "removed": "has_path",
+      "attrs": [
+        "binary_family",
+        "executor",
+        "elevation_required",
+        "has_network",
+        "command_length_bucket",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 6,
+      "granules": 457,
+      "gamma": "289/1878",
+      "pct_certain": 0.1538871139510117,
+      "certain": 289,
+      "ambiguous": 1589
+    },
+    {
+      "removed": "has_network",
+      "attrs": [
+        "binary_family",
+        "executor",
+        "elevation_required",
+        "command_length_bucket",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 5,
+      "granules": 343,
+      "gamma": "91/939",
+      "pct_certain": 0.09691160809371673,
+      "certain": 182,
+      "ambiguous": 1696
+    },
+    {
+      "removed": "command_length_bucket",
+      "attrs": [
+        "binary_family",
+        "executor",
+        "elevation_required",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 4,
+      "granules": 230,
+      "gamma": "101/1878",
+      "pct_certain": 0.05378061767838126,
+      "certain": 101,
+      "ambiguous": 1777
+    },
+    {
+      "removed": "elevation_required",
+      "attrs": [
+        "binary_family",
+        "executor",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 3,
+      "granules": 146,
+      "gamma": "23/939",
+      "pct_certain": 0.024494142705005325,
+      "certain": 46,
+      "ambiguous": 1832
+    },
+    {
+      "removed": "executor",
+      "attrs": [
+        "binary_family",
+        "arg_count_bucket"
+      ],
+      "n_attrs": 2,
+      "granules": 52,
+      "gamma": "1/313",
+      "pct_certain": 0.003194888178913738,
+      "certain": 6,
+      "ambiguous": 1872
+    },
+    {
+      "removed": "arg_count_bucket",
+      "attrs": [
+        "binary_family"
+      ],
+      "n_attrs": 1,
+      "granules": 13,
+      "gamma": "1/1878",
+      "pct_certain": 0.0005324813631522897,
+      "certain": 1,
+      "ambiguous": 1877
+    }
+  ],
+  "greedy_vs_best": [
+    {
+      "size": 9,
+      "greedy_gamma": "619/1878",
+      "best_gamma": "619/1878",
+      "optimal": true
+    },
+    {
+      "size": 8,
+      "greedy_gamma": "167/626",
+      "best_gamma": "167/626",
+      "optimal": true
+    },
+    {
+      "size": 7,
+      "greedy_gamma": "391/1878",
+      "best_gamma": "391/1878",
+      "optimal": true
+    },
+    {
+      "size": 6,
+      "greedy_gamma": "289/1878",
+      "best_gamma": "289/1878",
+      "optimal": true
+    },
+    {
+      "size": 5,
+      "greedy_gamma": "91/939",
+      "best_gamma": "91/939",
+      "optimal": true
+    },
+    {
+      "size": 4,
+      "greedy_gamma": "101/1878",
+      "best_gamma": "101/1878",
+      "optimal": true
+    },
+    {
+      "size": 3,
+      "greedy_gamma": "23/939",
+      "best_gamma": "49/1878",
+      "optimal": false
+    },
+    {
+      "size": 2,
+      "greedy_gamma": "1/313",
+      "best_gamma": "4/939",
+      "optimal": false
+    },
+    {
+      "size": 1,
+      "greedy_gamma": "1/1878",
+      "best_gamma": "1/1878",
+      "optimal": true
+    }
+  ],
+  "recommended": {
+    "removed": null,
+    "attrs": [
+      "binary_family",
+      "platform_group",
+      "executor",
+      "elevation_required",
+      "has_network",
+      "has_pipe_or_redirect",
+      "has_path",
+      "command_length_bucket",
+      "arg_count_bucket"
+    ],
+    "n_attrs": 9,
+    "granules": 815,
+    "gamma": "619/1878",
+    "pct_certain": 0.32960596379126733,
+    "certain": 619,
+    "ambiguous": 1259
+  }
+}
