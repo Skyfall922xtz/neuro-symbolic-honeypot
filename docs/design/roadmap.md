@@ -36,9 +36,13 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       SLM is **Ternary-Bonsai-2-27B-PTQ1_0** served by `bin/llama-server.exe` at
       `http://127.0.0.1:8080`. The client only **connects**; it never launches the server.
       `max_tokens >= 16384` (model quirk: reasoning counts against the output budget)
-- [ ] **3.3** Granular + KG reasoning — must use **nearest-granule / fuzzy matching**, not
-      exact vector equality (a live command whose attribute vector was never seen in the
-      corpus matches no granule and yields zero candidates)
+- [x] **3.3** Granular + KG reasoning *(gate 20/20)* — `src/gnsr/reasoning/granular_engine.py`.
+      Exact indiscernibility replaced by **weighted attribute agreement** (weights = Task 2.4
+      drop-one significance) and membership = fuzzy-rough **possibility** (max-product
+      composition). Singleton granules excluded from the evidence pool (they are pure by
+      definition — the Task 2.1 memorisation trap). KG attaches tactics / mitigations /
+      parent technique. Held-out (train-only reference): top-1 12.7%, top-3 21.6%,
+      **true TTP in candidate set 57.5%** vs a 9.1% same-size random baseline
 - [ ] **3.4** Adaptive response generation
 
 ## Phase 4 — Evaluation (W8–10)

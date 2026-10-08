@@ -196,12 +196,16 @@ class LlamaServerReasoner(Reasoner):
                  max_tokens: int = DEFAULT_MAX_TOKENS,
                  temperature: float = 1.0,
                  timeout: int = DEFAULT_TIMEOUT,
-                 reasoning_effort: str | None = "medium") -> None:
+                 reasoning_effort: str | None = "medium",
+                 extra_body: dict | None = None) -> None:
         self.base_url = base_url.rstrip("/")
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.timeout = timeout
         self.reasoning_effort = reasoning_effort
+        # merged into the request payload verbatim — e.g. chat_template_kwargs to switch
+        # the model's thinking off, which matters a lot at ~4 tok/s
+        self.extra_body = dict(extra_body or {})
 
     # -- availability --------------------------------------------------------
     def is_available(self) -> bool:
@@ -229,6 +233,7 @@ class LlamaServerReasoner(Reasoner):
         }
         if self.reasoning_effort:
             payload["reasoning_effort"] = self.reasoning_effort
+        payload.update(self.extra_body)
 
         resp = requests.post(
             f"{self.base_url}/v1/chat/completions",

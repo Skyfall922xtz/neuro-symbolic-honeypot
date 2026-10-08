@@ -81,8 +81,14 @@ def main() -> int:
 
     # --- factory falls back safely ---
     add(isinstance(get_reasoner("stub"), StubReasoner), "get_reasoner('stub') returns the stub")
-    add(isinstance(get_reasoner("auto"), StubReasoner),
-        "get_reasoner('auto') falls back to the stub when no server is running")
+    # 'auto' must pick the server when one is listening and the stub when none is.
+    # (The Bonsai server may or may not be running when this gate executes.)
+    llm_up = LlamaServerReasoner().is_available()
+    auto = get_reasoner("auto")
+    expected = LlamaServerReasoner if llm_up else StubReasoner
+    add(isinstance(auto, expected),
+        "get_reasoner('auto') picks the server if listening, else the stub",
+        f"server {'up' if llm_up else 'down'} -> {auto.name}")
 
     passed = sum(1 for ok, _, _ in checks if ok)
     width = max(len(n) for _, n, _ in checks)

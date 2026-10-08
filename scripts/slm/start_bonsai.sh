@@ -2,7 +2,7 @@
 # ============================================================================
 # Bonsai 2 27B (ternary PTQ1_0) — llama-server launcher
 # ----------------------------------------------------------------------------
-# Repo : primes-ml/Ternary-Bonsai-2-27B-gguf  (quant: PTQ1_0, ~5.95 GB)
+# Repo : prism-ml/Ternary-Bonsai-2-27B-gguf  (quant: PTQ1_0, ~5.95 GB)
 # Engine: PrismML-Eng/llama.cpp fork, build prism-b10754 (Q1_0 kernel support)
 #
 # Hardware target: RTX 4060 Laptop (8 GiB VRAM) + Ryzen 9 7940H (8C/16T) + 16 GB RAM
@@ -43,15 +43,18 @@ MIN_P=0.05
 # Override with KVTYPE=f16 for maximum fidelity on short contexts.
 KV="${KVTYPE:-q8_0}"
 
-TIER="${TIER:-A}"
+# Default to B. Tier A (105k) needs 12.36 GiB with f16 KV / 9.15 GiB with q8_0 KV
+# against an 8 GiB card -> OOM. Only pick A deliberately, and only with q8_0 KV.
+TIER="${TIER:-B}"
 
 case "$TIER" in
   # ---------------------------------------------------------------------------
-  # Tier A — requested 105k context, KV q8_0, partial GPU offload.
-  # Suits ~43 of 64 layers on the GPU (KV 3.2 GiB + weights ~4 GiB) and the
-  # rest on CPU. This is the ONLY way 105k runs on an 8 GiB card.
-  # Expect roughly single-digit tok/s — fine for offline batch reasoning,
-  # not for interactive chat.
+  # Tier A — 105k context, KV q8_0, partial GPU offload.  ** NOT THE DEFAULT **
+  # WARNING: as written this tier OOMs on an 8 GiB card. -ngl 99 -c 105000 needs
+  #   12.36 GiB with f16 KV (6.41 GiB KV + 5.95 GB weights) or 9.15 GiB with q8_0
+  #   KV — both over budget. Dropping to 43/64 GPU layers is what makes it fit at
+  #   all, and even then expect single-digit tok/s. Use Tier B unless you have
+  #   proven you need 105k of context.
   # ---------------------------------------------------------------------------
   A)
     NGL=43; CTX=105000

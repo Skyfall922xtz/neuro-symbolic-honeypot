@@ -3,7 +3,8 @@
 Companion to `docs/design/models.md`. That file states the drop-in policy; this one records
 the measured facts for the exact artifact we downloaded.
 
-**Status:** model downloading / runtime staged. **Server NOT started** (deferred — machine under load).
+**Status:** model downloaded (5,946,648,928 bytes) and runtime staged. **Server is launched on
+Tier B** (all layers on GPU, 32k context) — Tier A is the OOM config and is **not** used.
 
 ## Artifact
 
@@ -108,15 +109,20 @@ reserving 0.7 GiB headroom.
 ## Launch
 
 ```bash
-scripts/slm/start_bonsai.sh            # Tier A: 105k, partial offload (closest to requested)
-TIER=B scripts/slm/start_bonsai.sh     # Tier B: all layers on GPU, 32k context  <- recommended
+scripts/slm/start_bonsai.sh            # Tier B (default): all layers on GPU, 32k context
+TIER=A scripts/slm/start_bonsai.sh     # Tier A: 105k — OOMs at -ngl 99; only for offline batch
 TIER=C scripts/slm/start_bonsai.sh     # Tier C: CPU-only, 16k context
 ```
 
+> **Do not run Tier A with `-ngl 99`.** `-ngl 99 -fa on -c 105000` needs **12.36 GiB** with
+> f16 KV (or 9.15 GiB with q8_0 KV) against an 8 GiB card — it OOMs. Tier A as shipped drops
+> to 43/64 GPU layers, which is the only way 105k fits at all, and it runs at single-digit
+> tok/s. **Tier B is the default and the correct choice for the Phase 3 Reasoner.**
+
 | Tier | `-ngl` | `-c` | KV | Fit |
 |---|---|---|---|---|
-| A | 43 | 105000 | q8_0 | partial CPU offload |
-| B | 99 | 32768 | q8_0 | fully on GPU |
+| A | 43 | 105000 | q8_0 | partial CPU offload; OOMs if `-ngl 99` |
+| **B (default)** | **99** | **32768** | **q8_0** | **fully on GPU — 6.95 GiB** |
 | C | 0 | 16384 | q8_0 | CPU only |
 
 Sampling (the requested values and the GGUF's own baked-in defaults agree):
@@ -141,6 +147,47 @@ Worth defending against in `src/gnsr/reasoning/reasoner.py`:
 
 Server exposes an OpenAI-compatible API at `http://127.0.0.1:8080` (`/v1/chat/completions`).
 The script defaults to `127.0.0.1`; set `HOST=0.0.0.0` to expose on the LAN.
+
+## Measured performance (Tier B, RTX 4060 Laptop 8 GiB)
+
+Measured from the server log on 2026-10-09, not estimated:
+
+| Stage | Measured |
+|---|---|
+| Model load | **9.6 s** to `model loaded` / `listening` |
+| Prompt processing | **~6.5-7.6 tok/s** (361 tokens took 55.7 s) |
+| Token generation | **~3.9-4.0 tok/s** (steady across 800+ tokens) |
+| Slots | 4 (`n_ctx_slot = 32768`, unified KV) |
+
+**Consequence for Phase 3.** A full `max_tokens = 16384` reply would take roughly **1 hour**.
+The `max_tokens >= 16384` rule is a *ceiling*, not a target — it exists because this model
+reasons before answering and that reasoning counts against the output budget, so a small
+budget can return empty content. In practice the reasoner must be driven with a bounded
+budget and the returned content checked, not assumed. Prompt processing is the surprise:
+it is nearly as slow as generation, so **long prompts are expensive** and the candidate list
+handed to the model should stay short.
+
+This also means the SLM cannot sit in the interactive path of a live honeypot; it is an
+offline / batched component. Phase 4 must measure its latency as a first-class metric.
+
+### End-to-end call measured (Task 3.3 probe, `scripts/28_slm_probe.py`)
+
+One real ranking call over an 8-technique granular candidate set, thinking disabled via
+`chat_template_kwargs: {"enable_thinking": false}`, `max_tokens = 512`:
+
+| Field | Value |
+|---|---|
+| Wall time | **432 s** for one command (~1.2 tok/s effective, incl. prompt processing) |
+| Output | valid JSON, parsed correctly |
+| Top pick | `T1105` "Ingress Tool Transfer" at confidence 0.95 |
+| Agreement | matches the granular layer's own top candidate |
+
+So **one command costs ~7 minutes of SLM time.** For a session of 10 commands that is over an
+hour. This is the single most important operational constraint on the architecture and must be
+stated plainly in the write-up rather than discovered during evaluation.
+
+Earlier probes at `max_tokens = 2048` and `16384` both exceeded the client's 300 s read timeout,
+confirming the budget/ceiling distinction above.
 
 ## Vision
 
