@@ -13,8 +13,8 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | Phase | Window | State |
 |---|---|---|
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
-| 2 — Granular layer | W4–5 | 🚧 2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 next |
-| 3 — Reasoning engine | W6–7 | ⏳ |
+| 2 — Granular layer | W4–5 | ✅ **complete** (2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 ✅) |
+| 3 — Reasoning engine | W6–7 | ⏳ next |
 | 4 — Evaluation | W8–10 | ⏳ |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
@@ -29,7 +29,8 @@ families, cutting singleton granules from 18.7% to ~0.05% of records. Behavioura
 granules span a multi-granularity lattice (13 → 815 granules, purity 0.24 → 0.81);
 88% of ambiguous granules span multiple ATT&CK tactics. Rough/fuzzy approximations use the
 rough membership function as the fuzzy degree; variable-precision beta-sweep shrinks the
-boundary region from 6,750 to 579 records.
+boundary region from 6,750 to 579 records. Attribute reduction is **not viable** — the full
+9-attribute set is required (verified by exhaustive subset enumeration).
 
 **SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).
 
