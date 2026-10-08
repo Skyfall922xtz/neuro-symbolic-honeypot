@@ -13,13 +13,19 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | Phase | Window | State |
 |---|---|---|
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
-| 2 — Granular layer | W4–5 | ⏳ next |
+| 2 — Granular layer | W4–5 | 🚧 2.0 ✅ (rough-set core verified) · 2.1 next |
 | 3 — Reasoning engine | W6–7 | ⏳ |
 | 4 — Evaluation | W8–10 | ⏳ |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
 (1,813 nodes / 14,157 rels) · semantic index over 697 techniques (bge-m3, 1024-d) ·
 Atomic Red Team dataset (1,878 records / 344 techniques, frozen train/test split).
+
+**Phase 2 (so far):** Rough Set core implemented (indiscernibility, lower/upper
+approximation, boundary, gamma, reducts, core). Smoke test on 60 real records gives
+gamma(C,D) = 0.45 — genuine ambiguity, so the thesis premise is not vacuous.
+
+**SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 

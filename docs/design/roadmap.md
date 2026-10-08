@@ -13,8 +13,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 
 ## Phase 2 — Granular reasoning layer (W4–5)
 
-- [ ] **2.0** *(NEW)* Rough-Set smoke test on 20–50 records (de-risk the thesis core)
-- [ ] **2.1** Collect / represent attacker observations
+- [x] **2.0** *(NEW)* Rough-Set smoke test on a 60-record subset *(gate 12/12)* —
+      gamma(C,D) = 0.45, 30 classes, 1 reduct, core of 6 attributes
+- [ ] **2.1** Collect / represent attacker observations — **must coarsen
+      high-cardinality attributes** (`primary_binary` has 565 values and collapses
+      the partition to near-singletons; discretize before use)
 - [ ] **2.2** Build behavioural granules (equivalence classes)
 - [ ] **2.3** Rough/Fuzzy reasoning: lower/upper approximation, boundary region
 - [ ] **2.4** Attribute reduction / reducts
