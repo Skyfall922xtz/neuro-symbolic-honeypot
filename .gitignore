@@ -4,6 +4,8 @@ data/interim/
 *.gguf
 *.bin
 *.safetensors
+# derived embedding matrices (rebuild with scripts/09_build_embeddings.py)
+data/processed/*.npz
 
 # --- Models / environments ---
 .venv/
