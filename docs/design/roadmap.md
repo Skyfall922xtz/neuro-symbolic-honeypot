@@ -10,6 +10,14 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 - [x] **1.3** Semantic search via Ollama embeddings `bge-m3` *(gate 15/15)*
 - [x] **1.4** *(NEW)* Labeled behaviour dataset from Atomic Red Team
       *(1,878 records / 344 techniques, gate 14/14)*
+- [x] **1.5** *(NEW, data audit follow-up)* Complete the graph ingestion *(gate 29/29)* —
+      Task 1.1 used only malware/tool→technique from the overloaded `uses` relationship.
+      Now also: **group→technique 4,628**, **campaign→technique 1,146**, group/campaign→software
+      1,321, **detection layer** (699 strategies, 1,758 analytics, 109 data components,
+      38 data sources, 697 `detects` edges), revoked-by 157, attributed-to 26 — and the
+      **18,452 procedure descriptions** covering **611 techniques** (vs 344 with Atomic tests)
+- [ ] **1.6** Re-embed the semantic index over procedure text (behavioural, not definitional)
+- [ ] **1.7** Rebalance the corpus toward Linux (67% Windows vs 15% Linux vs a Linux honeypot)
 
 ## Phase 2 — Granular reasoning layer (W4–5) — ✅ COMPLETE
 

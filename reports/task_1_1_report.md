@@ -1,6 +1,6 @@
 # Task 1.1 — MITRE ATT&CK STIX 2.1 Parse Report
 
-Generated: 2026-10-08T15:47:10.036965+00:00
+Generated: 2026-10-08T22:19:38.433634+00:00
 Source: `https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack-19.2.json`
 ATT&CK version: **19.2** · STIX spec: **2.1**
 

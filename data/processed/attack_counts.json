@@ -34,5 +34,32 @@
   "edge_software_technique_distinct_techniques": 494,
   "edge_software_technique_distinct_software": 825,
   "edge_subtechnique_of_raw": 477,
-  "edge_subtechnique_of": 475
+  "edge_subtechnique_of": 475,
+  "detection_strategy": 699,
+  "detection_strategy_active": 697,
+  "analytic": 1758,
+  "analytic_active": 1758,
+  "data_component": 109,
+  "data_source": 38,
+  "edge_group_technique": 4628,
+  "edge_group_technique_distinct_groups": 172,
+  "edge_group_technique_distinct_techniques": 498,
+  "edge_campaign_technique": 1146,
+  "edge_group_software": 1149,
+  "edge_campaign_software": 172,
+  "edge_detects_raw": 697,
+  "edge_detection_strategy_technique": 697,
+  "edge_detection_strategy_analytic": 1745,
+  "edge_analytic_data_component": 4182,
+  "edge_revoked_by": 157,
+  "edge_attributed_to": 26,
+  "uses_counts": {
+    "software_technique": 0,
+    "group_technique": 4628,
+    "campaign_technique": 1146,
+    "group_software": 1149,
+    "campaign_software": 172
+  },
+  "procedure_edges_with_text": 7090,
+  "procedure_chars_total": 3619289
 }
