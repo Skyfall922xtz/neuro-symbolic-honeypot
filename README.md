@@ -13,7 +13,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | Phase | Window | State |
 |---|---|---|
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
-| 2 — Granular layer | W4–5 | 🚧 2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 next |
+| 2 — Granular layer | W4–5 | 🚧 2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 next |
 | 3 — Reasoning engine | W6–7 | ⏳ |
 | 4 — Evaluation | W8–10 | ⏳ |
 
@@ -27,7 +27,9 @@ gamma(C,D) = 0.45 — genuine ambiguity, so the thesis premise is not vacuous.
 Observation representation coarsens `primary_binary` (565 values) into 13 behavioural
 families, cutting singleton granules from 18.7% to ~0.05% of records. Behavioural
 granules span a multi-granularity lattice (13 → 815 granules, purity 0.24 → 0.81);
-88% of ambiguous granules span multiple ATT&CK tactics.
+88% of ambiguous granules span multiple ATT&CK tactics. Rough/fuzzy approximations use the
+rough membership function as the fuzzy degree; variable-precision beta-sweep shrinks the
+boundary region from 6,750 to 579 records.
 
 **SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).
 
