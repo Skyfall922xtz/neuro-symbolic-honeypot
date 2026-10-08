@@ -16,7 +16,17 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       1,321, **detection layer** (699 strategies, 1,758 analytics, 109 data components,
       38 data sources, 697 `detects` edges), revoked-by 157, attributed-to 26 — and the
       **18,452 procedure descriptions** covering **611 techniques** (vs 344 with Atomic tests)
-- [ ] **1.6** Re-embed the semantic index over procedure text (behavioural, not definitional)
+- [x] **1.6** Re-embed the semantic index over procedure text *(gate 17/17)* —
+      **NEGATIVE RESULT: procedure text made retrieval WORSE** (held-out top-1 20.0% → 19.0%,
+      top-3 34.9% → 29.8%). Procedure prose is *narrative* ("During Operation Dream Job,
+      Lazarus Group deployed…") while a honeypot query is a bare command line; definitions
+      are closer to a command's intent. **Keep the Task 1.3 definition index as the retrieval
+      path**; the procedure corpus is retained as a text resource (SLM context, actor
+      attribution), not as an index. Index built at `data/processed/procedure_embeddings.npz`
+      (4,074 entries / 611 techniques) for those other uses.
+      **Bonus finding for Phase 4:** semantic retrieval (top-1 20.0%) beats the granular layer
+      (top-1 12.7%) on ranking — the ablation must compare them at **matched candidate
+      budgets** (semantic gets 39.4% from 5 candidates; granular gets 57.5% from ~31)
 - [ ] **1.7** Rebalance the corpus toward Linux (67% Windows vs 15% Linux vs a Linux honeypot)
 
 ## Phase 2 — Granular reasoning layer (W4–5) — ✅ COMPLETE
