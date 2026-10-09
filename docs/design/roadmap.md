@@ -83,10 +83,22 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 
 ## Phase 4 — Evaluation (W8–10)
 
-- [ ] **4.1** Deterministic replay harness (replaces real-attacker deployment)
-- [ ] **4.2** Static/dumb baseline (a config of the same harness)
-- [ ] **4.3** Ablation A/B/C/D
-- [ ] **4.4** Metrics: accuracy, precision, recall, F1, ambiguity/boundary coverage, dwell time, intelligence yield, TTPs/session, latency, overhead
+- [x] **4.1** Deterministic replay harness *(gate 21/21)* — `src/gnsr/eval/replay.py`.
+      253 scripted sessions / 398 observations from the frozen TEST split.
+      `SystemConfig` abstraction so every ablation arm runs over identical input.
+      **Bug caught by the gate:** the saved session artifact dropped the feature vectors,
+      so a reloaded session could not be classified and the harness silently returned
+      **zero** predictions instead of failing loudly. Fixed + regression test.
+- [x] **4.2** Static/dumb baseline — `MajorityConfig` (always the most frequent train
+      technique). Measured floor: **top-1 2.0%**, containment 2.0%, 1 TTP/session.
+- [ ] **4.3** Ablation A/B/C/D — semantic arm (S) and SLM arms still to wire in; must
+      compare at **matched candidate budgets** (semantic top-1 20.0% vs granular 11.1%)
+- [ ] **4.4** Closed-loop driver — **required to test the word "adaptive"**. Replay is an
+      OPEN loop: the response never changes what the attacker does next, so dwell time and
+      engagement are only measurable as *intent*. A deterministic attacker policy that
+      reacts to the response makes the adaptive claim testable while staying reproducible.
+- [ ] **4.5** Metrics: accuracy, precision, recall, F1, ambiguity/boundary coverage, dwell
+      time, intelligence yield, TTPs/session, latency, overhead
 
 ## Cut-lines (decided now, not in a panic later)
 
