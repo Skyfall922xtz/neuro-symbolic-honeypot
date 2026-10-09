@@ -1,0 +1,159 @@
+"""Task 4.1 — tests for the deterministic replay harness."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gnsr.eval.replay import (  # noqa: E402
+    MajorityConfig,
+    Prediction,
+    ReplayObservation,
+    ReplaySession,
+    _prf,
+    build_sessions,
+    load_sessions,
+    run_harness,
+    save_sessions,
+)
+
+
+def _row(tech: str, family: str = "discovery", cmd: str = "whoami") -> dict:
+    return {
+        "technique_id": tech,
+        "command": cmd,
+        "binary_family": family,
+        "platform_group": "unix",
+        "executor": "sh",
+        "elevation_required": "False",
+        "has_network": "False",
+        "has_pipe_or_redirect": "False",
+        "has_path": "False",
+        "command_length_bucket": "short",
+        "arg_count_bucket": "0",
+    }
+
+
+# ---------------------------------------------------------------------------
+# session construction
+# ---------------------------------------------------------------------------
+def test_sessions_group_by_technique() -> None:
+    rows = [_row("T1003"), _row("T1003"), _row("T1059")]
+    sessions = build_sessions(rows)
+    assert [s.technique_id for s in sessions] == ["T1003", "T1059"]
+    assert [len(s) for s in sessions] == [2, 1]
+
+
+def test_session_order_is_deterministic() -> None:
+    rows = [_row("T1059"), _row("T1003"), _row("T1082")]
+    a = build_sessions(rows)
+    b = build_sessions(list(reversed(rows)))
+    assert [s.technique_id for s in a] == [s.technique_id for s in b]
+
+
+def test_session_length_cap() -> None:
+    rows = [_row("T1003") for _ in range(20)]
+    assert len(build_sessions(rows, limit_per_technique=5)[0]) == 5
+
+
+def test_min_observations_filters() -> None:
+    rows = [_row("T1003"), _row("T1059"), _row("T1059")]
+    sessions = build_sessions(rows, min_observations=2)
+    assert [s.technique_id for s in sessions] == ["T1059"]
+
+
+def test_observations_carry_the_session_technique() -> None:
+    sessions = build_sessions([_row("T1003"), _row("T1003")])
+    assert all(o.technique_id == "T1003" for o in sessions[0].observations)
+
+
+# ---------------------------------------------------------------------------
+# REGRESSION: the artifact must be self-sufficient
+# ---------------------------------------------------------------------------
+def test_save_load_round_trip_preserves_feature_rows(tmp_path: Path) -> None:
+    """The bug this guards: the saved artifact dropped `row`, so a reloaded session had
+    no features and the harness returned ZERO predictions instead of failing loudly."""
+    sessions = build_sessions([_row("T1003"), _row("T1059", family="execution")])
+    path = tmp_path / "s.json"
+    save_sessions(sessions, path)
+    loaded = load_sessions(path)
+
+    assert [s.as_dict() for s in loaded] == [s.as_dict() for s in sessions]
+    assert loaded[0].observations[0].row.get("binary_family") == "discovery"
+    assert loaded[1].observations[0].row.get("binary_family") == "execution"
+
+
+def test_saved_artifact_contains_rows_on_disk(tmp_path: Path) -> None:
+    path = tmp_path / "s.json"
+    save_sessions(build_sessions([_row("T1003")]), path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["sessions"][0]["observations"][0]["row"]["binary_family"] == "discovery"
+
+
+# ---------------------------------------------------------------------------
+# configs
+# ---------------------------------------------------------------------------
+def test_majority_config_learns_the_most_frequent() -> None:
+    cfg = MajorityConfig()
+    cfg.prepare([_row("T1"), _row("T1"), _row("T2")])
+    assert cfg.majority == "T1"
+    p = cfg.predict(ReplayObservation("s", 0, "x", "T2"))
+    assert p.top1 == "T1"
+    assert p.candidate_set == ["T1"]
+
+
+def test_majority_config_is_constant_across_observations() -> None:
+    cfg = MajorityConfig()
+    cfg.prepare([_row("T1"), _row("T2")])
+    a = cfg.predict(ReplayObservation("s", 0, "a", "T1"))
+    b = cfg.predict(ReplayObservation("s", 1, "b", "T2"))
+    assert a.top1 == b.top1
+
+
+# ---------------------------------------------------------------------------
+# metrics
+# ---------------------------------------------------------------------------
+def test_prf_perfect_prediction() -> None:
+    m = _prf(["T1", "T2"], ["T1", "T2"])
+    assert m["precision"] == 1.0 and m["recall"] == 1.0 and m["f1"] == 1.0
+
+
+def test_prf_all_wrong() -> None:
+    m = _prf(["T2", "T1"], ["T1", "T2"])
+    assert m["f1"] == 0.0
+
+
+def test_prf_empty_is_zero() -> None:
+    assert _prf([], []) == {"precision": 0.0, "recall": 0.0, "f1": 0.0}
+
+
+def test_run_harness_counts_every_observation() -> None:
+    sessions = [ReplaySession("s1", "T1", [
+        ReplayObservation("s1", 0, "a", "T1", row=_row("T1")),
+        ReplayObservation("s1", 1, "b", "T1", row=_row("T1")),
+    ])]
+    res = run_harness(sessions, MajorityConfig(), [_row("T1"), _row("T2")])
+    assert res["observations"] == 2
+    assert res["sessions"] == 1
+
+
+def test_run_harness_metrics_are_in_range() -> None:
+    sessions = build_sessions([_row("T1"), _row("T2")])
+    res = run_harness(sessions, MajorityConfig(), [_row("T1"), _row("T2")])
+    for key in ("top1", "top3", "containment", "precision", "recall", "f1"):
+        assert 0.0 <= res[key] <= 1.0, key
+
+
+def test_run_harness_uses_ranked_lists_for_top3() -> None:
+    class _Fixed(MajorityConfig):
+        def predict(self, observation):
+            return Prediction(top1="T9", ranked=["T9", "T8", "T2", "T1"], candidate_set=["T1"])
+
+    sessions = [ReplaySession("s", "T2", [ReplayObservation("s", 0, "c", "T2", row=_row("T2"))])]
+    res = run_harness(sessions, _Fixed(), [_row("T2")])
+    assert res["top1"] == 0.0
+    assert res["top3"] == 1.0         # T2 is third in the ranked list
+    assert res["containment"] == 0.0  # candidate set is ["T1"]; truth is T2
