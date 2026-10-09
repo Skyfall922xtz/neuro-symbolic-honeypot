@@ -9,5 +9,8 @@ neo4j>=5.20
 # Phase 1 (Task 1.4) — Atomic Red Team behavior dataset
 PyYAML>=6.0
 
+# Optional interactive SSH transport (not required for local fake-shell demo)
+asyncssh>=2.24,<3
+
 # Testing
 pytest>=8
