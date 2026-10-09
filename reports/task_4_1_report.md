@@ -1,6 +1,6 @@
 # Task 4.1 — Deterministic Replay Harness
 
-Generated: 2026-10-09T01:15:50.365557+00:00
+Generated: 2026-10-09T01:38:43.496052+00:00
 Sessions: **253** (one per technique) · observations: **398** ·
 max 8 commands per session
 
@@ -32,7 +32,7 @@ Two arms only, to prove the plumbing. The full ablation is Task 4.3.
 | config | top-1 | top-3 | true TTP in candidate set | macro F1 | mean candidate set | latency (ms) | TTPs/session |
 |---|---|---|---|---|---|---|---|
 | A: static (majority class) | 2.0% | 6.0% | 2.0% | 0.000 | 1.0 | 0.00 | 1.0 |
-| D: Rough-Fuzzy + KG | 11.1% | 20.4% | 55.5% | 0.045 | 31.3 | 3.77 | 1.4 |
+| D: rough-fuzzy granular (KG annotates only) | 11.1% | 20.4% | 55.5% | 0.045 | 31.3 | 4.00 | 1.4 |
 
 ## Session shape
 

@@ -15,7 +15,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
 | 2 — Granular layer | W4–5 | ✅ **complete** (2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 ✅) |
 | 3 — Reasoning engine | W6–7 | ✅ **complete** (3.1 ✅ · 3.2 ✅ · 3.3 ✅ · 3.4 ✅) |
-| 4 — Evaluation | W8–10 | ⏳ |
+| 4 — Evaluation | W8–10 | 🔄 **in progress** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 · 4.4 · 4.5) |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
 (1,813 nodes / 14,157 rels) · semantic index over 697 techniques (bge-m3, 1024-d) ·
@@ -33,6 +33,15 @@ boundary region from 6,750 to 579 records. Attribute reduction is **not viable**
 9-attribute set is required (verified by exhaustive subset enumeration).
 
 **SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).
+
+**Phase 4 (so far):** a deterministic replay harness over 253 scripted sessions / 398
+observations, with a static baseline floor of top-1 2.0%. A **foundation audit**
+(`scripts/38_audit_foundation.py`, 37/37) closed four gaps that would have made the
+ablation unsound — most importantly that arms were being compared at *unequal candidate
+budgets* and *unequal label spaces*. At **matched budgets** the foundation smoke already
+overturns the earlier headline: semantic retrieval beats the granular layer at every
+budget (@5: 43.5% closed vs 26.6%), so granular reasoning must be argued on *what it
+represents*, not on containment. See [`reports/foundation_audit.md`](reports/foundation_audit.md).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 

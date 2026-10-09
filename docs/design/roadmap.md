@@ -83,6 +83,26 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 
 ## Phase 4 — Evaluation (W8–10)
 
+- [x] **4.0** **Foundation audit + harness hardening** *(gate 37/37)* —
+      `scripts/38_audit_foundation.py`, `reports/foundation_audit.md`. Audited the ground
+      the ablation stands on and closed **four gaps**, three of which would have made the
+      comparison *unsound* rather than merely incomplete:
+      **(G1)** containment was measured at each arm's **native** candidate-set size
+      (granular ~31 vs semantic 5) — i.e. comparing budgets, not methods; the harness now
+      scores every arm at **matched budgets** `K ∈ {1,3,5,10,20,50}`.
+      **(G2)** the granular reference is train-only (**344** labels) while the semantic
+      index spans all **697** active techniques (**353** train-absent) — arms were being
+      scored on different decision problems; added `restrict()` + `label_space`, applied
+      centrally in the harness, open and closed conditions both reported.
+      **(G3)** the scope's "+KG" arm **did not exist** — the KG could annotate a verdict but
+      never change the ranking, so `GranularConfig` was a clone of the KG-free arm; added
+      `rerank_with_kg` (bounded symbolic tactic-consistency re-rank) and split the arms
+      honestly (`D` = KG annotates only; `RF+KG` = symbolic re-rank).
+      **(G4)** doc drift (closed-loop is Task 4.4, not 4.2) + the semantic arm re-embedded
+      every command per call; added a batched `warm()` hook and now report
+      `embed_ms_per_obs` / `mean_latency_with_embed_ms` **separately** so the cost is not
+      hidden. Verified: split reproducible from seed 42, **0 orphan test techniques**,
+      reference built from train only, sessions rebuild byte-for-byte, harness deterministic.
 - [x] **4.1** Deterministic replay harness *(gate 21/21)* — `src/gnsr/eval/replay.py`.
       253 scripted sessions / 398 observations from the frozen TEST split.
       `SystemConfig` abstraction so every ablation arm runs over identical input.
@@ -91,8 +111,16 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       **zero** predictions instead of failing loudly. Fixed + regression test.
 - [x] **4.2** Static/dumb baseline — `MajorityConfig` (always the most frequent train
       technique). Measured floor: **top-1 2.0%**, containment 2.0%, 1 TTP/session.
-- [ ] **4.3** Ablation A/B/C/D — semantic arm (S) and SLM arms still to wire in; must
-      compare at **matched candidate budgets** (semantic top-1 20.0% vs granular 11.1%)
+- [ ] **4.3** Ablation A/S/D/RF+KG/FULL — must compare at **matched candidate budgets**.
+      **The foundation smoke already overturns the Phase-2/3 headline:** at every matched
+      budget semantic retrieval beats the granular layer (@5: **43.5% closed** vs **26.6%**;
+      the granular layer's 55.5% containment is only reachable at budget ~31–50). So
+      granular reasoning's contribution must be argued on **what it represents** — explicit
+      certain/possible/ambiguous structure and boundary regions — **not** on a containment
+      number an embedding index beats at equal budget. The symbolic re-rank is
+      neutral-to-negative (top-1 10.8% vs 11.1%), consistent with Task 2.2's finding that
+      **88% of ambiguous granules span multiple tactics**. SLM arms remain constrained by
+      the measured ~432 s/command: 4.3 must subsample or run them offline and say so.
 - [ ] **4.4** Closed-loop driver — **required to test the word "adaptive"**. Replay is an
       OPEN loop: the response never changes what the attacker does next, so dwell time and
       engagement are only measurable as *intent*. A deterministic attacker policy that
@@ -115,3 +143,7 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-08 | SLM deferred; user names it later (Bonsai-2 Qwen via llama.cpp) |
 | 2026-10-08 | Embeddings via installed Ollama models, not torch/all-MiniLM |
 | 2026-10-08 | Phase 4 uses scripted replay, not real attackers |
+| 2026-10-09 | **All ablation arms are scored at MATCHED candidate budgets** (`K ∈ {1,3,5,10,20,50}`); native-set containment is kept but is not a cross-arm headline |
+| 2026-10-09 | **All ablation arms are scored under both open and closed label spaces** (closed = the 344 train techniques); the semantic index's 697-label span is not allowed to inflate its result |
+| 2026-10-09 | The symbolic layer's role is the **bounded tactic-consistency re-rank**; it is a switch, and the foundation smoke says it is neutral-to-negative — granular reasoning must be argued on representation, not containment |
+| 2026-10-09 | The SLM arms cannot sweep 398 observations inside a gate (~432 s/command); Task 4.3 subsamples or runs them offline and documents the protocol |

@@ -9,6 +9,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.eval.replay import (  # noqa: E402
+    DEFAULT_BUDGETS,
+    GranularConfig,
+    GranularKGConfig,
     MajorityConfig,
     Prediction,
     ReplayObservation,
@@ -16,6 +19,7 @@ from gnsr.eval.replay import (  # noqa: E402
     _prf,
     build_sessions,
     load_sessions,
+    restrict,
     run_harness,
     save_sessions,
 )
@@ -157,3 +161,95 @@ def test_run_harness_uses_ranked_lists_for_top3() -> None:
     assert res["top1"] == 0.0
     assert res["top3"] == 1.0         # T2 is third in the ranked list
     assert res["containment"] == 0.0  # candidate set is ["T1"]; truth is T2
+
+
+# ---------------------------------------------------------------------------
+# Task 4.0 — matched budgets and closed label space (ablation prerequisites)
+# ---------------------------------------------------------------------------
+def test_restrict_confines_prediction_to_label_space() -> None:
+    p = Prediction(top1="T9", ranked=["T9", "T1", "T2"], candidate_set=["T9", "T1"])
+    r = restrict(p, {"T1", "T2"})
+    assert r.top1 == "T1"                  # falls back to the best allowed hypothesis
+    assert r.ranked == ["T1", "T2"]
+    assert r.candidate_set == ["T1"]
+    assert p.top1 == "T9"                  # the input is not mutated
+
+
+def test_restrict_none_is_identity() -> None:
+    p = Prediction(top1="T9", ranked=["T9"], candidate_set=["T9"])
+    assert restrict(p, None) is p
+
+
+def test_restrict_can_silence_an_arm_with_nothing_left() -> None:
+    p = Prediction(top1="T9", ranked=["T9"], candidate_set=["T9"])
+    r = restrict(p, {"T1"})
+    assert r.top1 is None and r.ranked == []
+
+
+def test_containment_at_is_computed_on_ranked_lists() -> None:
+    class _Fixed(MajorityConfig):
+        def predict(self, observation):
+            return Prediction(top1="T9", ranked=["T9", "T8", "T2"], candidate_set=["T9"])
+
+    sessions = [ReplaySession("s", "T2", [ReplayObservation("s", 0, "c", "T2", row=_row("T2"))])]
+    res = run_harness(sessions, _Fixed(), [_row("T2")], budgets=(1, 3, 5))
+    assert res["containment_at"][1] == 0.0    # T2 is not first
+    assert res["containment_at"][3] == 1.0    # T2 is third
+    assert res["containment_at"][5] == 1.0    # budget larger than the list is fine
+
+
+def test_containment_at_is_monotone_in_budget() -> None:
+    sessions = build_sessions([_row("T1"), _row("T2"), _row("T3")])
+    res = run_harness(sessions, MajorityConfig(), [_row("T1"), _row("T2"), _row("T3")])
+    ks = sorted(DEFAULT_BUDGETS)
+    vals = [res["containment_at"][k] for k in ks]
+    assert vals == sorted(vals)
+
+
+def test_default_budgets_are_exposed() -> None:
+    assert DEFAULT_BUDGETS == (1, 3, 5, 10, 20, 50)
+
+
+def test_label_space_changes_the_scored_result() -> None:
+    """Closed vocabulary is not cosmetic: it removes out-of-vocabulary hypotheses."""
+    class _Fixed(MajorityConfig):
+        def predict(self, observation):
+            return Prediction(top1="T9", ranked=["T9", "T1"], candidate_set=["T9"])
+
+    sessions = [ReplaySession("s", "T1", [ReplayObservation("s", 0, "c", "T1", row=_row("T1"))])]
+    open_res = run_harness(sessions, _Fixed(), [_row("T1")], label_space=None)
+    closed_res = run_harness(sessions, _Fixed(), [_row("T1")], label_space={"T1"})
+    assert open_res["top1"] == 0.0            # T9 is out of vocabulary but still answered
+    assert closed_res["top1"] == 1.0          # confined to {T1} -> T1 is the answer
+    assert closed_res["label_space"] == 1
+
+
+def test_warm_is_called_before_scoring() -> None:
+    seen: dict = {}
+
+    class _Spy(MajorityConfig):
+        def warm(self, commands):
+            seen["n"] = len(commands)
+            seen["sample"] = list(commands)
+
+    sessions = [ReplaySession("s", "T1", [
+        ReplayObservation("s", 0, "alpha", "T1", row=_row("T1")),
+        ReplayObservation("s", 1, "beta", "T1", row=_row("T1")),
+    ])]
+    run_harness(sessions, _Spy(), [_row("T1")])
+    assert seen["n"] == 2
+    assert set(seen["sample"]) == {"alpha", "beta"}
+
+
+def test_latency_with_embedding_is_reported_separately() -> None:
+    sessions = build_sessions([_row("T1")])
+    res = run_harness(sessions, MajorityConfig(), [_row("T1")])
+    assert res["mean_latency_with_embed_ms"] >= res["mean_latency_ms"]
+    assert "warm_ms" in res and "embed_ms_per_obs" in res
+
+
+def test_granular_kg_config_is_a_distinct_arm() -> None:
+    assert issubclass(GranularKGConfig, GranularConfig)
+    assert GranularKGConfig.name != GranularConfig.name
+    assert GranularKGConfig(kg=None).kg_rerank is True
+    assert GranularConfig(kg=None).kg_rerank is False

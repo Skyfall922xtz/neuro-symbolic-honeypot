@@ -11,8 +11,8 @@ WHAT THIS IS *NOT*
 Replay alone cannot test the word **adaptive**. It is an OPEN loop: the honeypot's
 response never changes what the attacker does next, so dwell time and engagement can only
 be measured as *intent*, never as effect. That is why this module is a foundation, not the
-whole evaluation. Task 4.2 adds a closed-loop driver (a deterministic attacker policy that
-reacts to the honeypot's response) so the adaptive claim becomes testable.
+whole evaluation. **Task 4.4** adds a closed-loop driver (a deterministic attacker policy
+that reacts to the honeypot's response) so the adaptive claim becomes testable.
 
 DESIGN
 ------
@@ -30,6 +30,13 @@ from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# Candidate budgets at which every arm is scored. An ablation that compares arms at
+# their OWN native budget is not a controlled comparison: the granular arm emits ~31
+# candidates and semantic retrieval emits 5, so "55% vs 39%" would be measuring the
+# budget, not the method. Every arm is therefore also scored as containment@K on its
+# ORDERED hypothesis list, for the same K.
+DEFAULT_BUDGETS: tuple[int, ...] = (1, 3, 5, 10, 20, 50)
 
 
 # ---------------------------------------------------------------------------
@@ -146,6 +153,23 @@ class Prediction:
     latency_ms: float = 0.0
 
 
+def restrict(prediction: Prediction, allowed: set[str] | None) -> Prediction:
+    """Confine a prediction to a closed label space (used for the closed-vocabulary arm).
+
+    Applied centrally by the harness so every arm is filtered identically — a per-arm
+    filter would reintroduce exactly the drift the harness exists to remove. A top-1
+    outside the allowed set falls back to the best allowed hypothesis; an arm with
+    nothing left is honestly silent (`top1=None`) rather than guessing.
+    """
+    if allowed is None:
+        return prediction
+    ranked = [t for t in prediction.ranked if t in allowed]
+    cand = [t for t in prediction.candidate_set if t in allowed]
+    top1 = prediction.top1 if prediction.top1 in allowed else (ranked[0] if ranked else None)
+    return Prediction(top1=top1, ranked=ranked, candidate_set=cand,
+                      latency_ms=prediction.latency_ms)
+
+
 class SystemConfig(ABC):
     """One ablation arm. `predict` maps a single observation to a prediction."""
 
@@ -157,6 +181,16 @@ class SystemConfig(ABC):
 
     def prepare(self, train_rows: list[dict]) -> None:
         """Optional one-off setup (index build). Default: nothing."""
+
+    def warm(self, commands: list[str]) -> None:
+        """Optional pre-scoring hook. Default: nothing.
+
+        Exists so an arm whose per-prediction cost is an expensive side effect (the
+        semantic arm calls an embedding server) can pay that cost ONCE, batched, instead
+        of once per observation. It is called with the union of every command in the
+        replay, so the same work is not repeated across the open- and closed-vocabulary
+        passes of the same arm.
+        """
 
 
 class MajorityConfig(SystemConfig):
@@ -182,13 +216,23 @@ class MajorityConfig(SystemConfig):
 
 
 class GranularConfig(SystemConfig):
-    """Rough/Fuzzy granular layer only (no SLM, no KG enrichment)."""
+    """Rough/Fuzzy granular layer. `kg_rerank=True` enables the symbolic arm.
 
-    name = "D: Rough-Fuzzy + KG"
+    HONEST NAMING (Task 4.0): with ``kg_rerank=False`` the KG is attached only to
+    ANNOTATE the verdict (tactics / mitigations / parent) and does **not** change the
+    ranking, so this arm is Rough-Fuzzy only and is named accordingly. The scope's
+    "Rough/Fuzzy + KG" arm is ``kg_rerank=True``, which applies the bounded symbolic
+    tactic-consistency re-rank from ``granular_engine.rerank_with_kg``.
+    """
 
-    def __init__(self, kg=None, top_k: int | None = None) -> None:
+    name = "D: rough-fuzzy granular (KG annotates only)"
+
+    def __init__(self, kg=None, top_k: int | None = None, kg_rerank: bool = False,
+                 kg_lambda=None) -> None:
         self.kg = kg
         self.top_k = top_k
+        self.kg_rerank = kg_rerank
+        self.kg_lambda = kg_lambda
         self.ref = None
 
     def prepare(self, train_rows: list[dict]) -> None:
@@ -198,14 +242,29 @@ class GranularConfig(SystemConfig):
         self.ref = ReferenceIndex.build(train_rows, CONDITION_ATTRS, "technique_id")
 
     def predict(self, observation: ReplayObservation) -> Prediction:
-        from ..reasoning.granular_engine import classify
+        from fractions import Fraction
+
+        from ..reasoning.granular_engine import classify, rerank_with_kg
 
         t0 = time.perf_counter()
         v = classify(observation.row, self.ref, self.kg)
+        if self.kg_rerank and self.kg is not None:
+            lam = self.kg_lambda if self.kg_lambda is not None else Fraction(1, 2)
+            ranked = [t for t, _ in rerank_with_kg(v, self.kg, lam=lam)]
+        else:
+            ranked = [t for t, _ in v.ranked]
         dt = (time.perf_counter() - t0) * 1000
-        ranked = [t for t, _ in v.ranked]
         return Prediction(top1=ranked[0] if ranked else None, ranked=ranked,
                           candidate_set=list(v.upper), latency_ms=dt)
+
+
+class GranularKGConfig(GranularConfig):
+    """Scope arm: Rough/Fuzzy + KG — the symbolic layer is allowed to re-rank."""
+
+    name = "RF+KG: rough-fuzzy + symbolic tactic re-rank"
+
+    def __init__(self, kg=None, top_k: int | None = None, kg_lambda=None) -> None:
+        super().__init__(kg=kg, top_k=top_k, kg_rerank=True, kg_lambda=kg_lambda)
 
 
 class SemanticConfig(SystemConfig):
@@ -223,17 +282,41 @@ class SemanticConfig(SystemConfig):
         self.top_k = top_k
         self.ids: list[str] = []
         self.matrix = None
+        self._cache: dict[str, "object"] = {}
 
     def prepare(self, train_rows: list[dict]) -> None:
         from ..kg.semantic_search import load_index
 
         self.ids, self.matrix = load_index()
 
-    def predict(self, observation: ReplayObservation) -> Prediction:
+    def warm(self, commands: list[str]) -> None:
+        """Batch-embed every distinct command once, up front.
+
+        Without this the arm issues one HTTP round-trip per observation — and the open
+        and closed conditions repeat all of them. Deduping turns ~800 calls into ~13
+        batched ones and makes the closed condition free.
+        """
         from ..kg.semantic_search import embed_texts
 
+        todo = sorted({c for c in commands if c not in self._cache})
+        if not todo:
+            return
+        vecs = embed_texts(todo)
+        for c, v in zip(todo, vecs):
+            self._cache[c] = v
+
+    def _vector(self, command: str):
+        from ..kg.semantic_search import embed_texts
+
+        v = self._cache.get(command)
+        if v is None:
+            v = embed_texts([command or ""])[0]
+            self._cache[command] = v
+        return v
+
+    def predict(self, observation: ReplayObservation) -> Prediction:
         t0 = time.perf_counter()
-        q = embed_texts([observation.command or ""])[0]
+        q = self._vector(observation.command or "")
         scores = self.matrix @ q
         order = scores.argsort()[::-1]
         ranked: list[str] = []
@@ -267,9 +350,33 @@ def _prf(preds: list[str | None], truths: list[str]) -> dict:
 
 
 def run_harness(sessions: list[ReplaySession], config: SystemConfig,
-                train_rows: list[dict]) -> dict:
-    """Run one config over the scripted attacker sessions and collect metrics."""
+                train_rows: list[dict],
+                label_space: set[str] | None = None,
+                budgets: tuple[int, ...] = DEFAULT_BUDGETS) -> dict:
+    """Run one config over the scripted attacker sessions and collect metrics.
+
+    ``label_space``
+        If given, every arm's prediction is confined to this closed vocabulary BEFORE
+        scoring (see ``restrict``). This is what makes the semantic and granular arms
+        comparable: the granular reference is built from the train split and can only
+        ever name the ~344 techniques that appear there, while the semantic index spans
+        all 697 active ATT&CK techniques. Scoring them against each other without
+        controlling that is comparing label-space sizes, not methods. Pass
+        ``label_space=None`` for the open-vocabulary condition and the train label set
+        for the closed one — report both.
+
+    ``budgets``
+        Every arm is additionally scored as ``containment@K`` on its ordered hypothesis
+        list, for each K here. This is the matched-budget comparison the ablation needs;
+        ``containment`` (native candidate set) is kept separately because it is the
+        number the Task 4.1 gate already pins.
+    """
     config.prepare(train_rows)
+
+    # Let an arm pay one-off costs (embedding) once, batched, before scoring starts.
+    t_warm0 = time.perf_counter()
+    config.warm([o.command for s in sessions for o in s.observations])
+    warm_ms = (time.perf_counter() - t_warm0) * 1000
 
     preds: list[str | None] = []
     truths: list[str] = []
@@ -277,12 +384,13 @@ def run_harness(sessions: list[ReplaySession], config: SystemConfig,
     latencies: list[float] = []
     candidate_sizes: list[int] = []
     contain_hits = 0
+    budget_hits: dict[int, int] = {k: 0 for k in budgets}
     ttp_per_session: list[int] = []
 
     for s in sessions:
         identified: set[str] = set()
         for o in s.observations:
-            p = config.predict(o)
+            p = restrict(config.predict(o), label_space)
             preds.append(p.top1)
             truths.append(o.technique_id)
             rankeds.append(p.ranked)
@@ -290,6 +398,9 @@ def run_harness(sessions: list[ReplaySession], config: SystemConfig,
             candidate_sizes.append(len(p.candidate_set))
             if o.technique_id in set(p.candidate_set):
                 contain_hits += 1
+            for k in budgets:
+                if o.technique_id in p.ranked[:k]:
+                    budget_hits[k] += 1
             if p.top1:
                 identified.add(p.top1)
         ttp_per_session.append(len(identified))
@@ -298,18 +409,28 @@ def run_harness(sessions: list[ReplaySession], config: SystemConfig,
     top1 = sum(1 for p, t in zip(preds, truths) if p == t) / n if n else 0.0
     top3 = sum(1 for r, t in zip(rankeds, truths) if t in r[:3]) / n if n else 0.0
     prf = _prf(preds, truths)
+    mean_latency = sum(latencies) / n if n else 0.0
+    embed_per_obs = warm_ms / n if n else 0.0
 
     return {
         "config": config.name,
         "observations": n,
         "sessions": len(sessions),
+        "label_space": len(label_space) if label_space is not None else None,
         "top1": top1,
         "top3": top3,
         "containment": contain_hits / n if n else 0.0,
+        "containment_at": {k: (budget_hits[k] / n if n else 0.0) for k in budgets},
         "precision": prf["precision"],
         "recall": prf["recall"],
         "f1": prf["f1"],
         "mean_candidate_size": sum(candidate_sizes) / n if n else 0.0,
-        "mean_latency_ms": sum(latencies) / n if n else 0.0,
+        # `mean_latency_ms` is the HOT path only (embedding already warmed). Because a
+        # deployment sees a NEW command every time, the honest per-command figure adds the
+        # amortised warm cost, which is reported separately rather than folded in silently.
+        "mean_latency_ms": mean_latency,
+        "warm_ms": warm_ms,
+        "embed_ms_per_obs": embed_per_obs,
+        "mean_latency_with_embed_ms": mean_latency + embed_per_obs,
         "ttp_per_session": sum(ttp_per_session) / len(ttp_per_session) if ttp_per_session else 0.0,
     }
