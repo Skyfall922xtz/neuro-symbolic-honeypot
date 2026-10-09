@@ -158,12 +158,53 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       reply** so this class of bug is diagnosable without re-querying. After the fix the arm
       scored **10.6%**, not 7.3%. Analysed in `scripts/41_analyse_slm_rerank.py` →
       `reports/task_4_3_slm_analysis_{online,offline}.md`.
-- [ ] **4.4** Closed-loop driver — **required to test the word "adaptive"**. Replay is an
-      OPEN loop: the response never changes what the attacker does next, so dwell time and
-      engagement are only measurable as *intent*. A deterministic attacker policy that
-      reacts to the response makes the adaptive claim testable while staying reproducible.
-- [ ] **4.5** Metrics: accuracy, precision, recall, F1, ambiguity/boundary coverage, dwell
-      time, intelligence yield, TTPs/session, latency, overhead
+- [x] **4.4** Closed-loop driver *(gate 28/28)* — `src/gnsr/eval/closed_loop.py`,
+      `scripts/42_run_closed_loop.py`, `reports/task_4_4_report.md`. **This is the task that
+      tests the word "adaptive"** — 4.1–4.3 were an OPEN loop where the response never changed
+      what the attacker did next. Here a deterministic attacker **reacts**: after each turn it
+      updates a *suspicion* score on **coherence** — whether the honeypot's action targets the
+      behaviour the attacker is ACTUALLY exhibiting. A correct verdict → coherent response →
+      suspicion decays; a wrong verdict → response aimed at the wrong behaviour → suspicion
+      rises; repeating the same action also raises suspicion. Attacker abandons at
+      suspicion ≥ 1.0. No RNG anywhere.
+
+      **Every controller runs the SAME classifier and differs ONLY in how the action is
+      chosen**, so a dwell-time difference is attributable to the **response policy** (an
+      earlier version let the static arm skip classification, which silently made the
+      comparison "reasoning vs not reasoning").
+
+      | controller | dwell (turns) | completed | coherent | final suspicion |
+      |---|---|---|---|---|
+      | static (`expose_system_inventory`) | 3.17 | 2.0% | 3.2% | 1.198 |
+      | fixed stall (the degenerate policy) | 3.00 | 0.0% | 0.0% | 1.220 |
+      | **granular adaptive** | **3.94** | **14.2%** | **17.0%** | 1.021 |
+      | oracle (upper bound) | 5.58 | 42.3% | 47.4% | 0.692 |
+
+      **FIRST POSITIVE RESULT OF THE PROJECT.** The adaptive response policy keeps the attacker
+      **+0.78 turns** longer than the static honeypot (+25%) and **+0.94** longer than
+      always-stall, and reaches **71% of the oracle ceiling** — the remaining gap is
+      classification error, not the response policy.
+
+      **Robustness (the reason to believe it).** The repeat penalty is the term that could be
+      accused of rigging the comparison, so the sweep runs **12 settings including
+      `repeat=0.0` (switched off entirely)**: adaptive beats static in **12/12**. The margin
+      ranges +0.52 to +1.04 turns and shrinks as `rise` grows, exactly as the model predicts.
+
+      **Evidence accumulation added.** The first version classified each command
+      independently, so "uncertainty reduction" was just the entropy of whichever command
+      happened to be last — it measured nothing (and reported a *negative* reduction). The
+      controller now carries a per-session belief: survivors = the **intersection** of the
+      per-observation upper approximations (the rough-set rule), with an empty intersection
+      counted as a contradiction rather than silently collapsing the belief. Measured: the
+      candidate set narrows **31.3 → 24.7 TTPs** within a session.
+
+      **Honest limitation:** the attacker's repertoire is CYCLED to `max_turns=8` because a
+      scripted session averages ~1.6 commands — too short for suspicion to develop at all
+      (the first version ended after one turn and the loop was inert). Cycling is realistic
+      (attackers retry) but it means evidence stops accumulating once the repertoire is
+      exhausted, so the 6.6-TTP narrowing is a floor, not a ceiling.
+- [ ] **4.5** Metrics consolidation: accuracy, precision, recall, F1, ambiguity/boundary
+      coverage, dwell time, intelligence yield, TTPs/session, latency, overhead.
 
 ## Cut-lines (decided now, not in a panic later)
 
@@ -187,3 +228,6 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-09 | SLM protocol: **online** = `llama3.2:latest` via Ollama (full replay, ~5 s/obs); **offline** = Ternary-Bonsai-27B via llama-server (deterministic subsample, thinking off, ~36 s/obs). All replies memoised to `data/processed/slm_cache_*.json` as committed evidence |
 | 2026-10-09 | **The SLM re-ranker must not be trusted with more than re-ordering**: it may only permute the granular candidate set, and unreadable replies fall back to the granular order rather than an arbitrary one |
 | 2026-10-09 | On this evidence the **SLM is not justified in the classification path** (3B: −0.5 pp top-1 at ~1000× latency; 27B: positive but n=18). Keep the SLM for **response generation** (Task 3.4), where it drives rather than advises |
+| 2026-10-09 | Closed-loop suspicion moves on **coherence** (does the action target the behaviour the attacker is ACTUALLY exhibiting), so classification accuracy is *causal* rather than merely scored |
+| 2026-10-09 | In the closed-loop ablation **every controller runs the same classifier**; only the action policy varies, so a dwell-time difference is attributable to the response policy |
+| 2026-10-09 | Session belief **accumulates** as the intersection of per-observation upper approximations; an empty intersection is a counted contradiction, not a silent collapse |
