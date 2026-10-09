@@ -111,16 +111,53 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       **zero** predictions instead of failing loudly. Fixed + regression test.
 - [x] **4.2** Static/dumb baseline — `MajorityConfig` (always the most frequent train
       technique). Measured floor: **top-1 2.0%**, containment 2.0%, 1 TTP/session.
-- [ ] **4.3** Ablation A/S/D/RF+KG/FULL — must compare at **matched candidate budgets**.
-      **The foundation smoke already overturns the Phase-2/3 headline:** at every matched
-      budget semantic retrieval beats the granular layer (@5: **43.5% closed** vs **26.6%**;
-      the granular layer's 55.5% containment is only reachable at budget ~31–50). So
-      granular reasoning's contribution must be argued on **what it represents** — explicit
-      certain/possible/ambiguous structure and boundary regions — **not** on a containment
-      number an embedding index beats at equal budget. The symbolic re-rank is
-      neutral-to-negative (top-1 10.8% vs 11.1%), consistent with Task 2.2's finding that
-      **88% of ambiguous granules span multiple tactics**. SLM arms remain constrained by
-      the measured ~432 s/command: 4.3 must subsample or run them offline and say so.
+- [x] **4.3** Ablation A / S / D / RF+KG / FULL *(gate 48/48)* —
+      `scripts/40_run_ablation.py` → `data/processed/ablation.json`, `reports/task_4_3_report.md`.
+      Every arm scored over identical sessions at **matched budgets** and under **both**
+      label-space conditions. SLM arms run as the user directed: **online** =
+      `llama3.2:latest` via Ollama over the full replay; **offline** = Ternary-Bonsai-27B via
+      llama-server on a deterministic subsample (the other arms are re-run on that same
+      subsample so it stays like-for-like). Every model reply is memoised to
+      `data/processed/slm_cache_*.json` so the answers are committed evidence.
+
+      **Closed vocabulary, full corpus (398 obs), top-1 / containment@5:**
+      | arm | top-1 | @5 | latency |
+      |---|---|---|---|
+      | A static | 2.0% | 9.6% | 0 ms |
+      | **S semantic** | **23.1%** | **43.5%** | 3 ms |
+      | D rough-fuzzy granular | 11.1% | 26.6% | 5 ms |
+      | RF+KG symbolic re-rank | 10.8% | 26.4% | 5 ms |
+      | FULL-online (3B) | 10.6% | 24.4% | **4972 ms** |
+
+      **Findings (all negative or cautious — recorded as such):**
+      1. **Semantic retrieval wins outright**, at every budget, in both conditions. This is
+         the Task 4.0 finding confirmed at full scale.
+      2. **The 3B SLM re-rank does not improve on the granular layer** (−0.5 pp top-1, and
+         @5 falls 26.6% → 24.4%) **at ~1000× the latency** (4972 ms vs 5 ms). Net position
+         movement of the ground truth: **−8** (43 up / 51 down). Its confidence is
+         directionally calibrated (0.78 correct vs 0.67 wrong) but that does not rescue it.
+      3. **The symbolic re-rank is neutral-to-negative** (−0.3 pp), consistent with Task 2.2
+         (88% of ambiguous granules span multiple tactics → weak tactic signal).
+      4. **The 27B offline arm is the one positive signal**: on the 18-observation subsample
+         it reaches **16.7% top-1 vs the granular layer's 0.0%** and moves the truth **up 3,
+         down 0**. **n=18 is far too small to claim this** — one observation is 5.6 pp, and
+         the granular arm's 0/18 is an unlucky draw (11.1% over the full corpus implies ~2
+         expected). Reported as a *direction for future work*, not a result.
+      5. **Format compliance separates the models**: the 27B produced **0%** unreadable
+         replies, the 3B **14.1%**. See the bug below.
+
+      **BUG FOUND AND FIXED (it corrupted an entire arm's numbers).** The first online run
+      scored 7.3% top-1 — worse than it should be — because the 3B model emits
+      `{"ranked":[A],"ranked":[B]}` (one object, **repeated key**) instead of one array.
+      `json.loads` parses that *successfully* and keeps only the **last** entry, silently
+      discarding the model's top-ranked candidate; a second variant
+      (`{"ranked":[A]}{"ranked":[B]}`) failed to parse at all. Together, **23% of the arm's
+      replies were lost or truncated**, degrading to an alphabetical fallback. Fixed with
+      `extract_ranked` (a `object_pairs_hook` that merges repeated `ranked` keys, plus
+      balanced-object scanning for concatenated ones); the cache now also stores the **raw
+      reply** so this class of bug is diagnosable without re-querying. After the fix the arm
+      scored **10.6%**, not 7.3%. Analysed in `scripts/41_analyse_slm_rerank.py` →
+      `reports/task_4_3_slm_analysis_{online,offline}.md`.
 - [ ] **4.4** Closed-loop driver — **required to test the word "adaptive"**. Replay is an
       OPEN loop: the response never changes what the attacker does next, so dwell time and
       engagement are only measurable as *intent*. A deterministic attacker policy that
@@ -147,3 +184,6 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-09 | **All ablation arms are scored under both open and closed label spaces** (closed = the 344 train techniques); the semantic index's 697-label span is not allowed to inflate its result |
 | 2026-10-09 | The symbolic layer's role is the **bounded tactic-consistency re-rank**; it is a switch, and the foundation smoke says it is neutral-to-negative — granular reasoning must be argued on representation, not containment |
 | 2026-10-09 | The SLM arms cannot sweep 398 observations inside a gate (~432 s/command); Task 4.3 subsamples or runs them offline and documents the protocol |
+| 2026-10-09 | SLM protocol: **online** = `llama3.2:latest` via Ollama (full replay, ~5 s/obs); **offline** = Ternary-Bonsai-27B via llama-server (deterministic subsample, thinking off, ~36 s/obs). All replies memoised to `data/processed/slm_cache_*.json` as committed evidence |
+| 2026-10-09 | **The SLM re-ranker must not be trusted with more than re-ordering**: it may only permute the granular candidate set, and unreadable replies fall back to the granular order rather than an arbitrary one |
+| 2026-10-09 | On this evidence the **SLM is not justified in the classification path** (3B: −0.5 pp top-1 at ~1000× latency; 27B: positive but n=18). Keep the SLM for **response generation** (Task 3.4), where it drives rather than advises |

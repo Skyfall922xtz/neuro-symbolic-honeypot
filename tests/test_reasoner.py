@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.reasoning.reasoner import (  # noqa: E402
+    CachedReasoner,
     LlamaServerReasoner,
     Reasoner,
     StubReasoner,
@@ -158,3 +159,177 @@ def test_ttp_proposal_shape() -> None:
     p = TTPProposal(technique_id="T1", confidence=0.5, name="X", rationale="r", source="llm")
     assert p.as_dict() == {"technique_id": "T1", "name": "X", "confidence": 0.5,
                            "rationale": "r", "source": "llm"}
+
+
+# --- Task 4.3: CachedReasoner ------------------------------------------------
+class _Counting(Reasoner):
+    """Counts how many times the underlying model is actually asked."""
+
+    name = "counting"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def is_available(self) -> bool:
+        return True
+
+    def propose(self, command, candidates, context=None):
+        self.calls += 1
+        return [TTPProposal(t, 0.5, source="llm") for t in candidates]
+
+
+def test_cache_avoids_asking_the_same_question_twice() -> None:
+    inner = _Counting()
+    cache = CachedReasoner(inner)
+    for _ in range(3):
+        cache.propose("whoami", ["T1", "T2"])
+    assert inner.calls == 1
+    assert cache.stats["model_calls"] == 1
+    assert cache.stats["cached_calls"] == 2
+
+
+def test_cache_misses_on_a_different_candidate_list() -> None:
+    inner = _Counting()
+    cache = CachedReasoner(inner)
+    cache.propose("whoami", ["T1", "T2"])
+    cache.propose("whoami", ["T1", "T3"])
+    assert inner.calls == 2
+
+
+def test_cache_persists_and_reloads(tmp_path: Path) -> None:
+    path = tmp_path / "c.json"
+    first = _Counting()
+    c1 = CachedReasoner(first, path)
+    c1.propose("whoami", ["T1"])
+    assert first.calls == 1
+
+    second = _Counting()
+    c2 = CachedReasoner(second, path)
+    proposals = c2.propose("whoami", ["T1"])
+    assert second.calls == 0                      # served from disk, model untouched
+    assert [p.technique_id for p in proposals] == ["T1"]
+
+
+def test_cache_round_trips_proposal_fields(tmp_path: Path) -> None:
+    path = tmp_path / "c.json"
+    c1 = CachedReasoner(StubReasoner(), path)
+    c1.propose("whoami", ["T1"], {"memberships": {"T1": 0.75}})
+
+    c2 = CachedReasoner(StubReasoner(), path)
+    p = c2.propose("whoami", ["T1"])[0]
+    assert p.technique_id == "T1"
+    assert p.confidence == 0.75
+    assert p.source == "stub"
+
+
+def test_cache_returns_nothing_for_an_empty_candidate_list() -> None:
+    inner = _Counting()
+    cache = CachedReasoner(inner)
+    assert cache.propose("whoami", []) == []
+    assert inner.calls == 0
+
+
+def test_cache_stats_are_reported() -> None:
+    cache = CachedReasoner(_Counting())
+    cache.propose("a", ["T1"])
+    cache.propose("a", ["T1"])
+    assert cache.stats == {"cached_calls": 1, "model_calls": 1, "cache_entries": 1}
+
+
+# --- Task 4.3: extract_ranked — the repeated-object bug ----------------------
+from gnsr.reasoning.reasoner import extract_ranked  # noqa: E402
+
+
+def test_extract_ranked_single_object() -> None:
+    text = '{"ranked":[{"technique_id":"T1","confidence":0.9}]}'
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T1"]
+
+
+def test_extract_ranked_merges_repeated_objects() -> None:
+    """The measured bug: the model emits several {"ranked":[...]} objects back to back.
+
+    `extract_json` returned None for this and threw the whole reply away, so 23% of one
+    arm's answers degraded to an alphabetical fallback even though the ranking was present.
+    """
+    text = ('{"ranked":[{"technique_id":"T1","confidence":0.8}]}'
+            '{"ranked":[{"technique_id":"T2","confidence":0.4}]}'
+            '{"ranked":[{"technique_id":"T3","confidence":0.2}]}')
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T1", "T2", "T3"]
+
+
+def test_extract_ranked_preserves_model_order() -> None:
+    text = ('{"ranked":[{"technique_id":"T9","confidence":0.5}]}'
+            '{"ranked":[{"technique_id":"T1","confidence":0.4}]}')
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T9", "T1"]
+
+
+def test_extract_ranked_tolerates_code_fences() -> None:
+    text = '```json\n{"ranked":[{"technique_id":"T1","confidence":1.0}]}\n```'
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T1"]
+
+
+def test_extract_ranked_tolerates_prose_around_it() -> None:
+    text = 'Sure! Here is the ranking:\n{"ranked":[{"technique_id":"T1","confidence":1.0}]}\nDone.'
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T1"]
+
+
+def test_extract_ranked_handles_braces_inside_a_rationale() -> None:
+    text = '{"ranked":[{"technique_id":"T1","confidence":1.0,"rationale":"uses {curly} braces"}]}'
+    items = extract_ranked(text)
+    assert len(items) == 1 and items[0]["technique_id"] == "T1"
+
+
+def test_extract_ranked_does_not_double_count_nested_objects() -> None:
+    text = '{"ranked":[{"technique_id":"T1","confidence":1.0}]}'
+    assert len(extract_ranked(text)) == 1
+
+
+def test_extract_ranked_empty_on_garbage() -> None:
+    assert extract_ranked("I cannot help with that.") == []
+    assert extract_ranked("") == []
+
+
+def test_llama_parse_uses_the_merged_ranking() -> None:
+    r = LlamaServerReasoner(base_url=DEAD_URL)
+    text = ('{"ranked":[{"technique_id":"T2","confidence":0.9}]}'
+            '{"ranked":[{"technique_id":"T1","confidence":0.1}]}')
+    props = r._parse(text, ["T1", "T2"], {"technique_names": {}})
+    assert [p.technique_id for p in props] == ["T2", "T1"]
+
+
+def test_llama_parse_still_rejects_invented_techniques() -> None:
+    r = LlamaServerReasoner(base_url=DEAD_URL)
+    text = '{"ranked":[{"technique_id":"T9999","confidence":1.0}]}'
+    props = r._parse(text, ["T1"], {"technique_names": {}})
+    assert [p.technique_id for p in props] == ["T1"]
+    assert props[0].confidence == 0.0
+
+
+def test_extract_ranked_merges_a_repeated_key_in_one_object() -> None:
+    """The worse variant: ONE object with `ranked` repeated.
+
+    `json.loads` parses this successfully and keeps only the LAST array, silently throwing
+    away the model's top-ranked candidate. The reply looks valid, so nothing warns you.
+    """
+    text = ('{"ranked":[{"technique_id":"T1","confidence":0.8}],'
+            '"ranked":[{"technique_id":"T2","confidence":0.4}],'
+            '"ranked":[{"technique_id":"T3","confidence":0.2}]}')
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T1", "T2", "T3"]
+
+
+def test_extract_json_would_have_lost_the_top_pick() -> None:
+    """Documents the bug the merge fixes — kept as a regression witness."""
+    import json as _json
+    text = ('{"ranked":[{"technique_id":"T1","confidence":0.8}],'
+            '"ranked":[{"technique_id":"T2","confidence":0.4}]}')
+    assert _json.loads(text)["ranked"] == [{"technique_id": "T2", "confidence": 0.4}]
+    assert [x["technique_id"] for x in extract_ranked(text)] == ["T1", "T2"]
+
+
+def test_llama_parse_keeps_the_top_pick_of_a_repeated_key_reply() -> None:
+    r = LlamaServerReasoner(base_url=DEAD_URL)
+    text = ('{"ranked":[{"technique_id":"T2","confidence":0.9}],'
+            '"ranked":[{"technique_id":"T1","confidence":0.1}]}')
+    props = r._parse(text, ["T1", "T2"], {"technique_names": {}})
+    assert [p.technique_id for p in props] == ["T2", "T1"]
+    assert props[0].confidence == 0.9

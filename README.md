@@ -15,7 +15,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
 | 2 — Granular layer | W4–5 | ✅ **complete** (2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 ✅) |
 | 3 — Reasoning engine | W6–7 | ✅ **complete** (3.1 ✅ · 3.2 ✅ · 3.3 ✅ · 3.4 ✅) |
-| 4 — Evaluation | W8–10 | 🔄 **in progress** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 · 4.4 · 4.5) |
+| 4 — Evaluation | W8–10 | 🔄 **in progress** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 ✅ · 4.4 · 4.5) |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
 (1,813 nodes / 14,157 rels) · semantic index over 697 techniques (bge-m3, 1024-d) ·
@@ -42,6 +42,24 @@ budgets* and *unequal label spaces*. At **matched budgets** the foundation smoke
 overturns the earlier headline: semantic retrieval beats the granular layer at every
 budget (@5: 43.5% closed vs 26.6%), so granular reasoning must be argued on *what it
 represents*, not on containment. See [`reports/foundation_audit.md`](reports/foundation_audit.md).
+
+The **full ablation** (`scripts/40_run_ablation.py`, gate 48/48) confirms it at scale and
+adds the SLM arms the user asked for — online `llama3.2:3b` over the full replay, offline
+`Ternary-Bonsai-27B` on a deterministic subsample, both memoised to committed caches:
+
+| arm (closed vocab, 398 obs) | top-1 | containment@5 | latency |
+|---|---|---|---|
+| A static | 2.0% | 9.6% | 0 ms |
+| **S semantic** | **23.1%** | **43.5%** | 3 ms |
+| D rough-fuzzy granular | 11.1% | 26.6% | 5 ms |
+| RF+KG symbolic re-rank | 10.8% | 26.4% | 5 ms |
+| FULL-online (3B) | 10.6% | 24.4% | 4972 ms |
+
+The 3B re-ranker **does not improve on the granular layer** and costs ~1000× the latency;
+the 27B shows a positive signal but only on an 18-observation subsample, so it is reported
+as a direction, not a result. Along the way a **parser bug corrupted a whole arm** (23% of
+the 3B's replies were silently truncated by a repeated JSON key) — fixed, with the raw
+replies now cached. See [`reports/task_4_3_report.md`](reports/task_4_3_report.md).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 

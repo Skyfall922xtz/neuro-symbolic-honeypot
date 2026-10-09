@@ -1,0 +1,19 @@
+{
+ "agreement_with_granular_top1": 0.2,
+ "granular_top1_accuracy": 0.0,
+ "mean_confidence_when_correct": 0.96,
+ "mean_confidence_when_wrong": 0.9441176470588236,
+ "model": "bonsai-27b",
+ "model_top1_accuracy": 0.15,
+ "n_correct": 3,
+ "n_wrong": 17,
+ "net_movement": 3,
+ "override_accuracy": 0.1875,
+ "overrides": 16,
+ "paired_observations": 20,
+ "truth_moved_down": 0,
+ "truth_moved_up": 3,
+ "truth_unmoved": 0,
+ "unparsed_rate": 0.0,
+ "unparsed_replies": 0
+}
