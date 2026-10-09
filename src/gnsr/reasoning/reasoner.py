@@ -29,6 +29,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from fractions import Fraction
+from pathlib import Path
 
 import requests
 
@@ -187,6 +188,88 @@ def extract_json(text: str) -> dict | None:
     return None
 
 
+def _iter_json_objects(text: str):
+    """Yield every TOP-LEVEL balanced ``{...}`` substring, left to right.
+
+    String-literal aware, so a brace inside a rationale does not desynchronise the scan,
+    and nested objects are not yielded separately (depth must return to zero).
+    """
+    depth = 0
+    start: int | None = None
+    in_str = False
+    esc = False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start is not None:
+                yield text[start : i + 1]
+                start = None
+
+
+def _merge_ranked_pairs(pairs):
+    """`object_pairs_hook` that merges a REPEATED `ranked` key instead of dropping it.
+
+    Python's ``json.loads`` keeps the LAST value for a duplicate key and silently discards
+    the rest. A small model asked for one ``{"ranked":[...]}`` object instead emits
+    ``{"ranked":[A],"ranked":[B],"ranked":[C]}`` — which parses *successfully* and yields
+    only ``[C]``. That is worse than a parse failure: the reply looks valid and the model's
+    TOP-ranked candidate is thrown away without a trace, so the arm is scored on a
+    corrupted ranking rather than on the model's judgement.
+    """
+    out: dict = {}
+    ranked: list = []
+    for key, value in pairs:
+        if key == "ranked" and isinstance(value, list):
+            ranked.extend(value)
+        else:
+            out[key] = value
+    if ranked:
+        out["ranked"] = ranked
+    return out
+
+
+def extract_ranked(text: str) -> list[dict]:
+    """Collect the ranked items from a reply, tolerating BOTH malformations.
+
+    Measured in Task 4.3, a small model produces two variants of the same mistake:
+    ``{"ranked":[A],"ranked":[B]}`` (one object, repeated key — silently truncated by
+    ``json.loads``) and ``{"ranked":[A]}{"ranked":[B]}`` (concatenated objects — rejected
+    outright). Both lose the model's ranking; this recovers it, preserving order, because
+    order is what carries the ranking. The first mention of a technique wins.
+    """
+    if not text:
+        return []
+    cleaned = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    items: list[dict] = []
+    for blob in _iter_json_objects(cleaned):
+        try:
+            obj = json.loads(blob, object_pairs_hook=_merge_ranked_pairs)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        ranked = obj.get("ranked")
+        if isinstance(ranked, list):
+            items.extend(x for x in ranked if isinstance(x, dict))
+        elif obj.get("technique_id"):
+            items.append(obj)
+    return items
+
+
 class LlamaServerReasoner(Reasoner):
     """Client for a RUNNING llama-server. Never starts the server."""
 
@@ -206,6 +289,7 @@ class LlamaServerReasoner(Reasoner):
         # merged into the request payload verbatim — e.g. chat_template_kwargs to switch
         # the model's thinking off, which matters a lot at ~4 tok/s
         self.extra_body = dict(extra_body or {})
+        self.last_raw: str | None = None     # most recent unparsed reply
 
     # -- availability --------------------------------------------------------
     def is_available(self) -> bool:
@@ -242,34 +326,34 @@ class LlamaServerReasoner(Reasoner):
         )
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
+        self.last_raw = content          # kept so a cache can store the unparsed reply
         return self._parse(content, candidates, context)
 
     def _parse(self, content: str, candidates: list[str],
                context: dict | None) -> list[TTPProposal]:
         names = (context or {}).get("technique_names") or {}
-        data = extract_json(content)
         allowed = set(candidates)
         proposals: list[TTPProposal] = []
-        if data and isinstance(data.get("ranked"), list):
-            for item in data["ranked"]:
-                tid = str(item.get("technique_id", "")).strip()
-                if tid not in allowed:          # model must not invent techniques
-                    continue
-                try:
-                    conf = float(item.get("confidence", 0.0))
-                except (TypeError, ValueError):
-                    conf = 0.0
-                proposals.append(
-                    TTPProposal(
-                        technique_id=tid,
-                        confidence=max(0.0, min(1.0, conf)),
-                        name=names.get(tid),
-                        rationale=(item.get("rationale") or "")[:300] or None,
-                        source="llm",
-                    )
+        seen: set[str] = set()
+        for item in extract_ranked(content):
+            tid = str(item.get("technique_id", "")).strip()
+            if tid not in allowed or tid in seen:   # model must not invent or repeat
+                continue
+            seen.add(tid)
+            try:
+                conf = float(item.get("confidence", 0.0))
+            except (TypeError, ValueError):
+                conf = 0.0
+            proposals.append(
+                TTPProposal(
+                    technique_id=tid,
+                    confidence=max(0.0, min(1.0, conf)),
+                    name=names.get(tid),
+                    rationale=(item.get("rationale") or "")[:300] or None,
+                    source="llm",
                 )
+            )
         # anything the model omitted is appended at the bottom, never dropped
-        seen = {p.technique_id for p in proposals}
         for t in candidates:
             if t not in seen:
                 proposals.append(
@@ -291,3 +375,79 @@ def get_reasoner(prefer: str = "auto") -> Reasoner:
     if prefer == "llm":
         return llm
     return llm if llm.is_available() else StubReasoner()
+
+
+# ---------------------------------------------------------------------------
+# Task 4.3 — caching wrapper (makes a slow arm run once and stay reproducible)
+# ---------------------------------------------------------------------------
+class CachedReasoner(Reasoner):
+    """Memoise another reasoner's proposals, optionally persisting them to disk.
+
+    WHY THIS EXISTS (Task 4.3)
+    --------------------------
+    The offline arm runs a 27B model at ~4 tok/s, and the ablation scores every arm twice
+    (open and closed vocabulary). Re-running it casually is not possible. Memoising on
+    ``(reasoner name, command, candidate tuple)`` means the model is asked each distinct
+    question exactly once, and — more importantly — the persisted cache turns the model's
+    raw replies into **committed evidence**. A re-run replays the recorded answers instead
+    of quietly producing different ones, which is what makes an LLM arm citable in a
+    reproducible ablation at all.
+
+    The cache is content-addressed on the exact candidate list, so a change in the
+    granular layer (which produces the candidates) correctly misses rather than silently
+    reusing a stale ranking.
+    """
+
+    def __init__(self, inner: Reasoner, path=None) -> None:
+        self.inner = inner
+        self.name = inner.name
+        self.path = Path(path) if path is not None else None
+        self.hits = 0
+        self.misses = 0
+        self._cache: dict[str, list[dict]] = {}
+        if self.path is not None and self.path.exists():
+            self._cache = json.loads(self.path.read_text(encoding="utf-8"))
+
+    def is_available(self) -> bool:
+        return self.inner.is_available()
+
+    @staticmethod
+    def _key(name: str, command: str, candidates: list[str]) -> str:
+        return json.dumps([name, command, list(candidates)], ensure_ascii=False)
+
+    def propose(self, command: str, candidates: list[str],
+                context: dict | None = None) -> list[TTPProposal]:
+        if not candidates:
+            return []
+        key = self._key(self.name, command, candidates)
+        cached = self._cache.get(key)
+        if cached is not None:
+            self.hits += 1
+            stored = cached["proposals"] if isinstance(cached, dict) else cached
+            return [TTPProposal(**p) for p in stored]
+        self.misses += 1
+        proposals = self.inner.propose(command, candidates, context)
+        # The RAW reply is stored alongside the parsed proposals. Without it a parsing bug
+        # is undiagnosable after the fact — which is exactly what happened in Task 4.3,
+        # where 23% of replies were discarded by a too-strict parser and the only way to
+        # find out why was to re-query the model.
+        self._cache[key] = {
+            "raw": getattr(self.inner, "last_raw", None),
+            "proposals": [p.as_dict() for p in proposals],
+        }
+        self.flush()
+        return proposals
+
+    def flush(self) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(
+            json.dumps(self._cache, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    @property
+    def stats(self) -> dict:
+        return {"cached_calls": self.hits, "model_calls": self.misses,
+                "cache_entries": len(self._cache)}

@@ -108,6 +108,22 @@ def build_sessions(rows: list[dict], limit_per_technique: int | None = None,
     return sessions
 
 
+def subsample_sessions(sessions: list[ReplaySession], n: int) -> list[ReplaySession]:
+    """Deterministic spread sample of `n` sessions — no RNG.
+
+    Needed by the offline SLM arm, which cannot sweep the whole replay (~432 s/command for
+    the 27B). A stride sample over the session ids spreads the sample across techniques
+    instead of taking one alphabetical block, and because it is arithmetic it reproduces
+    exactly on every machine.
+    """
+    if n >= len(sessions) or n <= 0:
+        return list(sessions)
+    ordered = sorted(sessions, key=lambda s: s.session_id)
+    step = len(ordered) / n
+    idx = sorted({int(i * step) for i in range(n)})
+    return [ordered[i] for i in idx]
+
+
 def save_sessions(sessions: list[ReplaySession], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -192,6 +208,10 @@ class SystemConfig(ABC):
         passes of the same arm.
         """
 
+    def metrics(self) -> dict:
+        """Optional arm-specific metrics merged into the harness result. Default: none."""
+        return {}
+
 
 class MajorityConfig(SystemConfig):
     """Static/dumb baseline: always answer the most frequent training technique.
@@ -265,6 +285,63 @@ class GranularKGConfig(GranularConfig):
 
     def __init__(self, kg=None, top_k: int | None = None, kg_lambda=None) -> None:
         super().__init__(kg=kg, top_k=top_k, kg_rerank=True, kg_lambda=kg_lambda)
+
+
+class SLMReasonerConfig(GranularConfig):
+    """Scope arm FULL: granular candidates -> SLM re-rank (the model ADVISES).
+
+    Division of labour, enforced in code rather than by convention: the granular layer
+    produces the candidate set and the SLM may only RE-ORDER it. Any technique the model
+    invents is rejected by the reasoner, and every candidate the model omits is kept.
+
+    `ranked` is the model's ordering FOLLOWED BY the remaining granular ordering, not just
+    the top-N the model saw. That matters for the ablation: if the arm returned only its N
+    candidates, its containment@K would be capped by N and it would look worse than the
+    granular arm at large K for a reason that has nothing to do with the model. Appending
+    the tail keeps the candidate pool identical to the granular arm, so the ONLY difference
+    between this arm and `GranularConfig` is the re-ordering — which is exactly the effect
+    under test.
+    """
+
+    def __init__(self, reasoner, kg=None, top_k: int | None = None,
+                 max_candidates: int = 8, name: str | None = None) -> None:
+        super().__init__(kg=kg, top_k=top_k, kg_rerank=False)
+        self.reasoner = reasoner
+        self.max_candidates = max_candidates
+        self.name = name or f"FULL: granular+KG+SLM({getattr(reasoner, 'name', '?')})"
+
+    def predict(self, observation: ReplayObservation) -> Prediction:
+        from ..reasoning.granular_engine import classify
+
+        t0 = time.perf_counter()
+        v = classify(observation.row, self.ref, self.kg)
+        granular_order = [t for t, _ in v.ranked]
+        candidates = granular_order[: self.max_candidates]
+        if not candidates:
+            dt = (time.perf_counter() - t0) * 1000
+            return Prediction(top1=None, ranked=[], candidate_set=[], latency_ms=dt)
+
+        context = {
+            "memberships": {t: str(mu) for t, mu in v.ranked},
+            "technique_names": {t: (self.kg.name(t) if self.kg else None) for t in candidates},
+            "kg_tactics": ([self.kg.tactic_label(a) for a in v.tactics] if self.kg else []),
+        }
+        proposals = self.reasoner.propose(observation.command, candidates, context)
+        # Defence in depth: `LlamaServerReasoner` already rejects ids outside the candidate
+        # set, but the guarantee that the model may only RE-ORDER must hold for ANY
+        # reasoner plugged into this arm, so it is enforced here too.
+        allowed = set(candidates)
+        model_order = [p.technique_id for p in
+                       sorted(proposals, key=lambda p: (-p.confidence, p.technique_id))
+                       if p.technique_id in allowed]
+        ranked = model_order + [t for t in granular_order if t not in set(model_order)]
+        dt = (time.perf_counter() - t0) * 1000
+        return Prediction(top1=ranked[0] if ranked else None, ranked=ranked,
+                          candidate_set=list(v.upper), latency_ms=dt)
+
+    def metrics(self) -> dict:
+        stats = getattr(self.reasoner, "stats", None)
+        return {"slm": dict(stats)} if stats else {}
 
 
 class SemanticConfig(SystemConfig):
@@ -433,4 +510,5 @@ def run_harness(sessions: list[ReplaySession], config: SystemConfig,
         "embed_ms_per_obs": embed_per_obs,
         "mean_latency_with_embed_ms": mean_latency + embed_per_obs,
         "ttp_per_session": sum(ttp_per_session) / len(ttp_per_session) if ttp_per_session else 0.0,
+        "arm_metrics": config.metrics(),
     }

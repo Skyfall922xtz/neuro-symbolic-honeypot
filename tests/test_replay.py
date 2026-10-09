@@ -22,6 +22,7 @@ from gnsr.eval.replay import (  # noqa: E402
     restrict,
     run_harness,
     save_sessions,
+    subsample_sessions,
 )
 
 
@@ -253,3 +254,118 @@ def test_granular_kg_config_is_a_distinct_arm() -> None:
     assert GranularKGConfig.name != GranularConfig.name
     assert GranularKGConfig(kg=None).kg_rerank is True
     assert GranularConfig(kg=None).kg_rerank is False
+
+
+# ---------------------------------------------------------------------------
+# Task 4.3 — the SLM arm and the offline subsample
+# ---------------------------------------------------------------------------
+def test_subsample_is_deterministic_and_sized() -> None:
+    sessions = build_sessions([_row(f"T{i:03d}") for i in range(20)])
+    a = subsample_sessions(sessions, 5)
+    b = subsample_sessions(sessions, 5)
+    assert [s.session_id for s in a] == [s.session_id for s in b]
+    assert len(a) == 5
+
+
+def test_subsample_spreads_across_the_ordering() -> None:
+    sessions = build_sessions([_row(f"T{i:03d}") for i in range(20)])
+    picked = {s.session_id for s in subsample_sessions(sessions, 5)}
+    ordered = [s.session_id for s in sessions]
+    assert picked != set(ordered[:5])          # not just the first block
+    assert max(ordered.index(p) for p in picked) > 10
+
+
+def test_subsample_larger_than_population_returns_everything() -> None:
+    sessions = build_sessions([_row("T1"), _row("T2")])
+    assert len(subsample_sessions(sessions, 99)) == 2
+
+
+def _ambiguous_rows() -> list[dict]:
+    """A granule holding TWO techniques, so the candidate pool has more than one entry."""
+    a = _row("T1", "discovery")
+    b = _row("T2", "discovery")        # identical attributes -> same granule
+    c = _row("T3", "execution")
+    d = _row("T3", "execution")
+    return [a, b, c, d]
+
+
+def test_slm_arm_ranks_only_supplied_candidates() -> None:
+    from gnsr.eval.replay import SLMReasonerConfig
+    from gnsr.reasoning.reasoner import TTPProposal
+
+    class _Liar:
+        name = "liar"
+
+        def propose(self, command, candidates, context=None):
+            return [TTPProposal("T9999", 1.0, source="llm")]   # invents a technique
+
+    cfg = SLMReasonerConfig(_Liar(), kg=None, max_candidates=8)
+    cfg.prepare(_ambiguous_rows())
+    pred = cfg.predict(ReplayObservation("s", 0, "whoami", "T1", row=_row("T1", "discovery")))
+    assert "T9999" not in pred.ranked
+
+
+def test_slm_arm_keeps_the_full_candidate_pool_of_the_granular_arm() -> None:
+    """The arm must expose the same pool as D, or its containment@K is capped by N.
+
+    The model only ever SEES `max_candidates`, but the arm must still carry the granular
+    tail, otherwise a large-K comparison against the granular arm would penalise it for a
+    reason that has nothing to do with the model.
+    """
+    from gnsr.eval.replay import SLMReasonerConfig
+    from gnsr.reasoning.reasoner import TTPProposal
+
+    class _Flip:
+        name = "flip"
+
+        def propose(self, command, candidates, context=None):
+            return [TTPProposal(t, 0.5, source="llm") for t in reversed(candidates)]
+
+    rows = _ambiguous_rows()
+    obs = ReplayObservation("s", 0, "whoami", "T1", row=_row("T1", "discovery"))
+
+    d = GranularConfig(kg=None)
+    d.prepare(rows)
+    d_pred = d.predict(obs)
+
+    full = SLMReasonerConfig(_Flip(), kg=None, max_candidates=1)   # model sees ONE
+    full.prepare(rows)
+    f_pred = full.predict(obs)
+
+    assert len(d_pred.ranked) > 1
+    assert set(f_pred.ranked) == set(d_pred.ranked)
+    assert len(f_pred.ranked) == len(d_pred.ranked)
+
+
+def test_slm_arm_with_a_membership_stub_reproduces_the_granular_arm() -> None:
+    """The arm must differ from the granular arm ONLY by the re-ranking.
+
+    If this fails, a difference between D and FULL is attributable to something other than
+    the model, and the ablation's central contrast is not measuring what it claims.
+    """
+    from gnsr.eval.replay import SLMReasonerConfig
+    from gnsr.reasoning.reasoner import StubReasoner
+
+    rows = _ambiguous_rows()
+    sessions = build_sessions([_row("T1", "discovery"), _row("T3", "execution")])
+    d = run_harness(sessions, GranularConfig(kg=None), rows)
+    full = run_harness(sessions, SLMReasonerConfig(StubReasoner(), kg=None), rows)
+    assert full["top1"] == d["top1"]
+    assert full["containment_at"] == d["containment_at"]
+    assert full["mean_candidate_size"] == d["mean_candidate_size"]
+
+
+def test_arm_metrics_are_merged_into_the_result() -> None:
+    class _WithMetrics(MajorityConfig):
+        def metrics(self):
+            return {"slm": {"model_calls": 7}}
+
+    sessions = build_sessions([_row("T1")])
+    res = run_harness(sessions, _WithMetrics(), [_row("T1")])
+    assert res["arm_metrics"] == {"slm": {"model_calls": 7}}
+
+
+def test_default_arm_metrics_is_empty() -> None:
+    sessions = build_sessions([_row("T1")])
+    res = run_harness(sessions, MajorityConfig(), [_row("T1")])
+    assert res["arm_metrics"] == {}

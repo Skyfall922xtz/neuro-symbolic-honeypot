@@ -1,0 +1,19 @@
+{
+ "agreement_with_granular_top1": 0.08542713567839195,
+ "granular_top1_accuracy": 0.11055276381909548,
+ "mean_confidence_when_correct": 0.7833333333333333,
+ "mean_confidence_when_wrong": 0.6705056179775282,
+ "model": "llama3.2:latest",
+ "model_top1_accuracy": 0.10552763819095477,
+ "n_correct": 42,
+ "n_wrong": 356,
+ "net_movement": -8,
+ "override_accuracy": 0.08516483516483517,
+ "overrides": 364,
+ "paired_observations": 398,
+ "truth_moved_down": 51,
+ "truth_moved_up": 43,
+ "truth_unmoved": 27,
+ "unparsed_rate": 0.1407035175879397,
+ "unparsed_replies": 56
+}
