@@ -203,8 +203,20 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       (the first version ended after one turn and the loop was inert). Cycling is realistic
       (attackers retry) but it means evidence stops accumulating once the repertoire is
       exhausted, so the 6.6-TTP narrowing is a floor, not a ceiling.
-- [ ] **4.5** Metrics consolidation: accuracy, precision, recall, F1, ambiguity/boundary
-      coverage, dwell time, intelligence yield, TTPs/session, latency, overhead.
+- [x] **4.5** Metrics consolidation *(gate 30/30)* — `src/gnsr/eval/metrics.py`,
+      `scripts/44_consolidate_metrics.py`, `scripts/45_verify_task_4_5.py`,
+      `tests/test_metrics.py`. The single authoritative metrics table for the write-up:
+      `data/processed/metrics_consolidated.json` + `reports/task_4_5_report.md`. It is a
+      pure reader/aggregator over the committed artifacts (no model inference); only
+      precision@K, F1@K and the overhead ratios are derived. Reports every metric on the
+      roadmap — accuracy (top-1), macro/micro precision/recall/F1, matched-budget
+      recall@K, ambiguity/boundary coverage (rough-fuzzy), dwell time (closed loop),
+      intelligence yield, TTPs/session, latency and overhead — and the honest trade:
+      semantic retrieval is the stronger **classifier** (23.1% vs 11.1% top-1 closed), the
+      granular layer's value is a defensible candidate set plus the **adaptive** dwell-time
+      gain (+0.78 turns / +25% vs static, 71% of the oracle ceiling), at ~2× semantic's
+      latency for ~48% of its accuracy; the 3B SLM re-rank is net-negative (−0.5 pp top-1)
+      at ~1760× semantic hot-path latency.
 
 ## Cut-lines (decided now, not in a panic later)
 
@@ -231,3 +243,4 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-09 | Closed-loop suspicion moves on **coherence** (does the action target the behaviour the attacker is ACTUALLY exhibiting), so classification accuracy is *causal* rather than merely scored |
 | 2026-10-09 | In the closed-loop ablation **every controller runs the same classifier**; only the action policy varies, so a dwell-time difference is attributable to the response policy |
 | 2026-10-09 | Session belief **accumulates** as the intersection of per-observation upper approximations; an empty intersection is a counted contradiction, not a silent collapse |
+| 2026-10-09 | **Task 4.5 = pure consolidation, not re-derivation**: the metrics table reads committed artifacts and only derives precision@K = recall@K/K and the overhead ratios; the FULL(3B) arm's honest latency is its *open*-pass value (4972 ms) because the SLM is invoked there, not in the closed pass |

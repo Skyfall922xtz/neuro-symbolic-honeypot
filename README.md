@@ -15,7 +15,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
 | 2 — Granular layer | W4–5 | ✅ **complete** (2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 ✅) |
 | 3 — Reasoning engine | W6–7 | ✅ **complete** (3.1 ✅ · 3.2 ✅ · 3.3 ✅ · 3.4 ✅) |
-| 4 — Evaluation | W8–10 | 🔄 **in progress** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 ✅ · 4.4 ✅ · 4.5) |
+| 4 — Evaluation | W8–10 | ✅ **complete** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 ✅ · 4.4 ✅ · 4.5 ✅) |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
 (1,813 nodes / 14,157 rels) · semantic index over 697 techniques (bge-m3, 1024-d) ·
@@ -77,6 +77,15 @@ The adaptive policy holds the attacker **+0.78 turns** longer than static and re
 the oracle ceiling** — robust across all 12 dynamics settings, including with the repeat
 penalty switched off. This is the project's first positive result. See
 [`reports/task_4_4_report.md`](reports/task_4_4_report.md).
+
+**Metrics consolidation (Task 4.5)** ties every evaluation number into one authoritative
+table — accuracy, macro/micro P/R/F1, matched-budget recall@K, ambiguity/boundary coverage,
+dwell time, intelligence yield, TTPs/session, latency and overhead — and states the honest
+trade plainly: semantic retrieval is the better *classifier*; the granular layer earns its
+place through a defensible candidate set and the adaptive dwell-time gain, at ~2× the latency
+for ~48% of semantic's accuracy. See
+[`reports/task_4_5_report.md`](reports/task_4_5_report.md) and
+[`data/processed/metrics_consolidated.json`](data/processed/metrics_consolidated.json).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 
