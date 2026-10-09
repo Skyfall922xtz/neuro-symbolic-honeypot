@@ -15,7 +15,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 1 — Knowledge graph | Oct (W1–3) | ✅ **complete** (1.1 ✅ · 1.2 ✅ · 1.3 ✅ · 1.4 ✅) |
 | 2 — Granular layer | W4–5 | ✅ **complete** (2.0 ✅ · 2.1 ✅ · 2.2 ✅ · 2.3 ✅ · 2.4 ✅) |
 | 3 — Reasoning engine | W6–7 | ✅ **complete** (3.1 ✅ · 3.2 ✅ · 3.3 ✅ · 3.4 ✅) |
-| 4 — Evaluation | W8–10 | 🔄 **in progress** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 ✅ · 4.4 · 4.5) |
+| 4 — Evaluation | W8–10 | 🔄 **in progress** (4.0 ✅ · 4.1 ✅ · 4.2 ✅ · 4.3 ✅ · 4.4 ✅ · 4.5) |
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
 (1,813 nodes / 14,157 rels) · semantic index over 697 techniques (bge-m3, 1024-d) ·
@@ -60,6 +60,23 @@ the 27B shows a positive signal but only on an 18-observation subsample, so it i
 as a direction, not a result. Along the way a **parser bug corrupted a whole arm** (23% of
 the 3B's replies were silently truncated by a repeated JSON key) — fixed, with the raw
 replies now cached. See [`reports/task_4_3_report.md`](reports/task_4_3_report.md).
+
+**Closed loop (Task 4.4)** — the task that actually tests "adaptive". Replay is an open loop,
+so a deterministic attacker now **reacts** to each response: its suspicion rises when the
+honeypot's action targets the wrong behaviour and falls when it targets the right one. Every
+controller runs the *same* classifier, so only the response policy varies:
+
+| controller | dwell (turns) | completed | coherent |
+|---|---|---|---|
+| static | 3.17 | 2.0% | 3.2% |
+| fixed stall | 3.00 | 0.0% | 0.0% |
+| **granular adaptive** | **3.94** | **14.2%** | **17.0%** |
+| oracle (upper bound) | 5.58 | 42.3% | 47.4% |
+
+The adaptive policy holds the attacker **+0.78 turns** longer than static and reaches **71% of
+the oracle ceiling** — robust across all 12 dynamics settings, including with the repeat
+penalty switched off. This is the project's first positive result. See
+[`reports/task_4_4_report.md`](reports/task_4_4_report.md).
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 
