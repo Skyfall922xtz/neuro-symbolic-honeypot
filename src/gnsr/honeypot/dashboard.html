@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>GN-SR | Live Honeypot</title>
+  <style>
+    :root { color-scheme: dark; --bg:#090d13; --panel:#111823; --panel-2:#0d141e; --line:#202c3b; --text:#e8edf5; --muted:#8b99ad; --cyan:#4bd5ce; --blue:#79a9ff; --amber:#f5b84b; --red:#ff7474; --green:#55cf94; --shadow:0 16px 40px rgba(0,0,0,.23); }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(1000px 480px at 75% -12%,rgba(50,101,143,.19),transparent 60%),var(--bg); color:var(--text); font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    button { font:inherit; }
+    .shell { max-width:1440px; margin:auto; padding:28px 34px 36px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-bottom:23px; }
+    .brand { display:flex; align-items:center; gap:13px; }
+    .mark { display:grid; place-items:center; width:38px; height:38px; border:1px solid rgba(75,213,206,.35); border-radius:12px; background:linear-gradient(145deg,rgba(75,213,206,.2),rgba(121,169,255,.1)); color:var(--cyan); font-weight:800; letter-spacing:-.08em; }
+    h1 { font-size:18px; line-height:1.1; margin:0; letter-spacing:-.02em; }
+    .subtitle { margin:5px 0 0; color:var(--muted); font-size:12px; }
+    .head-right { display:flex; align-items:center; gap:12px; }
+    .live-pill,.badge { display:inline-flex; align-items:center; gap:7px; padding:6px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:rgba(17,24,35,.8); font-size:11px; }
+    .live-dot { width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 12px rgba(85,207,148,.8); }
+    .connection { color:var(--muted); font-size:11px; }
+    .banner { display:flex; align-items:flex-start; gap:12px; border:1px solid rgba(245,184,75,.25); background:rgba(245,184,75,.07); color:#f5dca7; border-radius:13px; padding:12px 15px; margin-bottom:18px; }
+    .banner strong { display:block; font-size:12px; margin-bottom:2px; color:#ffe4a8; }
+    .banner span { font-size:11px; color:#c1ad83; }
+    .banner-icon { color:var(--amber); font-weight:800; padding-top:1px; }
+    .grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:14px; }
+    .card { border:1px solid var(--line); border-radius:15px; background:linear-gradient(180deg,rgba(17,24,35,.97),rgba(13,20,30,.96)); box-shadow:var(--shadow); overflow:hidden; }
+    .metric { grid-column:span 3; min-height:114px; padding:16px 17px 14px; }
+    .metric-top { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:11px; }
+    .metric-value { margin-top:12px; font-size:28px; line-height:1; letter-spacing:-.04em; font-weight:690; }
+    .metric-foot { margin-top:8px; color:var(--muted); font-size:10px; }
+    .accent { color:var(--cyan); }
+    .service-card { grid-column:span 4; padding:17px; min-height:138px; }
+    .section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:15px 17px 12px; border-bottom:1px solid var(--line); }
+    .section-title { font-size:12px; font-weight:650; letter-spacing:.01em; }
+    .section-note { color:var(--muted); font-size:10px; }
+    .service-line { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:14px 0 10px; }
+    .service-name { color:var(--muted); font-size:11px; }
+    .service-state { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; }
+    .state-dot { width:7px; height:7px; border-radius:50%; background:var(--amber); }
+    .state-dot.listening { background:var(--green); box-shadow:0 0 10px rgba(85,207,148,.7); }
+    .service-details { color:var(--muted); font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; }
+    .chart-card { grid-column:span 8; min-height:260px; }
+    .chart-wrap { padding:16px 17px 13px; height:205px; }
+    canvas { display:block; width:100%; height:100%; }
+    .side-card { grid-column:span 4; min-height:260px; }
+    .distribution { padding:10px 17px 17px; }
+    .dist-row { margin-top:14px; }
+    .dist-label { display:flex; justify-content:space-between; margin-bottom:6px; font-size:10px; color:var(--muted); }
+    .bar-bg { height:6px; border-radius:9px; background:#202a37; overflow:hidden; }
+    .bar { height:100%; width:0; border-radius:inherit; transition:width .5s ease; }
+    .bar.certain { background:var(--green); }.bar.ambiguous { background:var(--amber); }.bar.unknown { background:var(--blue); }
+    .feed-card { grid-column:span 8; min-height:340px; }
+    .feed-tools { display:flex; align-items:center; gap:8px; }
+    .filter { border:1px solid var(--line); border-radius:7px; background:#0b111a; color:var(--muted); font-size:10px; padding:5px 8px; cursor:pointer; }
+    .feed { max-height:302px; overflow:auto; }
+    .empty { text-align:center; padding:58px 20px; color:var(--muted); font-size:12px; }
+    .event { display:grid; grid-template-columns:68px 1fr auto; gap:12px; align-items:start; padding:12px 16px; border-bottom:1px solid rgba(32,44,59,.75); animation:in .25s ease-out; }
+    @keyframes in { from { opacity:0; transform:translateY(4px) } to { opacity:1; transform:none } }
+    .event-time { color:#738196; font:10px ui-monospace,SFMono-Regular,Consolas,monospace; padding-top:2px; }
+    .event-main { min-width:0; }
+    .event-command { color:#e2e9f2; font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace; overflow-wrap:anywhere; }
+    .event-meta { display:flex; gap:7px; flex-wrap:wrap; margin-top:6px; }
+    .tag { padding:2px 6px; border-radius:5px; background:#1a2431; color:#9bacc1; font-size:9px; }
+    .tag.action { color:var(--cyan); background:rgba(75,213,206,.09); }
+    .tag.certain { color:var(--green); }.tag.ambiguous { color:var(--amber); }.tag.unknown { color:var(--blue); }
+    .event-status { color:#74849a; font:10px ui-monospace,SFMono-Regular,Consolas,monospace; white-space:nowrap; }
+    .sessions-card { grid-column:span 4; min-height:340px; }
+    .session-list { padding:7px 15px 15px; max-height:293px; overflow:auto; }
+    .session-empty { color:var(--muted); font-size:11px; padding:24px 3px; text-align:center; }
+    .session { padding:11px 2px; border-bottom:1px solid rgba(32,44,59,.75); }
+    .session-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .session-id { font:10px ui-monospace,SFMono-Regular,Consolas,monospace; color:#cfdae8; }
+    .session-ip { color:var(--muted); font:10px ui-monospace,SFMono-Regular,Consolas,monospace; }
+    .session-last { margin-top:6px; color:#8291a5; font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .response { margin-top:5px; color:#6dcac2; font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .session-foot { display:flex; justify-content:space-between; margin-top:7px; color:#748196; font-size:9px; }
+    .candidate { grid-column:span 12; }
+    .candidate-list { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:9px; padding:13px 16px 16px; }
+    .candidate-item { border:1px solid var(--line); background:#0c131d; border-radius:9px; padding:10px; min-width:0; }
+    .candidate-id { color:var(--cyan); font:10px ui-monospace,SFMono-Regular,Consolas,monospace; }
+    .candidate-name { margin-top:5px; font-size:10px; color:#bac6d5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .candidate-score { margin-top:6px; color:#718198; font:9px ui-monospace,SFMono-Regular,Consolas,monospace; }
+    .footer { display:flex; justify-content:space-between; gap:15px; margin-top:14px; color:#65748a; font-size:10px; }
+    .footer code { color:#9aa8bc; }
+    @media (max-width:1000px) { .metric { grid-column:span 6; }.service-card { grid-column:span 12; }.chart-card,.feed-card { grid-column:span 12; }.side-card,.sessions-card { grid-column:span 12; }.candidate-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media (max-width:620px) { .shell { padding:18px 12px 24px; } header { align-items:flex-start; }.head-right { flex-direction:column; align-items:flex-end; gap:5px; }.metric { grid-column:span 6; padding:13px; }.metric-value { font-size:24px; }.event { grid-template-columns:48px 1fr; gap:8px; }.event-status { grid-column:2; }.candidate-list { grid-template-columns:1fr 1fr; }.footer { flex-direction:column; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand">
+        <div class="mark">GN</div>
+        <div><h1>Adaptive Honeypot</h1><p class="subtitle">Granular neuro-symbolic live monitor</p></div>
+      </div>
+      <div class="head-right"><div class="live-pill"><span id="liveDot" class="live-dot" style="background:#f5b84b"></span><span id="liveLabel">CONNECTING</span></div><div id="transportLabel" class="connection">SSH · NOT STARTED</div></div>
+    </header>
+
+    <section class="banner" id="demoBanner">
+      <div class="banner-icon">i</div><div><strong>Operator dashboard · currently idle</strong><span>This local panel shows real honeypot activity only when the SSH runner is started. It is not internet-facing; browser requests do not create SSH events.</span></div>
+    </section>
+
+    <section class="grid">
+      <article class="card metric"><div class="metric-top"><span>COMMANDS OBSERVED</span><span class="accent">LIVE</span></div><div class="metric-value" id="commandCount">0</div><div class="metric-foot">All input treated as data</div></article>
+      <article class="card metric"><div class="metric-top"><span>ACTIVE SESSIONS</span><span>SSH</span></div><div class="metric-value" id="sessionCount">0</div><div class="metric-foot">Public-key · allowlisted · PTY shell</div></article>
+      <article class="card metric"><div class="metric-top"><span>AMBIGUOUS VERDICTS</span><span class="accent">ROUGH / FUZZY</span></div><div class="metric-value" id="ambiguousCount">0</div><div class="metric-foot">Maintains multiple plausible candidates</div></article>
+      <article class="card metric"><div class="metric-top"><span>MEAN PIPELINE LATENCY</span><span>PER TURN</span></div><div class="metric-value" id="latencyValue">—<small style="font-size:13px;color:var(--muted)"> ms</small></div><div class="metric-foot">Observed classification + policy selection</div></article>
+
+      <article class="card service-card"><div class="section-title">TRANSPORT & PIPELINE</div><div class="service-line"><span class="service-name">SSH honeypot</span><span class="service-state"><i class="state-dot" id="sshDot"></i><span id="sshState">Not started</span></span></div><div class="service-details" id="sshDetails">Bind: —<br>Port: —<br>Dashboard stream: connecting</div></article>
+      <article class="card chart-card"><div class="section-head"><div><div class="section-title">OBSERVATION RATE</div><div class="section-note">Live commands, rolling 60 seconds</div></div><div class="badge" id="chartBadge">0 commands/min</div></div><div class="chart-wrap"><canvas id="rateChart" aria-label="Live commands per minute"></canvas></div></article>
+      <article class="card side-card"><div class="section-head"><div><div class="section-title">CLASSIFICATION MIX</div><div class="section-note">Observed verdict distribution</div></div><div class="badge" id="verdictTotal">0 turns</div></div><div class="distribution" id="distribution"></div></article>
+
+      <article class="card feed-card"><div class="section-head"><div><div class="section-title">LIVE ACTIVITY</div><div class="section-note">Newest observation first</div></div><div class="feed-tools"><span class="badge" id="feedCount">0 events</span></div></div><div id="feed" class="feed"><div class="empty">Waiting for SSH activity.<br><span style="font-size:10px">Start the local runner and connect from an authorized client.</span></div></div></article>
+      <article class="card sessions-card"><div class="section-head"><div><div class="section-title">ACTIVE SESSIONS</div><div class="section-note">Client metadata and latest response</div></div><div class="badge" id="activeBadge">0 active</div></div><div class="session-list" id="sessions"><div class="session-empty">No active SSH sessions</div></div></article>
+
+      <article class="card candidate"><div class="section-head"><div><div class="section-title">CURRENT GRANULAR CANDIDATES</div><div class="section-note">Top candidates from the most recent live classification</div></div><div class="badge" id="candidateSource">No observations</div></div><div class="candidate-list" id="candidates"><div class="section-note">Candidates will appear after the first observed command.</div></div></article>
+    </section>
+    <footer class="footer"><span>GN-SR · local operator view · no command execution</span><span>Transport: <code id="footerTransport">dashboard stream</code> · Data: actual events only</span></footer>
+  </main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = { counts:{certain:0,ambiguous:0,unknown:0}, commands:0, events:0, active:new Map(), rate:[], latencies:[], recentCandidates:[], recent:[], lastEventId:0, es:null, reconnectTimer:null };
+  const esc = (value) => String(value ?? "").replace(/[&<>\"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const timeOf = (value) => { const d = value ? new Date(value) : new Date(); return d.toLocaleTimeString([], {hour12:false}); };
+  const setConnection = (up) => { $("liveLabel").textContent = up ? "STREAM LIVE" : "RECONNECTING"; $("liveDot").style.background = up ? "var(--green)" : "var(--amber)"; $("sshDetails").innerHTML = `Bind: ${esc(state.sshBind || "—")}<br>Port: ${esc(state.sshPort ?? "—")}<br>Dashboard stream: ${up ? "connected" : "retrying"}`; $("footerTransport").textContent=`SSH ${stateSsh.replaceAll("_"," ")}`; };
+  let stateSsh = "not_started", stateSshBind = null, stateSshPort = null;
+  Object.defineProperties(state, {sshBind:{get:()=>stateSshBind,set:v=>stateSshBind=v},sshPort:{get:()=>stateSshPort,set:v=>stateSshPort=v}});
+  const addRatePoint = () => { const now=Date.now(); state.rate.push({t:now,n:0}); state.rate=state.rate.filter(p=>now-p.t<60000); };
+  const recordCommandRate = () => { const now=Date.now(); state.rate=state.rate.filter(p=>now-p.t<60000); state.rate.push({t:now,n:1}); drawChart(); };
+  function drawChart() {
+    const canvas=$("rateChart"), rect=canvas.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+    if (!rect.width || !rect.height) return;
+    canvas.width=rect.width*dpr; canvas.height=rect.height*dpr;
+    const ctx=canvas.getContext("2d"); ctx.scale(dpr,dpr);
+    const w=rect.width,h=rect.height, left=29, right=8, top=8, bottom=21;
+    ctx.clearRect(0,0,w,h);
+    const points=Array.from({length:31},(_,i)=>{ const t=Date.now()-60000+i*2000; return {t,v:state.rate.filter(p=>p.t>=t&&p.t<t+2000).length*30}; });
+    const max=Math.max(4,...points.map(p=>p.v));
+    ctx.font="10px ui-monospace,Consolas,monospace"; ctx.textBaseline="middle";
+    for(let i=0;i<=3;i++){ const y=top+(h-top-bottom)*i/3; ctx.strokeStyle="#202b39";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();ctx.fillStyle="#718096";ctx.textAlign="right";ctx.fillText(String(Math.round(max*(3-i)/3)),left-8,y); }
+    const xAt=i=>left+(w-left-right)*i/(points.length-1), yAt=v=>top+(h-top-bottom)*(1-v/max);
+    const grad=ctx.createLinearGradient(0,top,0,h-bottom);grad.addColorStop(0,"rgba(75,213,206,.24)");grad.addColorStop(1,"rgba(75,213,206,0)");
+    ctx.beginPath();points.forEach((p,i)=>{const x=xAt(i),y=yAt(p.v);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.lineTo(xAt(points.length-1),h-bottom);ctx.lineTo(xAt(0),h-bottom);ctx.closePath();ctx.fillStyle=grad;ctx.fill();
+    ctx.beginPath();points.forEach((p,i)=>{const x=xAt(i),y=yAt(p.v);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.strokeStyle="#4bd5ce";ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle="#718096";ctx.textAlign="center";ctx.textBaseline="alphabetic";[0,15,30].forEach((i,j)=>ctx.fillText(["60s ago","30s","now"][j],xAt(i),h-3));
+    const rpm=state.rate.filter(p=>Date.now()-p.t<60000).length;$("chartBadge").textContent=`${rpm} command${rpm===1?"":"s"}/min`;
+  }
+  function renderMix(){const sum=state.counts.certain+state.counts.ambiguous+state.counts.unknown;const rows=[["Certain","certain"],["Ambiguous","ambiguous"],["Unknown","unknown"]];$("distribution").innerHTML=rows.map(([name,key])=>`<div class="dist-row"><div class="dist-label"><span>${name}</span><span>${state.counts[key]} · ${sum?Math.round(state.counts[key]/sum*100):0}%</span></div><div class="bar-bg"><div class="bar ${key}" style="width:${sum?state.counts[key]/sum*100:0}%"></div></div></div>`).join("");$("verdictTotal").textContent=`${sum} turns`;$("ambiguousCount").textContent=state.counts.ambiguous;}
+  function renderSessions(){const list=$("sessions"),arr=[...state.active.values()].sort((a,b)=>b.updated-a.updated);$("sessionCount").textContent=arr.length;$("activeBadge").textContent=`${arr.length} active`;list.innerHTML=arr.length?arr.map(s=>`<div class="session"><div class="session-top"><span class="session-id">${esc(s.session_id)}</span><span class="session-ip">${esc(s.remote_ip||"unknown")}</span></div><div class="session-last">${s.last_command?`$ ${esc(s.last_command)}`:"Connected · waiting for first command"}</div>${s.last_response?`<div class="response">↳ ${esc(s.last_response)}</div>`:""}<div class="session-foot"><span>${s.turns||0} turns · ${esc(s.transport||"ssh")}</span><span>${s.last_verdict?esc(s.last_verdict):"active"}</span></div></div>`).join(""):`<div class="session-empty">No active SSH sessions</div>`;}
+  function renderFeed(){const feed=$("feed"),items=state.recent.slice(0,60);$("feedCount").textContent=`${state.events} event${state.events===1?"":"s"}`;feed.innerHTML=items.length?items.map(e=>{const d=e.data||{};if(e.type==="session_started")return `<div class="event"><div class="event-time">${timeOf(e.timestamp)}</div><div class="event-main"><div class="event-command">SSH session started · ${esc(d.session_id)}</div><div class="event-meta"><span class="tag">${esc(d.remote_ip||"unknown")}</span><span class="tag">public-key · PTY</span></div></div><div class="event-status">CONNECTED</div></div>`;if(e.type==="session_ended")return `<div class="event"><div class="event-time">${timeOf(e.timestamp)}</div><div class="event-main"><div class="event-command">SSH session ended · ${esc(d.session_id)}</div><div class="event-meta"><span class="tag">${esc(d.turns||0)} turns</span><span class="tag">${esc(d.reason||"ended")}</span></div></div><div class="event-status">CLOSED</div></div>`;if(e.type==="command_observed"){const v=["certain","ambiguous","unknown"].includes(d.verdict)?d.verdict:"unknown";return `<div class="event"><div class="event-time">${timeOf(e.timestamp)}</div><div class="event-main"><div class="event-command">$ ${esc(d.command)}</div><div class="event-meta"><span class="tag ${v}">${v.toUpperCase()} · ${Number(d.confidence||0).toFixed(2)}</span><span class="tag action">${esc(d.action||"observe")}</span><span class="tag">${esc(d.mode||"baseline")}</span><span class="tag">${esc(d.remote_ip||"unknown")}</span></div></div><div class="event-status">${Number(d.latency_ms||0).toFixed(1)} ms</div></div>`;}return `<div class="event"><div class="event-time">${timeOf(e.timestamp)}</div><div class="event-main"><div class="event-command">${esc(e.type)}</div><div class="event-meta"><span class="tag">${esc(JSON.stringify(d))}</span></div></div><div class="event-status">INFO</div></div>`;}).join(""):`<div class="empty">Waiting for SSH activity.<br><span style="font-size:10px">Start the local runner and connect from an authorized client.</span></div>`;}
+  function renderCandidates(){const list=$("candidates"),arr=state.recentCandidates;$("candidateSource").textContent=arr.length?"latest live classification":"No observations";list.innerHTML=arr.length?arr.slice(0,5).map(c=>`<div class="candidate-item"><div class="candidate-id">${esc(c.technique_id||"Unknown")}</div><div class="candidate-name" title="${esc(c.name||"")}">${esc(c.name||"Technique label unavailable")}</div><div class="candidate-score">membership ${Number(c.membership||0).toFixed(3)}</div></div>`).join(""):`<div class="section-note">Candidates will appear after the first observed command.</div>`;}
+  function updateMetrics(){ $("commandCount").textContent=state.commands;const avg=state.latencies.length?state.latencies.reduce((a,b)=>a+b,0)/state.latencies.length:null;$("latencyValue").innerHTML=avg===null?'—<small style="font-size:13px;color:var(--muted)"> ms</small>':`${avg.toFixed(1)}<small style="font-size:13px;color:var(--muted)"> ms</small>`;renderMix();renderSessions();renderFeed();renderCandidates();drawChart();}
+  function onEvent(event){let e;try{e=JSON.parse(event.data);}catch(_){return;}state.lastEventId=Math.max(state.lastEventId,Number(e.id||event.lastEventId||0));state.events++;state.recent.unshift(e);state.recent=state.recent.slice(0,100);const d=e.data||{};if(e.type==="session_started"){state.active.set(d.session_id,{...d,turns:0,updated:Date.now()});}else if(e.type==="command_observed"){state.commands++;const v=["certain","ambiguous","unknown"].includes(d.verdict)?d.verdict:"unknown";state.counts[v]++;state.latencies.push(Number(d.latency_ms||0));state.latencies=state.latencies.slice(-100);recordCommandRate();const s=state.active.get(d.session_id);if(s){s.turns=(s.turns||0)+1;s.last_command=d.command;s.last_response=d.response;s.last_verdict=d.verdict;s.last_action=d.action;s.updated=Date.now();}state.recentCandidates=d.top_candidates||[];}else if(e.type==="session_ended"){state.active.delete(d.session_id);}else if(e.type==="service_status"){stateSsh=d.status||stateSsh;stateSshBind=d.bind_host||null;stateSshPort=d.port||null;updateTransport();}updateMetrics();}
+  function updateTransport(){const listening=stateSsh==="listening";$("sshState").textContent=stateSsh.replaceAll("_"," ");$("sshDot").classList.toggle("listening",listening);$("transportLabel").textContent=`SSH · ${stateSsh.replaceAll("_"," ").toUpperCase()}`;$("footerTransport").textContent=`SSH ${stateSsh}`;if(listening){$("demoBanner").innerHTML='<div class="banner-icon">i</div><div><strong>SSH transport listening · restricted lab mode</strong><span>Activity below is live telemetry from authorized SSH sessions. This dashboard is loopback-only and read-only.</span></div>';$("demoBanner").style.borderColor="rgba(85,207,148,.25)";$("demoBanner").style.background="rgba(85,207,148,.06)";$("demoBanner").style.color="#bcebd2";}}
+  async function loadSnapshot(){try{const r=await fetch("/api/snapshot",{cache:"no-store"});if(!r.ok)return;const s=await r.json();state.commands=s.command_count||0;state.counts=s.verdict_counts||state.counts;state.active.clear();(s.active_sessions||[]).forEach(a=>state.active.set(a.session_id,{...a,updated:Date.now()}));state.recent=(s.recent_events||[]).filter(e=>["session_started","command_observed","session_ended"].includes(e.type)).reverse();state.events=s.event_count||state.recent.length;state.lastEventId=Number(s.event_count||0);stateSsh=s.transport_status||stateSsh;stateSshBind=s.ssh_bind;stateSshPort=s.ssh_port;if(state.recent.length){const last=state.recent.find(e=>e.type==="command_observed");if(last){state.recentCandidates=last.data.top_candidates||[];state.latencies=state.recent.filter(e=>e.type==="command_observed").map(e=>Number(e.data.latency_ms||0)).slice(0,100);state.rate=state.recent.filter(e=>e.type==="command_observed"&&Date.now()-new Date(e.timestamp).getTime()<60000).map(e=>({t:new Date(e.timestamp).getTime(),n:1}));}}updateTransport();updateMetrics();}catch(_){}}
+  function connect(){clearTimeout(state.reconnectTimer);loadSnapshot().finally(()=>{if(!window.EventSource){setConnection(false);return;}const es=new EventSource(`/events?lastEventId=${state.lastEventId}`);state.es=es;es.onopen=()=>setConnection(true);es.onerror=()=>{setConnection(false);es.close();state.reconnectTimer=setTimeout(connect,1800);};["session_started","command_observed","session_ended","service_status"].forEach(t=>es.addEventListener(t,onEvent));});}
+  window.addEventListener("resize",drawChart);setInterval(drawChart,2000);addRatePoint();connect();
+})();
+</script>
+</body>
+</html>
