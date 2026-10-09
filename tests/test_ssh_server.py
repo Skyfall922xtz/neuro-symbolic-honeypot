@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from gnsr.honeypot.dashboard import EventHub  # noqa: E402
 from gnsr.honeypot.ssh_server import (  # noqa: E402
     ACCEPTED_SHELL_TERMINALS,
     _PublicKeyOnlyServer,
@@ -124,6 +125,7 @@ def test_bounded_line_reader_drains_long_line_before_returning() -> None:
 
 class FakeEngine:
     def __init__(self) -> None:
+        self.session_id = "fake-session"
         self.host = SimpleNamespace(user="root", hostname="web-01", cwd="/root")
         self.closed = False
         self.commands: list[str] = []
@@ -131,6 +133,11 @@ class FakeEngine:
     def process(self, command: str):
         self.commands.append(command)
         return SimpleNamespace(
+            session_id=self.session_id,
+            index=len(self.commands) - 1,
+            command=command,
+            top_candidates=[],
+            uncertainty=0.0,
             response="root",
             action="observe",
             mode="baseline",
@@ -182,12 +189,17 @@ def test_interactive_handler_rejects_exec_subsystem_and_non_pty(bad_request) -> 
     assert not factory_calls
 
 
-def test_interactive_handler_feeds_input_to_pipeline_without_shell_execution() -> None:
+def test_interactive_handler_publishes_real_time_dashboard_events() -> None:
     process = FakeProcess("whoami\r\n", term_type=next(iter(ACCEPTED_SHELL_TERMINALS)))
     engine = FakeEngine()
-    asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5))
+    hub = EventHub()
+    asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5, event_hub=hub))
     output = "".join(process.stdout.writes)
+    event_types = [event.type for event in hub.history]
     assert engine.commands == ["whoami"]
+    assert event_types == ["session_started", "command_observed", "session_ended"]
+    assert hub.history[1].data["command"] == "whoami"
+    assert hub.history[1].data["response"] == "root"
     assert "root" in output
     assert "[defender] action=observe" in output
     assert process.exit_status == 0

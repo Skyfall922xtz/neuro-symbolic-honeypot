@@ -216,12 +216,23 @@ async def _read_bounded_line(reader, *, limit: int, timeout: float):
     return result, over_limit, False
 
 
+def _publish_dashboard_event(event_hub, event_type: str, data: dict[str, Any]) -> None:
+    """Keep dashboard telemetry best-effort; it must never disrupt an SSH session."""
+    if event_hub is None:
+        return
+    try:
+        event_hub.publish(event_type, data)
+    except Exception as exc:  # telemetry must not become an input-path failure
+        LOG.warning("Dashboard event dropped (%s)", type(exc).__name__)
+
+
 async def _interactive_process(
     process,
     engine_factory,
     semaphore: asyncio.Semaphore,
     max_turns: int,
     accepted_shells: frozenset[str] = ACCEPTED_SHELL_TERMINALS,
+    event_hub=None,
 ) -> None:
     """Handle an SSH shell channel as independent lines of synthetic input."""
     async with semaphore:
@@ -234,6 +245,13 @@ async def _interactive_process(
             return
 
         engine: LiveSessionEngine = engine_factory()
+        peer = process.get_extra_info("peername") if hasattr(process, "get_extra_info") else None
+        remote_ip = str(peer[0]) if peer else "local client"
+        _publish_dashboard_event(
+            event_hub,
+            "session_started",
+            {"session_id": engine.session_id, "remote_ip": remote_ip, "transport": "ssh"},
+        )
         process.stdout.write("GN-SR isolated simulated honeypot\r\n")
         process.stdout.write("No command runs on the host. Type help for commands.\r\n")
         turns = 0
@@ -264,6 +282,26 @@ async def _interactive_process(
                 process.stdout.write(f"Input rejected: {exc}\r\n")
                 continue
 
+            _publish_dashboard_event(
+                event_hub,
+                "command_observed",
+                {
+                    "session_id": turn.session_id,
+                    "turn": turn.index + 1,
+                    "remote_ip": remote_ip,
+                    "command": turn.command,
+                    "response": turn.response,
+                    "action": turn.action,
+                    "mode": turn.mode,
+                    "verdict": turn.verdict,
+                    "confidence": turn.confidence,
+                    "candidate_count": turn.candidate_count,
+                    "top_candidates": turn.top_candidates,
+                    "uncertainty": turn.uncertainty,
+                    "survivors": turn.survivors,
+                    "latency_ms": turn.latency_ms,
+                },
+            )
             if turn.response:
                 process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
             process.stdout.write(
@@ -274,6 +312,16 @@ async def _interactive_process(
             turns += 1
         if turns >= max_turns and not engine.closed:
             process.stdout.write("Demo session turn limit reached.\r\n")
+        _publish_dashboard_event(
+            event_hub,
+            "session_ended",
+            {
+                "session_id": engine.session_id,
+                "remote_ip": remote_ip,
+                "turns": turns,
+                "reason": "logical_exit" if engine.closed else "client_disconnect_or_limit",
+            },
+        )
         process.exit(0)
 
 
@@ -287,6 +335,7 @@ async def start_server_async(
     allow_private_bind: bool = False,
     processed_dir: Path,
     max_turns: int = 40,
+    event_hub=None,
 ) -> ServerRuntime:
     """Start an opt-in SSH service; no network listener exists until called."""
     if not (1 <= port <= 65535):
@@ -325,6 +374,7 @@ async def start_server_async(
             semaphore,
             max_turns,
             ACCEPTED_SHELL_TERMINALS,
+            event_hub,
         )
 
     def server_factory():
