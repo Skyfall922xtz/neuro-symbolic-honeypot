@@ -381,6 +381,43 @@ def classify(vector: dict, ref: ReferenceIndex, kg: KnowledgeGraphView | None = 
                                sim_floor=sim_floor, certain=certain)
 
 
+def tactic_consistency(verdict: GranularVerdict, kg: KnowledgeGraphView) -> dict:
+    """Normalised P(tactic | evidence) from the granular tactic mass."""
+    total = sum(verdict.tactics.values(), Fraction(0))
+    if total <= 0:
+        return {}
+    return {a: v / total for a, v in verdict.tactics.items()}
+
+
+def rerank_with_kg(verdict: GranularVerdict, kg: KnowledgeGraphView,
+                   lam: Fraction = Fraction(1, 2)) -> list[tuple[str, Fraction]]:
+    """Symbolic tactic-consistency re-ranking — the ONLY place the KG changes an ORDER.
+
+    Without this the "Rough/Fuzzy + KG" arm of the scope does not exist: the KG could
+    annotate a verdict (tactics, mitigations, parent) but never alter which technique
+    wins, so it would be indistinguishable from the KG-free arm.
+
+    The perturbation is deliberately bounded: ``mu * (1 + lam * agree)`` where ``agree``
+    is how strongly the candidate's tactic is already favoured by the evidence. A
+    candidate with no tactic in the KG (``agree = 0``) keeps its score untouched, so the
+    statistical evidence still dominates and a missing symbolic edge cannot silently
+    promote an arbitrary technique.
+
+    Caveat carried from Task 2.2: 88% of ambiguous granules span MULTIPLE tactics, so
+    the tactic signal is weak by construction. Whether this helps or hurts is an
+    empirical question for Task 4.3 — it is exposed as a switch, not a claim.
+    """
+    dist = tactic_consistency(verdict, kg)
+    if not dist:
+        return verdict.ranked
+    scored: list[tuple[str, Fraction]] = []
+    for t, mu in verdict.ranked:
+        agree = max((dist.get(a, Fraction(0)) for a in kg.tactics(t)), default=Fraction(0))
+        scored.append((t, mu * (1 + lam * agree)))
+    scored.sort(key=lambda kv: (-kv[1], kv[0]))
+    return scored
+
+
 def symbolic_evidence(verdict: GranularVerdict, kg: KnowledgeGraphView,
                       limit: int = 5) -> dict:
     """Attach ATT&CK symbolic evidence to a verdict.

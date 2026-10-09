@@ -21,8 +21,10 @@ from gnsr.reasoning.granular_engine import (  # noqa: E402
     attribute_weights,
     classify,
     fuse,
+    rerank_with_kg,
     score_granules,
     symbolic_evidence,
+    tactic_consistency,
     verdict_from_scores,
 )
 
@@ -232,3 +234,60 @@ def test_symbolic_evidence_attaches_tactics_and_mitigations(toy_ref, kg) -> None
     assert ev["techniques"]
     assert ev["focus"]
     assert set(ev["techniques"][0]["tactics"]) == kg.tactics(ev["techniques"][0]["technique_id"])
+
+
+# ---------------------------------------------------------------------------
+# Task 4.0 — symbolic re-rank (this is what makes a "+KG" arm exist at all)
+# ---------------------------------------------------------------------------
+from gnsr.reasoning.granular_engine import GranularVerdict  # noqa: E402
+
+
+def _verdict(memberships: dict, tactics: dict) -> GranularVerdict:
+    return GranularVerdict(command="x", vector={}, verdict="ambiguous",
+                           memberships=memberships, tactics=tactics)
+
+
+def _kg_with(tactics: dict) -> KnowledgeGraphView:
+    return KnowledgeGraphView(technique_tactics=tactics)
+
+
+def test_tactic_consistency_normalises_to_one() -> None:
+    v = _verdict({"T1": Fraction(1)}, {"discovery": Fraction(3, 4), "impact": Fraction(1, 4)})
+    dist = tactic_consistency(v, _kg_with({}))
+    assert dist == {"discovery": Fraction(3, 4), "impact": Fraction(1, 4)}
+    assert sum(dist.values()) == 1
+
+
+def test_tactic_consistency_is_empty_without_tactic_mass() -> None:
+    assert tactic_consistency(_verdict({"T1": Fraction(1)}, {}), _kg_with({})) == {}
+
+
+def test_symbolic_rerank_promotes_the_tactic_consistent_candidate() -> None:
+    # T_B leads on raw membership, but T_A owns the tactic the evidence favours
+    v = _verdict({"T_B": Fraction(11, 20), "T_A": Fraction(1, 2)},
+                 {"discovery": Fraction(3, 4), "impact": Fraction(1, 4)})
+    kg = _kg_with({"T_A": {"discovery"}, "T_B": {"impact"}})
+    assert [t for t, _ in v.ranked] == ["T_B", "T_A"]
+    assert [t for t, _ in rerank_with_kg(v, kg)][0] == "T_A"
+
+
+def test_symbolic_rerank_is_bounded_so_a_weak_signal_cannot_flip_a_clear_lead() -> None:
+    v = _verdict({"T_B": Fraction(9, 10), "T_A": Fraction(1, 10)},
+                 {"discovery": Fraction(1), "impact": Fraction(0)})
+    kg = _kg_with({"T_A": {"discovery"}, "T_B": {"impact"}})
+    assert [t for t, _ in rerank_with_kg(v, kg)][0] == "T_B"
+
+
+def test_symbolic_rerank_leaves_unmapped_candidates_untouched() -> None:
+    v = _verdict({"T_A": Fraction(1, 2), "T_Z": Fraction(1, 2)},
+                 {"discovery": Fraction(1)})
+    kg = _kg_with({"T_A": {"discovery"}})          # T_Z has no tactic in the KG
+    order = [t for t, _ in rerank_with_kg(v, kg)]
+    assert order[0] == "T_A"
+    # T_Z keeps its raw score, so it is not silently penalised for missing KG data
+    assert dict(rerank_with_kg(v, kg))["T_Z"] == Fraction(1, 2)
+
+
+def test_symbolic_rerank_without_tactics_is_a_no_op() -> None:
+    v = _verdict({"T_A": Fraction(1, 2), "T_B": Fraction(1, 2)}, {})
+    assert [t for t, _ in rerank_with_kg(v, _kg_with({}))] == [t for t, _ in v.ranked]
