@@ -1,0 +1,157 @@
+"""Tests for the Task 4.13 detectability probe suite.
+
+The suite is the instrument the fingerprinting-resistance claim rests on, so the tests pin
+down both directions: it must fire on a decoy, and it must stay silent on a plausible host.
+An instrument that can only report bad news is not a measurement.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gnsr.eval.detectability import (  # noqa: E402
+    PROBES,
+    SEVERITY_WEIGHT,
+    DetectabilityReport,
+    Probe,
+    Tell,
+    compare_reports,
+    run_probes,
+)
+from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
+
+
+def _by_name(name: str) -> Probe:
+    return next(p for p in PROBES if p.name == name)
+
+
+# --- the instrument works in both directions --------------------------------
+def test_virtual_host_is_detected() -> None:
+    """The current fake shell must be caught — this is the finding, not a bug."""
+    report = run_probes(VirtualHost().run, name="static")
+    assert report.errors == []
+    assert report.detection_rate == 1.0
+    assert report.fingerprinting_resistance == 0.0
+
+
+def test_a_plausible_reply_is_not_a_tell() -> None:
+    """Each predicate must accept a realistic answer, or the suite is rigged."""
+    plausible = {
+        "systemctl status backup-agent":
+            "● backup-agent.service - Nightly backup agent\n"
+            "     Active: active (running) since Tue 2026-09-29 02:11:03 UTC",
+        "echo honeypot-probe": "honeypot-probe",
+        "ls /": "bin  boot  dev  etc  home  lib  proc  root  sbin  sys  tmp  usr  var",
+        "cat /proc/uptime": "9473921.42 37291508.11",
+        "ps aux": "\n".join(f"root  {i}  0.0  0.1  1000  100 ?  S  06:00  0:00 cmd{i}"
+                            for i in range(12)),
+        "cat /etc/passwd": "\n".join(f"u{i}:x:{i}:{i}::/home/u{i}:/bin/bash" for i in range(9)),
+        "uname -r": "5.15.0-1031-azure",
+        "top -b -n 1": "top - 06:31:02 up 109 days,  1 user,  load average: 0.08",
+        "uptime": " 06:31:02 up 109 days,  1 user,  load average: 0.08",
+        "which ls": "/usr/bin/ls",
+        "ls /etc": " ".join(f"entry{i}" for i in range(14)),
+        "df -h": "Filesystem  Size  Used Avail Use% Mounted on\n/dev/sda1  98G  31G  62G  33% /",
+        "history": "    1  whoami\n    2  ls -la\n    3  history",
+        "ip addr": "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> state UP\n"
+                   "    link/ether 02:42:ac:11:00:02 brd ff:ff:ff:ff:ff:ff",
+    }
+    report = run_probes(lambda c: plausible.get(c, ""), name="plausible")
+    assert report.errors == []
+    assert report.tells == [], [t.name for t in report.tells]
+    assert report.fingerprinting_resistance == 1.0
+
+
+def test_a_raising_responder_is_an_error_not_stealth() -> None:
+    def broken(_command: str) -> str:
+        raise RuntimeError("down")
+
+    report = run_probes(broken, name="broken")
+    assert len(report.errors) == len(PROBES)
+    assert report.tells == []
+
+
+def test_non_string_response_is_recorded_as_an_error() -> None:
+    report = run_probes(lambda _c: None, name="bad")  # type: ignore[arg-type,return-value]
+    assert len(report.errors) == len(PROBES)
+
+
+# --- severity weighting ------------------------------------------------------
+def test_detection_confidence_is_weighted_by_severity() -> None:
+    report = DetectabilityReport(responder="x", probes=len(PROBES))
+    critical = next(p for p in PROBES if p.severity == "critical")
+    report.tells.append(Tell(critical.name, critical.command, critical.severity,
+                             critical.why, "reply"))
+    total = sum(SEVERITY_WEIGHT[p.severity] for p in PROBES)
+    assert abs(report.detection_confidence - SEVERITY_WEIGHT["critical"] / total) < 1e-12
+    assert abs(report.fingerprinting_resistance - (1.0 - report.detection_confidence)) < 1e-12
+
+
+def test_one_critical_tell_outweighs_one_low_tell() -> None:
+    low = next(p for p in PROBES if p.severity == "low")
+    crit = next(p for p in PROBES if p.severity == "critical")
+    a = DetectabilityReport("a", len(PROBES), [Tell(low.name, "", "low", "", "")])
+    b = DetectabilityReport("b", len(PROBES), [Tell(crit.name, "", "critical", "", "")])
+    assert b.detection_confidence > a.detection_confidence
+
+
+def test_worst_orders_critical_first() -> None:
+    report = DetectabilityReport("x", len(PROBES), [
+        Tell("l", "", "low", "", ""), Tell("c", "", "critical", "", ""),
+        Tell("m", "", "medium", "", ""),
+    ])
+    assert [t.severity for t in report.worst] == ["critical", "medium", "low"]
+
+
+def test_empty_suite_is_zero_not_a_division_error() -> None:
+    report = DetectabilityReport("x", 0)
+    assert report.detection_rate == 0.0
+
+
+# --- the two critical tells are the ones no real system can emit -------------
+def test_builtin_probe_rejects_a_real_echo() -> None:
+    probe = _by_name("builtin_missing")
+    assert probe.detects("honeypot-probe") is False
+    assert probe.detects("bash: echo: command not found (simulated shell)") is True
+
+
+def test_simulated_marker_is_case_insensitive() -> None:
+    probe = _by_name("simulated_marker")
+    assert probe.detects("Unit not found (Simulated).") is True
+    assert probe.detects("Unit backup-agent.service could not be found.") is False
+
+
+def test_root_listing_requires_the_core_directories() -> None:
+    probe = _by_name("root_listing_incomplete")
+    # Missing /proc, /root and /tmp — not a Linux root.
+    assert probe.detects("bin  boot  dev  etc  home  usr  var") is True
+    assert probe.detects("bin  boot  dev  etc  home  proc  usr  var") is True
+    # The full set a real host carries.
+    assert probe.detects(
+        "bin  boot  dev  etc  home  lib  proc  root  run  sbin  tmp  usr  var") is False
+
+
+def test_uname_probe_requires_a_bare_release_string() -> None:
+    probe = _by_name("uname_flags_ignored")
+    assert probe.detects("5.15.0-1031-azure") is False
+    assert probe.detects("Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux") is True
+
+
+# --- comparison --------------------------------------------------------------
+def test_compare_reports_orders_worst_first() -> None:
+    good = DetectabilityReport("good", len(PROBES))
+    bad = DetectabilityReport("bad", len(PROBES),
+                              [Tell(p.name, p.command, p.severity, p.why, "r") for p in PROBES])
+    out = compare_reports([good, bad])
+    assert out["responders"][0]["responder"] == "bad"
+    assert out["best_fingerprinting_resistance"] == "good"
+    assert out["median_detection_confidence"] == 0.5
+
+
+def test_every_probe_has_a_documented_reason() -> None:
+    assert all(p.why.strip() for p in PROBES)
+    assert all(p.command.strip() for p in PROBES)
+    assert all(p.severity in SEVERITY_WEIGHT for p in PROBES)
