@@ -125,6 +125,36 @@ def test_bounded_line_reader_drains_long_line_before_returning() -> None:
     assert not empty
 
 
+def test_bounded_line_reader_treats_carriage_return_as_enter() -> None:
+    """A raw-mode terminal delivers CR for Enter; accepting only LF hangs it.
+
+    Regression: an interactive client could type forever and never submit a line.
+    """
+    result, over_limit, empty = asyncio.run(
+        _read_bounded_line(FakeReader("whoami\r"), limit=32, timeout=1)
+    )
+    assert result == "whoami"
+    assert not over_limit
+    assert not empty
+
+
+def test_bounded_line_reader_echoes_keystrokes_and_edits_backspace() -> None:
+    echoed: list[str] = []
+    result, _, _ = asyncio.run(
+        _read_bounded_line(FakeReader("whoamix\x7f\r"), limit=32, timeout=1, echo=echoed.append)
+    )
+    assert result == "whoami"
+    assert "".join(echoed) == "whoamix\b \b\r\n"
+
+
+def test_interactive_handler_skips_blank_lines_and_echoes_input() -> None:
+    process = FakeProcess("whoami\r\n\r\nid\r\n")
+    engine = FakeEngine()
+    asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5))
+    assert engine.commands == ["whoami", "id"]
+    assert "whoami" in "".join(process.stdout.writes)
+
+
 class FakeEngine:
     def __init__(self) -> None:
         self.session_id = "fake-session"

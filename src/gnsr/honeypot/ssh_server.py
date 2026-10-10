@@ -194,14 +194,22 @@ class _PublicKeyOnlyServer(_server_base()):
         return False
 
 
-async def _read_bounded_line(reader, *, limit: int, timeout: float):
-    """Read at most ``limit`` characters while draining an overlong line safely."""
+async def _read_bounded_line(reader, *, limit: int, timeout: float, echo=None):
+    """Read at most ``limit`` characters while draining an overlong line safely.
+
+    Both CR and LF terminate a line. A terminal in raw mode delivers CR for Enter
+    while piped input delivers LF, so accepting only LF left interactive sessions
+    unable to submit anything. A CRLF pair now yields one real line plus an empty
+    follow-up line, which the caller skips.
+
+    ``echo`` receives each visible keystroke. The honeypot owns the PTY and has no
+    line editor, so without this the client sees nothing as it types.
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     parts: list[str] | list[bytes] = []
     over_limit = False
     received_any = False
-    pending_cr: str | bytes | None = None
     is_text = True
 
     def append_char(char: str | bytes) -> None:
@@ -211,6 +219,16 @@ async def _read_bounded_line(reader, *, limit: int, timeout: float):
         else:
             over_limit = True
 
+    def emit(text: str | bytes) -> None:
+        if echo is None:
+            return
+        echo(text.decode("utf-8", "replace") if isinstance(text, bytes) else text)
+
+    def finish() -> str | bytes:
+        if parts:
+            return ("" if isinstance(parts[0], str) else b"").join(parts)
+        return "" if is_text else b""
+
     while True:
         remaining = deadline - loop.time()
         if remaining <= 0:
@@ -218,31 +236,24 @@ async def _read_bounded_line(reader, *, limit: int, timeout: float):
         chunk = await asyncio.wait_for(reader.read(1), timeout=remaining)
         is_text = isinstance(chunk, str)
         if chunk in ("", b""):
-            if pending_cr is not None:
-                append_char(pending_cr)
-            if parts:
-                result = ("" if isinstance(parts[0], str) else b"").join(parts)
-            else:
-                result = "" if is_text else b""
-            return result, over_limit, not received_any
+            return finish(), over_limit, not received_any
         received_any = True
-        newline = "\n" if is_text else b"\n"
-        carriage_return = "\r" if is_text else b"\r"
-        if chunk == newline:
+        char = chunk if isinstance(chunk, str) else chunk.decode("utf-8", "replace")
+        if char in ("\n", "\r"):
+            emit("\r\n")
             break
-        if pending_cr is not None:
-            append_char(pending_cr)
-            pending_cr = None
-        if chunk == carriage_return:
-            pending_cr = chunk
-        else:
-            append_char(chunk)
+        if char in ("\x7f", "\x08"):
+            if parts:
+                parts.pop()
+                emit("\b \b")
+            continue
+        if char < " " and char != "\t":
+            # Drop stray control characters instead of corrupting the command.
+            continue
+        append_char(chunk)
+        emit(chunk)
 
-    if parts:
-        result = ("" if isinstance(parts[0], str) else b"").join(parts)
-    else:
-        result = "" if is_text else b""
-    return result, over_limit, False
+    return finish(), over_limit, False
 
 
 def _publish_dashboard_event(event_hub, event_type: str, data: dict[str, Any]) -> None:
@@ -291,6 +302,7 @@ async def _interactive_process(
                     process.stdin,
                     limit=MAX_COMMAND_LENGTH,
                     timeout=180.0,
+                    echo=process.stdout.write,
                 )
             except asyncio.TimeoutError:
                 process.stdout.write("Session timed out.\r\n")
@@ -305,6 +317,9 @@ async def _interactive_process(
             # AsyncSSH returns str when encoding="utf-8" and bytes otherwise.
             line = raw if isinstance(raw, str) else raw.decode("utf-8", errors="replace")
             line = line.rstrip("\r")
+            if not line.strip():
+                # Blank input, including the LF half of a CRLF pair, just re-prompts.
+                continue
             try:
                 turn = engine.process(line)
             except (TypeError, ValueError, RuntimeError) as exc:
