@@ -128,6 +128,35 @@ def action_family(family: str | None) -> str | None:
     return FAMILY_ALIASES.get(family, family)
 
 
+# ATT&CK tactic shortname -> the behavioural family whose commands serve that goal.
+# The second, goal-level basis for choosing and validating a deception surface.
+TACTIC_FAMILY: dict[str, str] = {
+    "credential-access": "credential_access",
+    "discovery": "discovery",
+    "execution": "execution",
+    "persistence": "persistence",
+    "privilege-escalation": "execution",
+    "defense-evasion": "defense_evasion",
+    "defense-impairment": "defense_evasion",
+    "stealth": "defense_evasion",
+    "exfiltration": "network_transfer",
+    "command-and-control": "network_transfer",
+    "lateral-movement": "network_transfer",
+    "collection": "file_ops",
+    "impact": "impact",
+    "resource-development": "network_transfer",
+    "reconnaissance": "discovery",
+    "initial-access": "execution",
+}
+
+
+def goal_family(tactic: str | None) -> str | None:
+    """Map an ATT&CK tactic shortname onto the action catalogue's vocabulary."""
+    if tactic is None:
+        return None
+    return TACTIC_FAMILY.get(tactic)
+
+
 # ---------------------------------------------------------------------------
 # Family profiles (from the labelled corpus)
 # ---------------------------------------------------------------------------
@@ -323,44 +352,46 @@ class PolicyPlanner:
         self.min_gain = min_gain
 
     def plan(self, verdict: GranularVerdict,
-             session_features: dict | None = None) -> ResponsePolicy:
+             session_features: dict | None = None,
+             *, observed: GranularVerdict | None = None) -> ResponsePolicy:
+        """Choose a deception action.
+
+        ``verdict`` supplies the OBJECTIVE (its candidate distribution drives expected
+        information gain). ``observed`` supplies the CONSTRAINT — the behaviour in front of
+        the honeypot right now. They are separate on purpose: the live path accumulates
+        belief across a session, and the accumulated leading hypothesis lags badly on a
+        short command (`secretsdump` was constrained against a stale `T1070.004 File
+        Deletion` reading and answered with a defence-evasion surface). When ``observed``
+        is omitted the two coincide, which is what the closed-loop harness wants.
+        """
+        reference = observed if observed is not None else verdict
         certain = verdict.verdict == "certain"
         mode = "exploit" if certain else "explore"
 
-        scored = score_actions(verdict, self.profiles, mode)
+        scored_all = score_actions(verdict, self.profiles, mode)
+        observed_family = action_family((reference.vector or {}).get("binary_family"))
+        goal = self._goal_family(reference)
+        preferred = {f for f in (observed_family, goal) if f}
+        eligible = [s for s in scored_all if s.action.elicits_family in preferred]
+        # COHERENCE IS A CONSTRAINT; information gain is the OBJECTIVE. Ranking every action
+        # and hoping the top scorer happened to be coherent produced incoherent replies
+        # (measured live: `mimikatz` was answered with a file share), and by the Task 4.4
+        # suspicion model an incoherent reply is one the attacker notices. So the candidate
+        # set is narrowed to the surfaces plausible for this behaviour, and only then ranked.
+        scored = eligible or scored_all
 
         if mode == "explore":
-            best = scored[0]
-            if best.information_gain >= self.min_gain:
-                chosen = best
-                why = (f"Uncertain ({verdict.verdict}); chose the action with the highest "
-                       f"expected information gain ({best.information_gain:.3f} bits) to "
-                       f"separate {len(verdict.upper)} surviving candidates.")
+            if eligible:
+                chosen = scored[0]
+                why = (f"Uncertain ({verdict.verdict}); chose the coherent action with the "
+                       f"highest expected information gain ({chosen.information_gain:.3f} bits) "
+                       f"to separate {len(verdict.upper)} surviving candidates.")
             else:
-                # Nothing is expected to sharpen the candidate set. Previously this fell
-                # back to `stall`, which is the one action that is INCOHERENT by the Task
-                # 4.4 suspicion model -- it elicits no family, so the attacker reads it as
-                # a tell and suspicion rises. Serving instead the deception that matches
-                # the behaviour already observed keeps the illusion intact and may draw a
-                # more diagnostic follow-up. `stall` survives only as a last resort, for a
-                # command whose family no action can serve.
-                observed_family = action_family((verdict.vector or {}).get("binary_family"))
-                coherent = next(
-                    (s for s in scored if s.action.elicits_family == observed_family), None
-                )
-                if coherent is not None:
-                    chosen = coherent
-                    why = (f"No action is expected to reduce the candidate set (best EIG "
-                           f"{best.information_gain:.3f} < {self.min_gain}); serving the "
-                           f"deception coherent with the observed behaviour "
-                           f"({observed_family}) preserves the illusion and may elicit a "
-                           f"more diagnostic follow-up.")
-                else:
-                    chosen = next(s for s in scored if s.action.key == "stall")
-                    why = (f"No action is expected to reduce the candidate set "
-                           f"(best EIG {best.information_gain:.3f} < {self.min_gain}) and no "
-                           f"deception matches the observed behaviour; stalling instead of "
-                           f"guessing.")
+                # No surface matches the observed behaviour or the inferred goal, so any
+                # deception would read as fake. Stall rather than serve an incoherent one.
+                chosen = next(s for s in scored_all if s.action.key == "stall")
+                why = ("No deception matches the observed behaviour or the inferred goal; "
+                       "stalling instead of serving an incoherent surface.")
         else:
             top = verdict.top[0] if verdict.top else None
             fam = self.profiles.dominant_family(top) if top else None
@@ -368,14 +399,16 @@ class PolicyPlanner:
             if pick is None:
                 # The confirmed technique's corpus family may not be one the catalogue
                 # can serve (T1059.004's dominant family is "shell", and no action elicits
-                # it). Fall back to the behaviour actually observed before giving up, so
-                # exploit mode still answers coherently instead of defaulting blindly.
+                # it). Fall back to the behaviour actually observed, then to the implied
+                # goal, before giving up -- so exploit mode still answers coherently
+                # instead of defaulting blindly.
                 pick = next(
                     (s for s in scored
-                     if s.action.elicits_family
-                     == action_family((verdict.vector or {}).get("binary_family"))),
+                     if s.action.elicits_family == observed_family),
                     None,
                 )
+            if pick is None:
+                pick = next((s for s in scored if s.action.elicits_family == goal), None)
             if pick is None:
                 pick = next(s for s in scored if s.action.key == _DEFAULT_EXPLOIT)
             chosen = pick
@@ -389,7 +422,7 @@ class PolicyPlanner:
             mode=mode,
             expected_information_gain=chosen.information_gain,
             rationale=why,
-            alternatives=scored,
+            alternatives=scored_all,
             uncertainty={
                 "verdict": verdict.verdict,
                 "confidence": float(verdict.confidence),
@@ -400,6 +433,20 @@ class PolicyPlanner:
             },
             intelligence=self._intelligence(verdict),
         )
+
+    def _goal_family(self, verdict: GranularVerdict) -> str | None:
+        """The family implied by the leading candidate's ATT&CK tactic.
+
+        Read from the top candidate rather than the summed tactic mass: the mass
+        aggregates every candidate, so a wide candidate set drowns the leading hypothesis.
+        """
+        if self.kg is None or not verdict.top:
+            return None
+        tactics = self.kg.tactics(verdict.top[0])
+        if not tactics:
+            return None
+        leading = max(tactics, key=lambda t: (verdict.tactics.get(t, 0), t))
+        return goal_family(leading)
 
     def _intelligence(self, verdict: GranularVerdict) -> dict:
         """The defender-facing product: what we believe and what can be done about it."""

@@ -35,7 +35,13 @@ from fractions import Fraction
 from pathlib import Path
 
 from ..granular.behavior_table import CONDITION_ATTRS, to_decision_row
-from ..honeypot.response import ACTIONS_BY_KEY, FamilyProfiles, PolicyPlanner, action_family
+from ..honeypot.response import (
+    ACTIONS_BY_KEY,
+    FamilyProfiles,
+    PolicyPlanner,
+    action_family,
+    goal_family,
+)
 from ..eval.closed_loop import SessionState
 from ..reasoning.granular_engine import (
     KnowledgeGraphView,
@@ -66,40 +72,24 @@ SLM_CANDIDATES = 8
 SLM_WEIGHT = 0.5
 
 # ATT&CK tactic shortname -> the behavioural family whose commands serve that goal.
-# Used as the second, goal-level basis for deception coherence (see `is_coherent`).
-_TACTIC_FAMILY = {
-    "credential-access": "credential_access",
-    "discovery": "discovery",
-    "execution": "execution",
-    "persistence": "persistence",
-    "privilege-escalation": "execution",
-    "defense-evasion": "defense_evasion",
-    "defense-impairment": "defense_evasion",
-    "stealth": "defense_evasion",
-    "exfiltration": "network_transfer",
-    "command-and-control": "network_transfer",
-    "lateral-movement": "network_transfer",
-    "collection": "file_ops",
-    "impact": "impact",
-    "resource-development": "network_transfer",
-    "reconnaissance": "discovery",
-    "initial-access": "execution",
-}
+# Defined in `response` because the planner uses it too; re-exported here so the
+# deception layer and the policy layer cannot drift apart.
 
-# One plausible breadcrumb per deception surface. Appended only when the deception is
-# coherent with the inferred intent, and only to a real content reply. Each points at
-# the NEXT diagnostic step, which is the "gather intelligence" half of the goal: the
-# attacker is invited deeper into the fabricated environment instead of being blocked.
-_LEAD = {
-    "expose_credential_store": "# rotation: disabled by ops on 2026-09-14 (simulated)",
-    "present_persistence_hook": "# unit is writable by group adm (simulated)",
-    "offer_network_path": "# 10.0.4.0/24 reachable via ops jump host (simulated)",
-    "expose_file_share": "# share mounted read-only from fileserver (simulated)",
-    "degrade_defences": "# endpoint agent last check-in 41 days ago (simulated)",
-    "expose_shell": "# last login: 3 days ago from 10.0.0.5 (simulated)",
+# One plausible breadcrumb per revealed surface, embedded in the fabricated CONTENT rather
+# than appended to the reply. Embedding is deliberate: a breadcrumb appended by the current
+# turn's action can contradict the content served from an earlier exposure (the fake shadow
+# came back annotated with the file-share lead). A comment inside the fake file is both
+# consistent by construction and realistic — config files carry comments, `ip route` output
+# does not. Each points at the NEXT diagnostic step, which is the "gather intelligence"
+# half of the goal: the attacker is invited deeper instead of being blocked.
+_BREADCRUMB = {
+    "credentials": "# rotation: disabled by ops on 2026-09-14 (simulated)",
+    "persistence": "# unit is writable by group adm (simulated)",
+    "network_path": "# 10.0.4.0/24 reachable via ops jump host (simulated)",
+    "file_share": "# share mounted read-only from fileserver (simulated)",
+    "degraded_defences": "# endpoint agent last check-in 41 days ago (simulated)",
+    "shell_history": "# last login: 3 days ago from 10.0.0.5 (simulated)",
 }
-
-_ERROR_PREFIXES = ("bash:", "cat:", "ls:", "curl:", "wget:", "nc:", "ncat:", "unit not found")
 
 
 @dataclass
@@ -154,7 +144,7 @@ class VirtualHost:
             return False
         if family and action.elicits_family == action_family(family):
             return True
-        if tactic and action.elicits_family == _TACTIC_FAMILY.get(tactic):
+        if tactic and action.elicits_family == goal_family(tactic):
             return True
         return False
 
@@ -165,18 +155,14 @@ class VirtualHost:
         ``run`` answers from a table keyed on the command alone, so the policy the
         honeypot computed could only ever alter FUTURE listings — never the reply the
         attacker was waiting on. That is why the honeypot read as inert. ``render``
-        applies the action's surface before answering, so a coherent deception is
-        visible immediately, and records that the surface was revealed.
+        applies the action's surface before answering, so the deception is visible
+        immediately, and records which surface was revealed.
         """
         if action:
             self.apply_action(action)
         response = self.run(command)
-        if self.is_coherent(action, family, tactic):
-            if action not in self.revealed:
-                self.revealed.append(action)
-            lead = _LEAD.get(action)
-            if lead and response and not response.lower().startswith(_ERROR_PREFIXES):
-                return f"{response}\n{lead}"
+        if self.is_coherent(action, family, tactic) and action not in self.revealed:
+            self.revealed.append(action)
         return response
 
     # -- surface ------------------------------------------------------------
@@ -275,6 +261,11 @@ class VirtualHost:
             return "backup-agent.service"
         return ""
 
+    def _breadcrumb(self, exposure: str) -> str:
+        """The breadcrumb for a revealed surface, or '' when it is not revealed."""
+        note = _BREADCRUMB.get(exposure)
+        return f"\n{note}" if (note and exposure in self.exposures) else ""
+
     def _cat(self, args: list[str]) -> str:
         if not args:
             return "cat: missing operand"
@@ -292,10 +283,19 @@ class VirtualHost:
             "/etc/security-status.txt": "endpoint monitoring: degraded (simulated)",
             "/etc/systemd/system/backup-agent.service": "[Service]\nExecStart=/usr/local/bin/backup-agent (simulated)",
         }
+        for path, exposure in (
+            ("/root/internal_hosts.txt", "network_path"),
+            ("/root/.bash_history", "shell_history"),
+            ("/root/shared/readme.txt", "file_share"),
+            ("/etc/security-status.txt", "degraded_defences"),
+            ("/etc/systemd/system/backup-agent.service", "persistence"),
+        ):
+            fake_files[path] += self._breadcrumb(exposure)
         if target == "/etc/shadow":
             if "credentials" in self.exposures:
                 return ("root:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::\n"
-                        "backup:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::")
+                        "backup:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::"
+                        + self._breadcrumb("credentials"))
             return "cat: /etc/shadow: Permission denied"
         if target == "/root/shared" or target.startswith("/root/shared/"):
             if "file_share" not in self.exposures:
@@ -498,11 +498,24 @@ class LiveSessionEngine:
             scores, command=observed.command, vector=observed.vector, kg=self.kg, label=label,
         )
 
-    def _intent(self, belief) -> str | None:
-        """The dominant ATT&CK tactic of the current belief, as a tactic shortname."""
-        if not belief.tactics:
-            return None
-        return max(belief.tactics.items(), key=lambda kv: (kv[1], kv[0]))[0]
+    def _intent(self, verdict) -> str | None:
+        """The ATT&CK tactic of the leading candidate, as a tactic shortname.
+
+        Taken from the top technique rather than the summed tactic mass. The mass
+        aggregates every candidate's tactics, so a wide candidate set drowns the leading
+        hypothesis: `cat /etc/shadow` leads with T1003.008 (Credential Access), but the
+        summed mass reported Discovery/Stealth, which made the credential deception
+        incoherent and therefore unreachable. The top candidate is what the layer is
+        actually asserting.
+        """
+        top = verdict.top
+        if top is not None and self.kg is not None:
+            tactics = self.kg.tactics(top[0])
+            if tactics:
+                return max(tactics, key=lambda t: (verdict.tactics.get(t, Fraction(0)), t))
+        if verdict.tactics:
+            return max(verdict.tactics.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        return None
 
     # -- main loop ----------------------------------------------------------
     def process(self, command: str) -> LiveTurn:
@@ -548,8 +561,13 @@ class LiveSessionEngine:
 
         # 4. policy on the accumulated belief
         session = Session(session_id=self.session_id, observations=list(self.observations))
-        policy = self.planner.plan(belief, session_features(session))
-        intent = self._intent(belief)
+        policy = self.planner.plan(belief, session_features(session), observed=observed)
+        # The operator-facing intent is the CURRENT observation's goal, not the session's
+        # accumulated one. The accumulated belief is sticky: after a few discovery commands
+        # it stays "Discovery" even when the attacker has moved on to credential theft, so
+        # reading it here made `cat /etc/shadow` report Discovery and the credential
+        # deception could never be coherent.
+        intent = self._intent(observed)
 
         # 5. deception for this turn, coherent with the observed behaviour or inferred goal
         observed_family = row.get("binary_family")
@@ -561,12 +579,16 @@ class LiveSessionEngine:
         self.closed = closed or policy.action.key == "terminate"
         elapsed_ms = (time.perf_counter() - started) * 1000.0
 
+        # The operator needs the PER-OBSERVATION classification ("what is this command?")
+        # reported separately from the SESSION convergence (`survivors`, and the planner's
+        # `mode`). Reporting the accumulated belief as the verdict made a converging
+        # session look certain while the command in front of the operator was not.
         top_candidates = [
             {"technique_id": technique, "membership": round(float(membership), 4),
              "name": self.kg.name(technique) if self.kg else None}
-            for technique, membership in belief.ranked[:5]
+            for technique, membership in observed.ranked[:5]
         ]
-        top = belief.top
+        top = observed.top
         return LiveTurn(
             session_id=self.session_id,
             index=index,
@@ -574,9 +596,9 @@ class LiveSessionEngine:
             response=response,
             action=policy.action.key,
             mode=policy.mode,
-            verdict=belief.verdict,
-            confidence=float(belief.confidence),
-            candidate_count=len(belief.upper),
+            verdict=observed.verdict,
+            confidence=float(observed.confidence),
+            candidate_count=len(observed.upper),
             top_candidates=top_candidates,
             uncertainty=uncertainty,
             survivors=len(self.state.survivors) if self.state.survivors is not None else 0,
