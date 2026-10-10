@@ -281,6 +281,26 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       (4.52 vs 3.67) and stall (3.00) in all 12 sensitivity settings. This is the mode in
       which the harness measures what it always claimed to: classification accuracy made
       causal.
+- [x] **4.9** **Cowrie as the static baseline** *(2026-10-11)* — `scripts/51_cowrie_baseline.py`,
+      `scripts/52_verify_task_4_9.py` *(gate 27/27)*, `deploy/cowrie/`. The scope's Task 4.2
+      asks for a "static/dumb honeypot baseline" and names Cowrie in the tech stack (§2).
+      Stock Cowrie runs in Docker and is driven over SSH; the GNSR engine is driven
+      in-process on the same 13-command repertoire, so both answer identical input. Two
+      properties are measured: **determinism** (the repertoire replayed in a second session)
+      and **context adaptation** (a probe issued cold vs after a behaviourally related
+      priming sequence).
+      **Result — Cowrie is 100% deterministic and 0% adaptive; GNSR is 100% deterministic and
+      40% adaptive.** The credential case is the headline: Cowrie serves the same fake
+      `/etc/shadow` hash in both contexts, because its answer is a pure function of the
+      command string, while GNSR returns `Permission denied` cold and releases the fabricated
+      hash only once the session commits to credential access. Cowrie also cannot answer
+      `ip route` or `systemctl status backup-agent` at all (`command not found`), where GNSR
+      fabricates a plausible story. Cowrie remains the **stronger baseline on raw fidelity**
+      — its honeyfs is a real Debian image against the GNSR `VirtualHost`'s 11-file surface —
+      and it surfaces **no inferred intent** of any kind. A capture bug in the first run made
+      Cowrie appear 20% adaptive: an `ssh` command left the terminal at a password prompt and
+      the next probe's capture read its output. The hang guard and its regression test live in
+      `scripts/51_cowrie_baseline.py` and `tests/test_cowrie_baseline.py`.
 
 ## Cut-lines (decided now, not in a panic later)
 
