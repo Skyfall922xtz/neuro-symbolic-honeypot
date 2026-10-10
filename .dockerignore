@@ -1,0 +1,14 @@
+# Keep the build context small. The image needs only three things: the GNSR
+# package, the artifacts it loads, and the deployment files.
+.git
+.workbuddy-ai
+AGENTS.md
+charts
+reports
+tests
+scripts
+docs
+data/raw
+**/__pycache__
+**/*.pyc
+**/*.npz.tmp
