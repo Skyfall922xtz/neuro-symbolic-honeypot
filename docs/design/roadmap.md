@@ -243,6 +243,27 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       The SLM stays **off by default**: `llama3.2:latest` measured 5.5 s cold / 0.74 s warm,
       and in the live path cost ~3 s per command without improving the ranking
       (`nc -e /bin/sh` regressed from T1059.004 to T1003.008), consistent with Task 4.3.
+- [x] **4.7** **Uncertainty calibration** *(2026-10-11)* — `src/gnsr/eval/calibration.py`,
+      `scripts/49_calibration_study.py`, `scripts/50_verify_task_4_7.py`,
+      `tests/test_calibration.py`, `data/processed/calibration.json`,
+      `reports/task_4_7_calibration.md` *(gate 29/29)*. Every prior Phase 4 metric scores a
+      **point** classifier, and on those the granular layer loses (Task 4.3). But the scope's
+      claim is about *representing uncertainty*, so this task measures whether the stated
+      confidence means anything: reliability/ECE/MCE, Brier, risk–coverage with AURC, and
+      selective accuracy, on the frozen TEST split (n=416, closed vocabulary of 344).
+      **Result — the first positive finding for the granular layer:**
+      the max-product **possibility** is not a probability (mean confidence 0.760 against
+      12.7% accuracy, **ECE 0.632** — a fuzzy-rough possibility is an optimistic upper bound
+      by construction, Π(A) ≥ P(A)); but the **same layer's similarity-weighted consensus**
+      is **ECE 0.022**, Brier 0.115 vs 0.518, *and* slightly better at top-1 (0.147 vs 0.127).
+      The consensus is not degenerate — the lowest confidence bin is 7.2% accurate, the
+      highest 57.9%, and the risk–coverage curve falls 0.429 → 0.147. So **the aggregation
+      choice matters more than anything else measured**: Task 3.3 picked max-product for
+      ranking (correct — it discriminates better, AURC 0.737 vs semantic 0.658) but the
+      consensus is the usable *confidence*. The fused live signal is the best ranker
+      (top-1 0.243, AURC 0.635, sel@50% 0.322) while inheriting the semantic arm's
+      miscalibration (ECE 0.352), because it fuses the possibility rather than the consensus.
+      **Open follow-up:** report the consensus as the live path's confidence.
 
 ## Cut-lines (decided now, not in a panic later)
 
@@ -279,6 +300,8 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Deception coherence is a CONSTRAINT and information gain is the OBJECTIVE.** Ranking every action and hoping the top scorer happened to be coherent produced incoherent replies (`mimikatz` was answered with a file share). The planner now narrows to surfaces plausible for the behaviour first, then ranks. |
 | 2026-10-11 | **The planner takes its constraint from the current observation, its objective from the accumulated belief.** The accumulated leading hypothesis lags on a short command (`secretsdump` was constrained against a stale `T1070.004` reading). `plan(verdict, features, observed=...)` keeps the two separate; the harness omits `observed`, so its semantics are unchanged. |
 | 2026-10-11 | **The Task 4.4 oracle ceiling claim is WITHDRAWN.** The oracle is handed `row["binary_family"]` — the same field the honeypot observes — and the catalogue has one action per family, so the oracle and a coherence-constrained policy compute the same thing. Dwell time measures use of the observable family, not reasoning quality. Baselines-vs-adaptive still stands; the gap-to-ceiling interpretation does not. Redesign options are recorded in `reports/task_4_6_live_path_repair.md` Finding 5. |
+| 2026-10-11 | **Calibration is measured, and the granular layer's aggregation is the variable that matters.** The max-product possibility is overconfident by 0.63 ECE; the similarity-weighted consensus reaches ECE 0.022 and is also better at top-1. Task 3.3's max-product choice stands for *ranking* (better AURC) and is wrong for *confidence*. Report both, and do not present a possibility as a probability. |
+| 2026-10-11 | **A calibration number is only citable alongside a discrimination number.** A constant predictor is perfectly calibrated and useless, so every ECE here is reported with AURC and selective accuracy, and the gate explicitly checks that the consensus bins separate rather than being degenerate. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 
