@@ -217,6 +217,26 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       gain (+0.78 turns / +25% vs static, 71% of the oracle ceiling), at ~2× semantic's
       latency for ~48% of its accuracy; the 3B SLM re-rank is net-negative (−0.5 pp top-1)
       at ~1760× semantic hot-path latency.
+- [x] **4.6** **Live interactive path repair** *(2026-10-11)* —
+      `src/gnsr/honeypot/semantic.py`, `live_session.py`, `response.py`, `dashboard.*`,
+      `ssh_server.py`, `scripts/48_live_dashboard_demo.py`, `tests/test_semantic.py`.
+      `reports/task_4_6_live_path_repair.md`. The Phase 1–4 artifacts were gated, but the
+      interactive demo wired up a subset and one wiring was wrong: the response was a pure
+      function of the command, so the computed policy could only alter FUTURE listings and
+      the honeypot looked inert. Three defects fixed — (a) `VirtualHost.render` applies the
+      deception surface before answering, and the explore-mode fallback serves the
+      **coherent** deception instead of `stall` (which the Task 4.4 model scores 0.0%
+      coherent, i.e. it is a tell); (b) the semantic arm — measured in Task 4.3 as the
+      strongest single signal — is now fused into the live path, optional and degrading
+      gracefully; (c) session accumulation now drives the planner and the `certain` label.
+      Also fixed a 30× latency penalty: a fresh `requests.post` to `localhost` cost 2130 ms
+      against 69 ms over a pooled `127.0.0.1` session (Windows resolves `localhost` to `::1`
+      first; Ollama binds IPv4). **Consequence for Task 4.4:** the adaptive controller moves
+      from 3.94 → **5.15** dwell turns and 14.2% → **34.0%** completion, i.e. **+1.98** turns
+      over static and **92%** of the oracle ceiling (was +0.78 / 71%); both baselines are
+      unchanged. The SLM stays **off by default**: `llama3.2:latest` measured 5.5 s cold /
+      0.74 s warm, and in the live path cost ~3 s per command without improving the ranking
+      (`nc -e /bin/sh` regressed from T1059.004 to T1003.008), consistent with Task 4.3.
 
 ## Cut-lines (decided now, not in a panic later)
 
@@ -245,6 +265,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-09 | Session belief **accumulates** as the intersection of per-observation upper approximations; an empty intersection is a counted contradiction, not a silent collapse |
 | 2026-10-09 | **Task 4.5 = pure consolidation, not re-derivation**: the metrics table reads committed artifacts and only derives precision@K = recall@K/K and the overhead ratios; the FULL(3B) arm's honest latency is its *open*-pass value (4972 ms) because the SLM is invoked there, not in the closed pass |
 | 2026-10-09 | Live operator dashboard is a read-only loopback panel fed by real SSH session/classifier events over SSE; dashboard/SSH start explicitly, SSH stays loopback by default or RFC1918 + allowlist. This is a local research demo, not a production internet-facing deployment; do not label simulated test fixtures as live attacker traffic. |
+| 2026-10-11 | **The deception surface must be applied before the command is answered.** `run()` is a command-keyed table, so an action that only mutated future listings left the reply the attacker was waiting on unchanged. `render()` closes the loop. |
+| 2026-10-11 | **Explore-mode's uninformative fallback is the coherent deception, not `stall`.** `stall` elicits no family, so the Task 4.4 model scores it 0.0% coherent — it raises suspicion every turn. `stall` survives only for a command whose family no surface can serve. |
+| 2026-10-11 | **Deception coherence has two bases** — the observed behavioural family (strict Task 4.4) and the family implied by the inferred tactic. The second is required because the token coarsening cannot see a command's target: `cat /etc/shadow` is `file_ops` by token, so the strict basis alone would answer credential theft with a file share. |
+| 2026-10-11 | **The semantic arm belongs in the live path**, not only in the offline harness. Task 4.3 measured it as the strongest single arm and the live demo was running the weakest configuration. It is fused, optional, and degrades to granular-only when the index or the embedding server is absent. |
+| 2026-10-11 | **The SLM arm is off by default in the live path** on measured evidence: llama3.2 costs ~3 s/command there and did not improve the ranking. It stays reachable via `--slm` for comparison, and the live path labels itself as granular + semantic + KG with the SLM offline. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 
