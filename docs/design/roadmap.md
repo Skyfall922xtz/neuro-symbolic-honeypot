@@ -351,6 +351,55 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       `[intent]` line was glued to the response last line. That last one produced a **false 100%
       adaptation rate** and is now asserted against by the gate.
 
+- [x] **4.13** **Deception metrics and fingerprinting resistance** *(2026-10-11)* —
+      `src/gnsr/eval/detectability.py`, `src/gnsr/eval/deception.py`,
+      `scripts/57_deception_study.py`, `scripts/58_verify_task_4_13.py` *(gate 43/43)*.
+      Scope Task 4.4 named seven metrics and all seven are implemented, but none of them asks
+      the question the 2026 literature asks: **can the attacker tell it is a decoy?** A decoy
+      identified in three commands yields no dwell time, no intelligence and no deception
+      however good its classifier is, so this closes the gate that every other number depends
+      on.
+      **Fingerprinting resistance (Nunez Migliorisi, IJNSA 18(1), 2026) is 0.000 for the
+      static surface and 0.125 for the adaptive one.** A 14-probe suite — `echo` reporting
+      `command not found`, `ls /` returning no `/proc`, `ps aux` showing three processes —
+      detects the decoy on **14/14** probes statically and **13/14** adaptively. The suite is
+      proven in both directions: run against a hand-written plausible host it reports 0/14
+      and resistance 1.000, and a responder that raises is recorded as an error rather than
+      as stealth, so the instrument cannot only report bad news.
+      **The one probe adaptation fixes is the most damning one.** `systemctl status
+      backup-agent` returns `Unit not found (simulated).` statically — the word `simulated` in
+      a reply no kernel can produce — and a plausible `active (running)` service once the
+      deception surface is live. That is the only direct evidence in this project that
+      adaptation *reduces* detectability, and it is the mechanism working as designed.
+      **Deception persistence is the metric that separates the controllers absolutely.** The
+      IJNSA definition — the fraction of sessions escalating to a higher-impact action — is
+      **0.0% for the fixed and stall surfaces and 27.3% for the adaptive one** (40.3% under
+      tactic coherence), because a fixed surface cannot reach a credential store, a
+      persistence hook or a lateral path by construction. Dwell time separates them only by a
+      factor of 1.76 (3.17 → 5.57 turns); persistence separates them by existence.
+      **Two honest non-results are reported rather than dropped.** TTP entropy is ~5.38 bits
+      for every controller — spread 0.008 — because the techniques named are a property of the
+      frozen corpus, not of the response policy, so the diversity metric the 2026 literature
+      recommends is simply not informative on this harness. Interaction depth is uniformly
+      ~1.4–1.5 distinct commands per session because the replay repertoire averages ~1.6
+      commands per technique; depth is bounded by the corpus, and only an adaptive attacker
+      would move it. **Cost asymmetry reports the defender side only (5.2 ms/command) and
+      declares the attacker model absent**, because the attacker side needs an LLM attacker —
+      Project 3's deliverable — and a fabricated ratio would be worse than a missing one.
+      The 14 fired probes double as the ordered fidelity backlog.
+
+- [x] **4.12** **Effect-level telemetry condition attributes** *(2026-10-11, PARKED)* —
+      branch `wip/task-4.12-telemetry-attrs`, commit `e62aad3`. Parked at the owner's request
+      to prioritise the literature review. Seven effect-level attributes
+      (`syscall_class`, `object_class`, `target_scope`, `data_flow`, `privilege_op`,
+      `persistence_target`, `spawn_depth`) with both a command→attributes projection and a
+      strace→attributes sensor, validated 7/7 on two hand-written traces. The wiring is
+      additive, so the legacy 16-column digest of `behavior_dataset.csv` is byte-identical
+      and every Phase 2/3 number is unchanged. 16 attributes give 1234 granules and
+      gamma 1231/1878 (0.656) against 830 and 213/626 (0.340) for 9 — **but held-out top-1 was
+      never checked, so this may be the Task 2.0 memorisation failure mode.** That is the open
+      question if it is resumed.
+
 ## Cut-lines (decided now, not in a panic later)
 
 - Behind by end of **W5** → drop live deployment, keep offline replay.
@@ -390,6 +439,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **A calibration number is only citable alongside a discrimination number.** A constant predictor is perfectly calibrated and useless, so every ECE here is reported with AURC and selective accuracy, and the gate explicitly checks that the consensus bins separate rather than being degenerate. |
 | 2026-10-11 | **Task 4.4 runs TWO coherence criteria and the family one is labelled circular.** `binary_family` is a pure function of the command text, so a family-level constraint is satisfiable without classifying anything. Tactic coherence — scoring against the family implied by the TRUE technique's ATT&CK tactic — is the criterion under which classification accuracy is causal. Both are reported; the gate asserts the circularity rather than hiding it. |
 | 2026-10-11 | **Bootstrap intervals are seeded and committed.** A single frozen split gives point estimates; every headline number carries a 95% percentile interval with a fixed seed so the committed evidence does not drift. Differences whose intervals overlap are stated as not established — the consensus's nominal top-1 advantage is one of them. |
+| 2026-10-11 | **The attacker belongs to Project 3, not Project 2.** An AI attacker agent was proposed for this project and withdrawn: the scope's architecture takes `ATTACKER` as an external input, and Phase 4's locked decision is "deterministic replay harness, not real attackers". Project 2 owns only the **seam** — the attacker's command choice is one line (`closed_loop.py:388`) and belongs behind a protocol so Project 3's agent drops in as a separate process. Two validated artefacts interoperating through a published protocol is a stronger claim than one monolith. |
+| 2026-10-11 | **Projects 2 and 3 are not merged.** Project 2 is the defender with its own defensive SLM (interpret + deceive); Project 3 is the attacker with an offensive SLM (plan + exploit). They share exactly one wire and no code. The reason is attribution, not scheduling: a joint attacker–defender result is only interpretable if each half is validated against its own baseline first. The joint run is the **capstone**, and Project 2's fidelity work must land **before** it, because an LLM attacker will otherwise detect the decoy and the result will measure fidelity rather than reasoning. |
+| 2026-10-11 | **Fingerprinting resistance is a first-class metric and it is currently 0.000.** The scope never asked whether the decoy is recognisable, so the project measured classification quality for four phases while the surface was detectable by every probe in a 14-probe suite. A decoy identified in three commands yields no dwell time, no intelligence and no deception regardless of classifier quality, so this is now the gate the fidelity work must clear. The probe list is the ordered backlog. |
+| 2026-10-11 | **A metric suite must be able to report good news.** The detectability instrument is asserted in the gate to return 0/14 against a hand-written plausible host, and a responder that raises is recorded as an error rather than as stealth. Without both checks a suite that fires on everything is indistinguishable from a honeypot that is perfectly detectable. |
+| 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 
