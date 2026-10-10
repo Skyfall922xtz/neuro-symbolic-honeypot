@@ -86,7 +86,24 @@ class ServerRuntime:
         await self.server.wait_closed()
 
 
-class _PublicKeyOnlyServer:
+def _server_base() -> type:
+    """Resolve the asyncssh base class while keeping asyncssh an optional dependency.
+
+    Subclassing ``asyncssh.SSHServer`` is deliberate. Across a connection's lifetime
+    asyncssh invokes a wide set of server callbacks -- ``auth_completed``,
+    ``validate_public_key``, the tap/tun and password-change hooks, and more. The base
+    class supplies the documented no-op default for each one we do not care about, so a
+    future asyncssh release that begins calling another callback cannot tear the
+    transport down the way a hand-rolled duck-typed class did.
+    """
+    try:
+        import asyncssh
+    except ImportError:  # pragma: no cover - exercised when optional dep absent
+        return object
+    return asyncssh.SSHServer
+
+
+class _PublicKeyOnlyServer(_server_base()):
     """AsyncSSH protocol enforcing peer IP restrictions and public-key auth."""
 
     def __init__(
