@@ -232,10 +232,16 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       Also fixed a 30× latency penalty: a fresh `requests.post` to `localhost` cost 2130 ms
       against 69 ms over a pooled `127.0.0.1` session (Windows resolves `localhost` to `::1`
       first; Ollama binds IPv4). **Consequence for Task 4.4:** the adaptive controller moves
-      from 3.94 → **5.15** dwell turns and 14.2% → **34.0%** completion, i.e. **+1.98** turns
-      over static and **92%** of the oracle ceiling (was +0.78 / 71%); both baselines are
-      unchanged. The SLM stays **off by default**: `llama3.2:latest` measured 5.5 s cold /
-      0.74 s warm, and in the live path cost ~3 s per command without improving the ranking
+      from 3.94 → **5.57** dwell turns and 14.2% → **41.5%** completion (**+2.40** over
+      static); both baselines are unchanged. **This also exposed a harness defect:** the
+      oracle is handed `row["binary_family"]`, which is the same field the honeypot observes
+      from the command, and the catalogue has one action per family — so "coherent with the
+      observed family" and "coherent with the true family" are the same computation and the
+      adaptive now matches the oracle (5.57 vs 5.58). Dwell time in Task 4.4 therefore
+      measures whether a policy *uses* the observable family, not whether reasoning helps;
+      the oracle ceiling claim is withdrawn pending a redesign (see report Finding 5).
+      The SLM stays **off by default**: `llama3.2:latest` measured 5.5 s cold / 0.74 s warm,
+      and in the live path cost ~3 s per command without improving the ranking
       (`nc -e /bin/sh` regressed from T1059.004 to T1003.008), consistent with Task 4.3.
 
 ## Cut-lines (decided now, not in a panic later)
@@ -270,6 +276,9 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Deception coherence has two bases** — the observed behavioural family (strict Task 4.4) and the family implied by the inferred tactic. The second is required because the token coarsening cannot see a command's target: `cat /etc/shadow` is `file_ops` by token, so the strict basis alone would answer credential theft with a file share. |
 | 2026-10-11 | **The semantic arm belongs in the live path**, not only in the offline harness. Task 4.3 measured it as the strongest single arm and the live demo was running the weakest configuration. It is fused, optional, and degrades to granular-only when the index or the embedding server is absent. |
 | 2026-10-11 | **The SLM arm is off by default in the live path** on measured evidence: llama3.2 costs ~3 s/command there and did not improve the ranking. It stays reachable via `--slm` for comparison, and the live path labels itself as granular + semantic + KG with the SLM offline. |
+| 2026-10-11 | **Deception coherence is a CONSTRAINT and information gain is the OBJECTIVE.** Ranking every action and hoping the top scorer happened to be coherent produced incoherent replies (`mimikatz` was answered with a file share). The planner now narrows to surfaces plausible for the behaviour first, then ranks. |
+| 2026-10-11 | **The planner takes its constraint from the current observation, its objective from the accumulated belief.** The accumulated leading hypothesis lags on a short command (`secretsdump` was constrained against a stale `T1070.004` reading). `plan(verdict, features, observed=...)` keeps the two separate; the harness omits `observed`, so its semantics are unchanged. |
+| 2026-10-11 | **The Task 4.4 oracle ceiling claim is WITHDRAWN.** The oracle is handed `row["binary_family"]` — the same field the honeypot observes — and the catalogue has one action per family, so the oracle and a coherence-constrained policy compute the same thing. Dwell time measures use of the observable family, not reasoning quality. Baselines-vs-adaptive still stands; the gap-to-ceiling interpretation does not. Redesign options are recorded in `reports/task_4_6_live_path_repair.md` Finding 5. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 

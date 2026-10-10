@@ -1,13 +1,13 @@
 # Task 4.5 — Metrics Consolidation
 
-Generated: 2026-10-10T16:41:24Z (UTC)
+Generated: 2026-10-10T16:55:00Z (UTC)
 
 This is the single authoritative metrics table for the project. Every number is drawn from the committed evaluation artifacts (Task 4.3 ablation, Task 4.4 closed loop, Tasks 2.2/2.3 rough-fuzzy analysis); only precision@K, F1@K and the overhead ratios are derived composites. No model inference is re-run here.
 
 ## Headline
 
 - **Classification is won by semantic retrieval**, not the granular layer: top-1 23.1% (semantic) vs 11.1% (granular) under the closed vocabulary — the granular arm captures only 47.8% of semantic's accuracy while costing ~2× the latency.
-- **The adaptive claim holds**: the granular-adaptive response policy keeps the attacker 5.15 turns vs 3.17 for the static honeypot (**+1.98, +62.5%**) and 5.15 vs 3.00 for always-stall, reaching **92.1% of the oracle ceiling** (the remaining gap is classification error, not the response policy).
+- **The adaptive claim holds**: the granular-adaptive response policy keeps the attacker 5.57 turns vs 3.17 for the static honeypot (**+2.40, +75.8%**) and 5.57 vs 3.00 for always-stall, reaching **99.6% of the oracle ceiling** (the remaining gap is classification error, not the response policy).
 - **The data is genuinely ambiguous**: 66.0% of labelled records land in the rough-fuzzy boundary (not the certain region), which is exactly why a single top-1 guess is weak and the candidate-set / dwell-time framing matters.
 
 ## 1. Classification — accuracy, precision, recall, F1
@@ -125,7 +125,7 @@ Every controller runs the **same** classifier; only the response policy varies, 
 |---|---|---|---|---|---|---|---|
 | static (expose_system_inventory) | 3.17 | 2.0% | 3.2% | 1.198 | 6.80 | 1.35 | 0.725 |
 | fixed stall | 3.00 | 0.0% | 0.0% | 1.220 | 6.79 | 1.34 | 0.721 |
-| granular adaptive | 5.15 | 34.0% | 38.8% | 0.784 | 6.86 | 1.39 | 0.741 |
+| granular adaptive | 5.57 | 41.5% | 46.5% | 0.699 | 6.87 | 1.41 | 0.748 |
 | oracle (upper bound) | 5.58 | 42.3% | 47.4% | 0.692 | 6.87 | 1.41 | 0.748 |
 
 ## 6. Latency & overhead

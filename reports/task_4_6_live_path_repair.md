@@ -96,15 +96,53 @@ with `scripts/42_run_closed_loop.py` (gate passes, all sensitivity settings stil
 |---|---|---|---|---|---|---|
 | fixed stall | 3.00 | 3.00 | 0.0% | 0.0% | 0.0% | 0.0% |
 | static (`expose_system_inventory`) | 3.17 | 3.17 | 2.0% | 2.0% | 3.2% | 3.2% |
-| **granular adaptive** | **3.94** | **5.15** | **14.2%** | **34.0%** | **17.0%** | **38.8%** |
+| **granular adaptive** | **3.94** | **5.57** | **14.2%** | **41.5%** | **17.0%** | **46.5%** |
 | oracle (upper bound) | 5.58 | 5.58 | 42.3% | 42.3% | 47.4% | 47.4% |
 
-- the adaptive controller moves from **+0.78** to **+1.98 turns** over the static baseline
-- it now reaches **92%** of the oracle ceiling (was 71%)
+- the adaptive controller moves from **+0.78** to **+2.40 turns** over the static baseline
 - the two baselines are unchanged, which is the control: only the adaptive policy differs
 
 The `fixed stall` row is the direct evidence for the fix: stalling scores **0.0% coherent**,
 so under the harness's own suspicion model it is a tell that raises suspicion every turn.
+
+## Finding 5 — the Task 4.4 "oracle" is circular, and this repair exposed it
+
+The adaptive controller now sits at **5.57 turns against the oracle's 5.58**. That is not a
+triumph; it is a defect in the harness that the repair made visible. Read the harness:
+
+```python
+true_family = obs.row.get("binary_family")                       # closed_loop.py
+coherent = action.elicits_family == true_family
+...
+class OracleController:                                          # closed_loop.py
+    return self._family_to_action.get(row.get("binary_family"), ...), "oracle"
+```
+
+The ground truth the oracle is handed (`row["binary_family"]`) is **the same field the
+honeypot can observe directly from the command**, and the oracle's mapping from it to an
+action is the same mapping the repaired planner now applies. The catalogue has exactly one
+action per behavioural family, so "pick the action coherent with the observed family" and
+"pick the action coherent with the true family" are the *same computation*.
+
+**Consequence.** Dwell time in Task 4.4 measures whether a policy uses the observable
+behavioural family, not whether granular reasoning helps. Any controller that reads the
+command's family saturates the metric. The earlier 71%-of-oracle figure was an artefact of
+the adaptive arm *not* using a signal it already had.
+
+**What this does not invalidate.** The baselines-versus-adaptive comparison still holds and
+still measures something real (fixed policies lose 2.4 turns). What does not hold is the
+reading of the oracle as an *upper bound*, and any claim that the gap to it is "classification
+error". The granular layer's contribution has to be argued where it actually is — the
+candidate set, the explicit boundary, and technique-level inference — which is the framing
+Task 4.5 already leans on.
+
+**Fix options (not applied here; this is a design decision, not a bug fix):**
+
+1. Re-label the oracle as "family-optimal policy (observable)" and drop the ceiling claim.
+2. Withhold the family from the honeypot and force it to infer behaviour from the
+   classifier's output alone, which would make the oracle meaningful again.
+3. Key the deception catalogue on *techniques* rather than families, so coherence is a
+   genuine inference problem rather than a lookup.
 
 ## The SLM arm — measured, opt-in, off by default
 
