@@ -58,3 +58,30 @@ over the 11-file surface the GNSR `VirtualHost` fabricates.
 
 The baseline is used only as a **controlled local lab fixture**. It is not
 exposed to the internet.
+
+## The adaptive image (Task 4.11)
+
+`Dockerfile` builds Cowrie with the GNSR shell backend installed, so the same
+server can be run twice — once stock, once adaptive — and compared with one
+variable changed.
+
+```bash
+docker build -f deploy/cowrie/Dockerfile -t gnsr-cowrie:latest .
+
+# stock (port 2223) and adaptive (port 2224) side by side
+docker run -d --name gnsr-cowrie-baseline -p 2223:2222 cowrie/cowrie:latest
+docker run -d --name gnsr-cowrie-adaptive -p 2224:2222 gnsr-cowrie:latest
+
+python scripts/55_cowrie_adaptive_compare.py
+python scripts/56_verify_task_4_11.py     # gate 24/24
+```
+
+It is built from `python:3.13-slim` rather than `FROM cowrie/cowrie` because the
+published image has no shell and no pip, so `numpy` (required by the semantic
+arm) cannot be added to it. Cowrie also refuses to start as root, so the image
+creates and drops to a `cowrie` user.
+
+The backend **replaces** Cowrie command dispatch rather than advising it, so the
+emulated filesystem Cowrie ships is not used on that endpoint. The comparison is
+of policy, not of filesystem fidelity — stock Cowrie remains the richer
+filesystem.

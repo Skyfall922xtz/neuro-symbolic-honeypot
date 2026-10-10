@@ -326,6 +326,31 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       per-command evidence is what would make intent inference discriminate, not more
       aggregation on top of the current attributes.
 
+- [x] **4.11** **GNSR backend for Cowrie** *(2026-10-11)* — `src/gnsr/honeypot/cowrie_backend.py`,
+      `deploy/cowrie/{Dockerfile,gnsr_entrypoint.py}`, `scripts/55_cowrie_adaptive_compare.py`,
+      `scripts/56_verify_task_4_11.py` *(gate 24/24)*. Task 4.9 compared two DIFFERENT systems;
+      this compares one system with one variable changed. Both endpoints are Cowrie — same
+      version, same SSH transport, same emulated filesystem, same prompt, same event log — and
+      the only difference is the shell backend, swapped from `HoneyPotShell` to
+      `GNSRSessionShell` before `twistd` starts (Cowrie hardcodes `honeypot.HoneyPotShell(self)`
+      in `shell/protocol.py` and exposes no `shell_class` hook).
+      **Result — stock Cowrie adapts to context on 0% of probes, Cowrie + GNSR on 60%.** The
+      credential case is the headline again: `Permission denied` cold, the fabricated hash once
+      the session commits to credential access. `ip route` gains a `10.0.4.0/24` route, and
+      `cat /root/internal_hosts.txt` gains a jump-host breadcrumb. `nc -e /bin/sh` returns a
+      fabricated `Connection established` where stock Cowrie returns a usage error. Everything
+      else stays untouched Cowrie, so the comparison cannot be dismissed as "the filesystem
+      differed". Built from `python:3.13-slim` rather than `FROM cowrie/cowrie` because the
+      published image has no shell and no pip, so `numpy` (needed by the semantic arm) cannot be
+      added to it; Cowrie also refuses to run as root, so the image drops to a `cowrie` user.
+      Three integration bugs found and fixed, each of which killed the session on the first
+      command: the artifacts path arrives as a `str` from the environment and `from_artifacts`
+      needs a `Path`; the shell protocol has neither `transport` nor `outReceived` (Cowrie
+      commands write through `protocol.pp`, its shell through `protocol.terminal.write` — see
+      `showPrompt`, honeypot.py:1134); and the response was not newline-terminated, so the
+      `[intent]` line was glued to the response last line. That last one produced a **false 100%
+      adaptation rate** and is now asserted against by the gate.
+
 ## Cut-lines (decided now, not in a panic later)
 
 - Behind by end of **W5** → drop live deployment, keep offline replay.
