@@ -65,6 +65,31 @@ best-per-technique cosine with the granular membership. It is **optional by cons
 a missing index or an unreachable embedding server degrades to granular-only rather than
 failing the command path.
 
+### Two scaling defects found while wiring the fusion
+
+**(a) Rescaling.** A granular membership spans the full [0, 1]; a bge-m3 cosine between a
+short command and technique prose does not. Measured over 18 representative commands (450
+scores): **min 0.357, p50 0.514, max 0.677**. The first implementation rescaled min-max
+over the retrieved set, which pins the top candidate to exactly 1.0 on *every* query
+regardless of match quality — so the fused top membership saturated at exactly 0.5 and
+live sessions reported `confidence=0.500` on most turns, destroying the signal. Replaced
+with a fixed affine map anchored to the measured band (floor 0.35, ceiling 0.70).
+
+**(b) Fusion weight.** An even 50/50 split let the granular layer's **wrong** top win:
+
+| command | granular top | semantic top | 50/50 result | 2:1 result |
+|---|---|---|---|---|
+| `secretsdump.py -just-dc` | T1070.004 File Deletion (0.691) | T1003.004 LSA Secrets (0.669) | T1070.004 → defence-evasion surface | **T1003.004 → credential store** |
+
+Task 4.3 measured semantic retrieval at 23.1% top-1 (closed vocabulary) against 11.1% for
+the granular layer alone, so the fusion now weights the granular signal at 1/3. The even
+split in `granular_engine.fuse` was explicitly a placeholder *"until Phase 4 measures
+either side"* — Phase 4 has now measured.
+
+**Note on scope:** the fused configuration (granular + semantic in one arm) is **not** one
+of the Task 4.3 ablation arms. The ablation scored them separately; the live path combines
+them, which is a new configuration and should be described as such in the write-up.
+
 ## Finding 3 — a 30x latency penalty on every embedding call
 
 The semantic arm was initially unusable at **~2.1 s per command**. The cost was not the

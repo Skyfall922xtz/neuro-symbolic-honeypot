@@ -118,22 +118,27 @@ class SemanticArm:
         return ranked
 
 
+# bge-m3 cosine between a short command and technique prose occupies a narrow band.
+# Measured over 18 representative honeypot commands (450 scores): min 0.357, p50 0.514,
+# max 0.677. Below the floor a match is noise; the ceiling is the strongest observed.
+SEMANTIC_FLOOR = 0.35
+SEMANTIC_CEILING = 0.70
+
+
 def normalized(scores: dict[str, float]) -> dict[str, float]:
-    """Min-max rescale the retrieved set to [0, 1].
+    """Map raw cosine similarities onto [0, 1] on a fixed, measured scale.
 
-    bge-m3 cosines between a short command and technique prose occupy a narrow
-    band (roughly 0.4-0.8), while a granular membership spans the full [0, 1]. Fusing
-    them raw would make the semantic arm look uniformly weak and the 50/50 split
-    would silently become a granular-only split. Rescaling over the retrieved set
-    puts the two signals on the footing the fusion assumes.
+    A granular membership spans the full [0, 1], so the semantic arm has to be put on a
+    comparable footing before the two are fused, or the 50/50 split silently becomes
+    granular-only.
 
-    A single-candidate or flat retrieval carries no ordering information, so it is
-    returned as a uniform 1.0 rather than being inflated to a false certainty.
+    A FIXED affine map is used rather than min-max over the retrieved set. Min-max pins
+    the top candidate to exactly 1.0 on *every* query regardless of how good the match
+    actually is, which made the fused top membership saturate at exactly 0.5 on almost
+    every live command and destroyed the confidence signal. Anchoring to the measured
+    band preserves both the ordering and the absolute strength of the match.
     """
     if not scores:
         return {}
-    lo = min(scores.values())
-    hi = max(scores.values())
-    if hi <= lo:
-        return {t: 1.0 for t in scores}
-    return {t: (v - lo) / (hi - lo) for t, v in scores.items()}
+    span = SEMANTIC_CEILING - SEMANTIC_FLOOR
+    return {t: min(1.0, max(0.0, (v - SEMANTIC_FLOOR) / span)) for t, v in scores.items()}
