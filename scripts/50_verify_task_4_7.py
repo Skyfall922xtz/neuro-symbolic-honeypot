@@ -92,11 +92,39 @@ def main() -> int:
     add(cons["top1"] >= poss["top1"],
         "consensus is not worse at top-1", f"{cons['top1']:.3f} vs {poss['top1']:.3f}")
 
-    # The two ways a calibration study can lie. Guard both.
+    # --- the two ways a calibration study can lie. Guard both. ---------------
     bins = cons["reliability"]
     covered = sum(b["count"] for b in bins)
     add(covered == cons["n"], "reliability bins cover every observation",
         f"{covered}/{cons['n']}")
+
+    # --- statistical separation ---------------------------------------------
+    # The headline claim must be a separated difference, not a point-estimate gap. And the
+    # claims the sample does NOT support must be recorded as unsupported rather than
+    # quietly dropped.
+    def ci(sig_name: str, stat: str) -> dict:
+        return signals[sig_name]["ci95"][stat]
+
+    def separated(a: dict, b: dict) -> bool:
+        return a["hi"] < b["lo"] or b["hi"] < a["lo"]
+
+    add(separated(ci("granular_consensus", "ece"), ci("granular", "ece")),
+        "consensus vs possibility ECE intervals are DISJOINT (the headline claim)",
+        f"[{ci('granular_consensus','ece')['lo']:.3f}, {ci('granular_consensus','ece')['hi']:.3f}] "
+        f"vs [{ci('granular','ece')['lo']:.3f}, {ci('granular','ece')['hi']:.3f}]")
+    add(separated(ci("granular_consensus", "ece"), ci("semantic_technique", "ece")),
+        "consensus beats the semantic arm on ECE with disjoint intervals",
+        f"[{ci('granular_consensus','ece')['hi']:.3f}] < "
+        f"[{ci('semantic_technique','ece')['lo']:.3f}]")
+    add(separated(ci("granular_consensus", "brier"), ci("granular", "brier")),
+        "consensus vs possibility Brier intervals are DISJOINT")
+
+    add(not separated(ci("granular_consensus", "top1"), ci("granular", "top1")),
+        "top-1 difference is NOT established (intervals overlap) — claimed as such")
+    add(not separated(ci("granular_consensus", "aurc"), ci("semantic_technique", "aurc")),
+        "AURC difference is NOT established (intervals overlap) — claimed as such")
+    add("NOT established" in REPORT.read_text(encoding="utf-8"),
+        "report explicitly states which differences are unsupported")
 
     top_bin = bins[-1]
     bottom_bin = bins[0]
@@ -139,7 +167,8 @@ def main() -> int:
     # --- the report records the claims --------------------------------------
     text = REPORT.read_text(encoding="utf-8")
     for phrase in ("not a probability", "aggregation choice", "not degenerate",
-                   "calibration and discrimination", "consensus"):
+                   "ranking differences are NOT established", "consensus",
+                   "bootstrap"):
         add(phrase.lower() in text.lower(), f"report discusses: {phrase}")
 
     return _emit(checks)

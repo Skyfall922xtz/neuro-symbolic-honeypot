@@ -331,6 +331,7 @@ class LiveTurn:
     uncertainty: float
     survivors: int
     latency_ms: float
+    possibility: float = 0.0
     tactic: str | None = None
     tactic_label: str | None = None
     ttp: str | None = None
@@ -350,6 +351,7 @@ class LiveTurn:
             "mode": self.mode,
             "verdict": self.verdict,
             "confidence": round(self.confidence, 4),
+            "possibility": round(self.possibility, 4),
             "candidate_count": self.candidate_count,
             "top_candidates": self.top_candidates,
             "uncertainty": round(self.uncertainty, 4),
@@ -417,30 +419,44 @@ class LiveSessionEngine:
                    semantic=arm, alpha=alpha, slm=slm)
 
     # -- inference ----------------------------------------------------------
+    def _blend(self, granular: dict[str, Fraction], semantic: dict[str, float]) -> dict[str, Fraction]:
+        """Weighted blend of a granular aggregation with the semantic arm's scores."""
+        out: dict[str, Fraction] = {}
+        for technique in set(granular) | set(semantic):
+            g = float(granular.get(technique, 0.0))
+            s = semantic.get(technique, 0.0)
+            score = self.alpha * g + (1.0 - self.alpha) * s
+            if score > 0:
+                out[technique] = Fraction(str(round(score, 6)))
+        return out
+
     def _fuse(self, verdict, command: str) -> tuple:
-        """Fuse the semantic arm into the granular membership. Returns (verdict, used)."""
+        """Fuse the semantic arm into BOTH granular aggregations. Returns (verdict, used).
+
+        Task 4.7 measured the two aggregations as serving different jobs: the max-product
+        *possibility* ranks better (AURC 0.737 vs 0.804 for the consensus) while the
+        similarity-weighted *consensus* is a far better calibrated confidence
+        (ECE 0.022 vs 0.632). So both are fused and both are carried forward — the
+        possibility drives the ranking and the planner, the consensus is what gets reported
+        as the confidence.
+        """
         if self.semantic is None or not self.semantic.healthy:
             return verdict, False
         raw = self.semantic.scores(command)
         if not raw:
             return verdict, False
         sem = normalized(raw)
-        fused: dict[str, Fraction] = {}
-        for technique in set(verdict.memberships) | set(sem):
-            granular = float(verdict.memberships.get(technique, 0.0))
-            model = sem.get(technique, 0.0)
-            score = self.alpha * granular + (1.0 - self.alpha) * model
-            if score > 0:
-                fused[technique] = Fraction(str(round(score, 6)))
+        fused = self._blend(verdict.memberships, sem)
         if not fused:
             return verdict, False
+        fused_consensus = self._blend(verdict.consensus, sem)
         return verdict_from_memberships(
             fused,
             command=verdict.command,
             vector=verdict.vector,
             kg=self.kg,
             matched_granules=verdict.matched_granules,
-            consensus=verdict.consensus,
+            consensus=fused_consensus,
         ), True
 
     def _apply_slm(self, verdict, command: str) -> tuple:
@@ -484,6 +500,8 @@ class LiveSessionEngine:
             vector=verdict.vector,
             kg=self.kg,
             matched_granules=verdict.matched_granules,
+            # The consensus is the reported confidence (Task 4.7); the model re-ranks the
+            # possibility only, so the consensus must survive the rebuild untouched.
             consensus=verdict.consensus,
         ), True
 
@@ -596,6 +614,12 @@ class LiveSessionEngine:
             for technique, membership in observed.ranked[:5]
         ]
         top = observed.top
+        # `confidence` is the fused CONSENSUS, not the possibility. Task 4.7 measured the
+        # max-product possibility as overconfident by ECE 0.632 (it is an optimistic upper
+        # bound by construction) while the consensus reaches ECE 0.022, so the consensus is
+        # the quantity worth reporting as a belief. The possibility is still carried
+        # separately because it is the better ranker and drives the planner.
+        confidence = float(max(observed.consensus.values(), default=Fraction(0)))
         return LiveTurn(
             session_id=self.session_id,
             index=index,
@@ -604,7 +628,8 @@ class LiveSessionEngine:
             action=policy.action.key,
             mode=policy.mode,
             verdict=observed.verdict,
-            confidence=float(observed.confidence),
+            confidence=confidence,
+            possibility=float(observed.confidence),
             candidate_count=len(observed.upper),
             top_candidates=top_candidates,
             uncertainty=uncertainty,

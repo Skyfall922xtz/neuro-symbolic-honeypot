@@ -14,6 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.eval.calibration import (  # noqa: E402
+    STATISTICS,
+    bootstrap_ci,
     brier_score,
     containment_by_candidate_size,
     expected_calibration_error,
@@ -22,6 +24,7 @@ from gnsr.eval.calibration import (  # noqa: E402
     risk_coverage,
     selective_accuracy,
     summarize,
+    summarize_with_ci,
 )
 
 
@@ -206,3 +209,50 @@ def test_summarize_of_empty_input_is_safe() -> None:
     assert out["n"] == 0
     assert out["accuracy"] == 0.0
     assert out["ece"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# bootstrap intervals
+# ---------------------------------------------------------------------------
+def test_bootstrap_interval_brackets_the_point_estimate() -> None:
+    conf = [0.9, 0.8, 0.3, 0.2, 0.7, 0.6, 0.1, 0.4] * 20
+    correct = [1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] * 20
+    lo, hi = bootstrap_ci(conf, correct, STATISTICS["top1"], n_resamples=200)
+    assert lo <= 0.5 <= hi
+    assert lo < hi
+
+
+def test_bootstrap_is_deterministic_for_a_fixed_seed() -> None:
+    """The intervals are committed as evidence, so they must not drift between runs."""
+    conf = [0.9, 0.4, 0.6, 0.2, 0.8, 0.1]
+    correct = [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    first = bootstrap_ci(conf, correct, STATISTICS["brier"], n_resamples=100, seed=7)
+    second = bootstrap_ci(conf, correct, STATISTICS["brier"], n_resamples=100, seed=7)
+    assert first == second
+
+
+def test_bootstrap_interval_excludes_a_meaningful_error_for_a_calibrated_signal() -> None:
+    """A perfectly calibrated signal's ECE interval should sit near zero."""
+    conf = [1.0] * 100 + [0.0] * 100
+    correct = [1.0] * 100 + [0.0] * 100
+    lo, hi = bootstrap_ci(conf, correct, STATISTICS["ece"], n_resamples=200)
+    assert lo == pytest.approx(0.0)
+    assert hi < 0.05
+
+
+def test_bootstrap_of_empty_input_is_zero() -> None:
+    assert bootstrap_ci([], [], STATISTICS["top1"]) == (0.0, 0.0)
+
+
+def test_bootstrap_rejects_mismatched_lengths() -> None:
+    with pytest.raises(ValueError, match="same length"):
+        bootstrap_ci([0.5], [1.0, 0.0], STATISTICS["top1"])
+
+
+def test_summarize_with_ci_adds_an_interval_per_statistic() -> None:
+    out = summarize_with_ci([0.9, 0.4, 0.6, 0.2], [1.0, 0.0, 1.0, 0.0], n_resamples=100)
+    assert set(out["ci95"]) == set(STATISTICS)
+    for interval in out["ci95"].values():
+        assert interval["lo"] <= interval["hi"]
+    import json
+    json.dumps(out)

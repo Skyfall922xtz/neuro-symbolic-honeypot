@@ -19,9 +19,24 @@ anything — and a method can be less accurate yet better calibrated.
 | semantic_procedure | 0.202 | 0.607 | 0.406 | 0.460 | 0.319 | 0.699 | 0.313 | 0.264 |
 | fused | 0.243 | 0.594 | 0.352 | 0.375 | 0.292 | 0.635 | 0.361 | 0.322 |
 
+### 95% bootstrap intervals
+
+Percentile bootstrap, 1000 resamples, seeded — so the intervals are reproducible and
+a few points of difference are not read as settled.
+
+| signal | top-1 | ECE | Brier | AURC |
+|---|---|---|---|---|
+| granular | 0.127 [0.096, 0.161] | 0.632 [0.601, 0.666] | 0.518 [0.493, 0.543] | 0.804 [0.728, 0.854] |
+| granular_consensus | 0.147 [0.113, 0.183] | 0.022 [0.014, 0.060] | 0.115 [0.093, 0.139] | 0.737 [0.677, 0.811] |
+| semantic_technique | 0.221 [0.180, 0.260] | 0.354 [0.317, 0.392] | 0.285 [0.277, 0.293] | 0.658 [0.593, 0.725] |
+| semantic_procedure | 0.202 [0.164, 0.240] | 0.406 [0.371, 0.445] | 0.319 [0.309, 0.329] | 0.699 [0.636, 0.770] |
+| fused | 0.243 [0.202, 0.286] | 0.352 [0.313, 0.390] | 0.292 [0.278, 0.306] | 0.635 [0.570, 0.707] |
+
 Lower is better for ECE, MCE, Brier and AURC. `sel. acc @K` is top-1 accuracy over the
 most confident K fraction — the operationally relevant number for a honeypot that can
 abstain on an `ambiguous` verdict.
+
+The two granular aggregations' ECE intervals are **disjoint**: consensus 0.022 [0.014, 0.060] against possibility 0.632 [0.601, 0.666].
 
 ## What this shows
 
@@ -34,26 +49,32 @@ confidence is a category error, and the measurement confirms it rather than assu
 **2. The aggregation choice matters more than anything else measured.** The same layer,
 over the same granules, produces a far better confidence when the neighbourhood is
 combined as a similarity-weighted consensus rather than a max-product possibility:
-ECE 0.022 vs 0.632 (28× better), Brier 0.115 vs 0.518, and it is *also* slightly
-better at top-1 (0.147 vs 0.127). Task 3.3 chose
-max-product for ranking on the argument that averaging spreads the mass thin; that
-argument holds for *ranking* but the consensus is the better *confidence*.
+ECE 0.022 vs 0.632 (28× better), Brier 0.115 vs 0.518. Both differences are **statistically separated** — the 95% intervals are disjoint.
+
+Its top-1 is nominally higher as well (0.147 vs 0.127), but those intervals **overlap**, so this sample does not establish an accuracy difference. The claim here
+is about calibration, not accuracy. Task 3.3 chose max-product for ranking on the
+argument that averaging spreads the mass thin; that argument holds for *ranking* but
+the consensus is the better *confidence*.
 
 **3. The consensus confidence is informative, not degenerate.** 87% of the
 mass sits below 0.2, so part of the low ECE comes from proximity to the base rate — but
 the bins separate: the lowest bin is 0.072 accurate at 0.086 stated confidence, the highest is 0.579 at 0.328. The
 risk-coverage curve below is the non-degenerate evidence.
 
-**4. Calibration and discrimination are different, and the arms trade them off.** The
-consensus is best calibrated but discriminates worse (AURC 0.737); the
-semantic cosine discriminates better (AURC 0.658) but is miscalibrated
-(ECE 0.354). The fusion is the best *ranker* (top-1 0.243, AURC 0.635, sel@50% 0.322) while inheriting the semantic
-arm's miscalibration, because it fuses the *possibility* rather than the consensus.
+**4. The ranking differences are NOT established at this sample size.** The consensus
+is best calibrated but nominally discriminates worse (AURC 0.737);
+the semantic cosine nominally discriminates better (AURC 0.658) but
+is miscalibrated (ECE 0.354). Those AURC intervals **overlap**, as do
+the top-1 intervals, and so does the fusion's — it is nominally the best ranker (top-1 0.243, AURC 0.635, sel@50% 0.322) but not separated from the rest.
 
-**Actionable:** the live path currently fuses the *possibility* — the right choice for
-ranking — and then reports its top membership as the confidence, which this study shows
-is overconfident by roughly 0.63. Reporting the *consensus* as the confidence instead is a
-small change worth testing; it is the only signal here that is usable as a probability.
+That asymmetry is the point of the study. **Only the calibration differences are large
+enough to survive the interval**, and calibration is exactly where the choice of
+granular aggregation shows up. Ranking differences of a few points on 416 observations
+should not be claimed.
+
+**Actionable:** the live path fuses the *possibility* — the right choice for ranking — and
+now reports the fused *consensus* as the confidence, because this study shows the
+possibility is overconfident by roughly 0.63. The consensus is the only signal here usable as a probability.
 
 ## Reliability (granular possibility)
 

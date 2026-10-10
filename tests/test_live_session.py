@@ -193,6 +193,19 @@ def test_fusion_weight_favours_the_measured_stronger_arm() -> None:
     assert 0.0 < engine.alpha < 0.5
 
 
+def test_reported_confidence_is_the_calibrated_consensus(engine) -> None:
+    """Task 4.7 measured the max-product possibility as overconfident by ECE 0.632 while the
+    similarity-weighted consensus reaches 0.022, so the consensus is the reported belief.
+
+    The possibility is still carried separately because it ranks better and drives the
+    planner — two aggregations, two jobs.
+    """
+    turn = engine.process("cat /etc/shadow")
+    assert 0.0 <= turn.confidence <= 1.0
+    assert 0.0 <= turn.possibility <= 1.0
+    assert turn.confidence <= turn.possibility
+
+
 def test_exit_closes_only_the_logical_session(engine) -> None:
     turn = engine.process("exit")
     assert turn.closed is True

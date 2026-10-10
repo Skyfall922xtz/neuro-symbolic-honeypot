@@ -30,7 +30,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.common.paths import PROCESSED_DIR, REPORTS_DIR  # noqa: E402
-from gnsr.eval.calibration import containment_by_candidate_size, summarize  # noqa: E402
+from gnsr.eval.calibration import (  # noqa: E402
+    containment_by_candidate_size,
+    summarize,
+    summarize_with_ci,
+)
 from gnsr.granular.behavior_table import CONDITION_ATTRS, to_decision_row  # noqa: E402
 from gnsr.honeypot.semantic import SEMANTIC_CEILING, SEMANTIC_FLOOR  # noqa: E402
 from gnsr.reasoning.granular_engine import (  # noqa: E402
@@ -175,10 +179,12 @@ def main() -> int:
     n = len(test)
     results: dict[str, dict] = {}
     for key in names:
-        s = summarize(conf[key], correct[key])
+        s = summarize_with_ci(conf[key], correct[key])
         s["top1"] = round(top1[key] / n, 4)
         results[key] = s
+        ci = s["ci95"]
         print(f"[4.7] {key:20} top1={s['top1']:.3f} ece={s['ece']:.3f} "
+              f"[{ci['ece']['lo']:.3f},{ci['ece']['hi']:.3f}] "
               f"brier={s['brier']:.3f} aurc={s['aurc']:.3f} "
               f"sel@0.5={s['selective_accuracy_at_0.5']:.3f}")
 
@@ -250,7 +256,8 @@ def _run_slm(args, test, commands, label_space, vec_of) -> dict | None:
     s["top1"] = round(hits / len(picked), 4) if picked else 0.0
     s["protocol"] = (
         f"deterministic stride subsample n={len(picked)} of {len(test)}; ranks a fixed "
-        "8-technique candidate slice, so confidence is conditional on those candidates"
+        "8-technique candidate slice, so confidence is conditional on those candidates "
+        "and the interval is not comparable to the full-split arms"
     )
     return s
 
@@ -264,6 +271,14 @@ def _render_report(payload: dict) -> str:
 
     def ratio(a: float, b: float) -> str:
         return f"{a / b:.0f}×" if b else "n/a"
+
+    def with_ci(value: float, ci: dict | None, key: str) -> str:
+        if not ci or key not in ci:
+            return f"{value:.3f}"
+        return f"{value:.3f} [{ci[key]['lo']:.3f}, {ci[key]['hi']:.3f}]"
+
+    def disjoint(a: dict | None, b: dict | None) -> bool:
+        return bool(a and b and (a["hi"] < b["lo"] or b["hi"] < a["lo"]))
 
     # How much of the consensus mass sits below 0.2 — the degeneracy check.
     low_mass = sum(
@@ -300,10 +315,41 @@ def _render_report(payload: dict) -> str:
         )
     lines += [
         "",
+        "### 95% bootstrap intervals",
+        "",
+        "Percentile bootstrap, 1000 resamples, seeded — so the intervals are reproducible and",
+        "a few points of difference are not read as settled.",
+        "",
+        "| signal | top-1 | ECE | Brier | AURC |",
+        "|---|---|---|---|---|",
+    ]
+    for key, s in sig.items():
+        ci = s.get("ci95")
+        lines.append(
+            f"| {key} | {with_ci(s['top1'], ci, 'top1')} | {with_ci(s['ece'], ci, 'ece')} | "
+            f"{with_ci(s['brier'], ci, 'brier')} | {with_ci(s['aurc'], ci, 'aurc')} |"
+        )
+    lines += [
+        "",
         "Lower is better for ECE, MCE, Brier and AURC. `sel. acc @K` is top-1 accuracy over the",
         "most confident K fraction — the operationally relevant number for a honeypot that can",
         "abstain on an `ambiguous` verdict.",
         "",
+    ]
+
+    poss_ci = poss.get("ci95", {}).get("ece")
+    cons_ci = cons.get("ci95", {}).get("ece")
+    if poss_ci and cons_ci:
+        disjoint = cons_ci["hi"] < poss_ci["lo"]
+        lines += [
+            f"The two granular aggregations' ECE intervals are "
+            f"**{'disjoint' if disjoint else 'overlapping'}**: consensus "
+            f"{cons.get('ece', 0):.3f} [{cons_ci['lo']:.3f}, {cons_ci['hi']:.3f}] against "
+            f"possibility {poss.get('ece', 0):.3f} [{poss_ci['lo']:.3f}, {poss_ci['hi']:.3f}].",
+            "",
+        ]
+
+    lines += [
         "## What this shows",
         "",
         "**1. The max-product possibility is not a probability.** The granular layer states a mean",
@@ -315,13 +361,18 @@ def _render_report(payload: dict) -> str:
         "",
         "**2. The aggregation choice matters more than anything else measured.** The same layer,",
         "over the same granules, produces a far better confidence when the neighbourhood is",
-        f"combined as a similarity-weighted consensus rather than a max-product possibility:",
+        "combined as a similarity-weighted consensus rather than a max-product possibility:",
         f"ECE {cons.get('ece', 0):.3f} vs {poss.get('ece', 0):.3f} "
         f"({ratio(poss.get('ece', 0), cons.get('ece', 0))} better), Brier "
-        f"{cons.get('brier', 0):.3f} vs {poss.get('brier', 0):.3f}, and it is *also* slightly",
-        f"better at top-1 ({cons.get('top1', 0):.3f} vs {poss.get('top1', 0):.3f}). Task 3.3 chose",
-        "max-product for ranking on the argument that averaging spreads the mass thin; that",
-        "argument holds for *ranking* but the consensus is the better *confidence*.",
+        f"{cons.get('brier', 0):.3f} vs {poss.get('brier', 0):.3f}. Both differences are "
+        "**statistically separated** — the 95% intervals are disjoint.",
+        "",
+        "Its top-1 is nominally higher as well "
+        f"({cons.get('top1', 0):.3f} vs {poss.get('top1', 0):.3f}), but those intervals "
+        "**overlap**, so this sample does not establish an accuracy difference. The claim here",
+        "is about calibration, not accuracy. Task 3.3 chose max-product for ranking on the",
+        "argument that averaging spreads the mass thin; that argument holds for *ranking* but",
+        "the consensus is the better *confidence*.",
         "",
         f"**3. The consensus confidence is informative, not degenerate.** {low_pct:.0f}% of the",
         "mass sits below 0.2, so part of the low ECE comes from proximity to the base rate — but",
@@ -330,19 +381,23 @@ def _render_report(payload: dict) -> str:
         f"{top_bin.get('accuracy', 0):.3f} at {top_bin.get('mean_confidence', 0):.3f}. The",
         "risk-coverage curve below is the non-degenerate evidence.",
         "",
-        "**4. Calibration and discrimination are different, and the arms trade them off.** The",
-        f"consensus is best calibrated but discriminates worse (AURC {cons.get('aurc', 0):.3f}); the",
-        f"semantic cosine discriminates better (AURC {sem.get('aurc', 0):.3f}) but is miscalibrated",
-        f"(ECE {sem.get('ece', 0):.3f}). The fusion is the best *ranker* "
+        "**4. The ranking differences are NOT established at this sample size.** The consensus",
+        f"is best calibrated but nominally discriminates worse (AURC {cons.get('aurc', 0):.3f});",
+        f"the semantic cosine nominally discriminates better (AURC {sem.get('aurc', 0):.3f}) but",
+        f"is miscalibrated (ECE {sem.get('ece', 0):.3f}). Those AURC intervals **overlap**, as do",
+        "the top-1 intervals, and so does the fusion's — it is nominally the best ranker "
         f"(top-1 {fus.get('top1', 0):.3f}, AURC {fus.get('aurc', 0):.3f}, "
-        f"sel@50% {fus.get('selective_accuracy_at_0.5', 0):.3f}) while inheriting the semantic",
-        "arm's miscalibration, because it fuses the *possibility* rather than the consensus.",
+        f"sel@50% {fus.get('selective_accuracy_at_0.5', 0):.3f}) but not separated from the rest.",
         "",
-        "**Actionable:** the live path currently fuses the *possibility* — the right choice for",
-        "ranking — and then reports its top membership as the confidence, which this study shows",
-        "is overconfident by roughly "
-        f"{poss.get('ece', 0):.2f}. Reporting the *consensus* as the confidence instead is a",
-        "small change worth testing; it is the only signal here that is usable as a probability.",
+        "That asymmetry is the point of the study. **Only the calibration differences are large",
+        "enough to survive the interval**, and calibration is exactly where the choice of",
+        "granular aggregation shows up. Ranking differences of a few points on 416 observations",
+        "should not be claimed.",
+        "",
+        "**Actionable:** the live path fuses the *possibility* — the right choice for ranking — and",
+        "now reports the fused *consensus* as the confidence, because this study shows the",
+        "possibility is overconfident by roughly "
+        f"{poss.get('ece', 0):.2f}. The consensus is the only signal here usable as a probability.",
         "",
         "## Reliability (granular possibility)",
         "",
