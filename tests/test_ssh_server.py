@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from gnsr.common.paths import PROCESSED_DIR  # noqa: E402
 from gnsr.honeypot.dashboard import EventHub  # noqa: E402
 from gnsr.honeypot.ssh_server import (  # noqa: E402
     ACCEPTED_SHELL_TERMINALS,
@@ -234,26 +235,27 @@ def _write_key_material(tmp_path: Path):
     return host_key_path, authorized_path, client_key
 
 
-def test_real_server_binds_and_accepts_the_authorized_key(tmp_path: Path) -> None:
-    """Regression: the transport must build real asyncssh server options.
+def test_real_server_accepts_a_shell_session_end_to_end(tmp_path: Path) -> None:
+    """Regression: exercise a real session, not merely the handshake.
 
-    Every other test in this module mocks asyncssh, so ``create_server`` was never
-    executed. It previously received an unsupported ``encoding_errors`` keyword
-    (asyncssh names that parameter ``errors``), which crashed the server on every
-    real start while the mocked suite stayed green.
+    asyncssh invokes ``auth_completed`` immediately after a successful login and a
+    range of other callbacks afterwards. A duck-typed server class lacking those
+    methods authenticated the user and then dropped the connection, so a
+    handshake-only test still passed while every real session died. This test also
+    pins that ``create_server`` accepts the arguments we pass it.
     """
     asyncssh = pytest.importorskip("asyncssh")
     host_key_path, authorized_path, client_key = _write_key_material(tmp_path)
     port = _free_loopback_port()
 
-    async def scenario() -> bool:
+    async def scenario() -> str:
         runtime = await start_server_async(
             bind_host="127.0.0.1",
             port=port,
             host_key_path=host_key_path,
             authorized_client_key_path=authorized_path,
-            processed_dir=tmp_path,
-            max_turns=1,
+            processed_dir=PROCESSED_DIR,
+            max_turns=2,
         )
         try:
             async with asyncssh.connect(
@@ -262,12 +264,30 @@ def test_real_server_binds_and_accepts_the_authorized_key(tmp_path: Path) -> Non
                 username="honeypot",
                 client_keys=[client_key],
                 known_hosts=None,
-            ):
-                return True
+            ) as connection:
+                process = await connection.create_process(term_type="xterm", encoding="utf-8")
+                await asyncio.sleep(0.3)
+                process.stdin.write("whoami\n")
+
+                collected = ""
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 20
+                while loop.time() < deadline and "[defender]" not in collected:
+                    try:
+                        chunk = await asyncio.wait_for(process.stdout.read(4096), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        continue
+                    if not chunk:
+                        break
+                    collected += chunk
+                process.close()
+                return collected
         finally:
             await runtime.close()
 
-    assert asyncio.run(scenario()) is True
+    output = asyncio.run(scenario())
+    assert "GN-SR isolated simulated honeypot" in output
+    assert "[defender] action=" in output
 
 
 def test_real_server_rejects_unauthorized_key_and_wrong_username(tmp_path: Path) -> None:
