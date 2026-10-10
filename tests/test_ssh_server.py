@@ -18,6 +18,7 @@ from gnsr.honeypot.ssh_server import (  # noqa: E402
     _interactive_process,
     _read_bounded_line,
     normalize_allowlist,
+    start_server_async,
     validate_bind,
 )
 
@@ -211,3 +212,99 @@ def test_interactive_handler_rejects_overlong_line_without_pipeline_call() -> No
     asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5))
     assert engine.commands == ["whoami"]
     assert "command exceeds 512 characters" in "".join(process.stdout.writes)
+
+
+def _free_loopback_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def _write_key_material(tmp_path: Path):
+    """Generate a host key plus one authorized client key via asyncssh itself."""
+    asyncssh = pytest.importorskip("asyncssh")
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    host_key_path = tmp_path / "host_key"
+    host_key_path.write_bytes(host_key.export_private_key())
+    authorized_path = tmp_path / "authorized_keys"
+    authorized_path.write_bytes(client_key.export_public_key())
+    return host_key_path, authorized_path, client_key
+
+
+def test_real_server_binds_and_accepts_the_authorized_key(tmp_path: Path) -> None:
+    """Regression: the transport must build real asyncssh server options.
+
+    Every other test in this module mocks asyncssh, so ``create_server`` was never
+    executed. It previously received an unsupported ``encoding_errors`` keyword
+    (asyncssh names that parameter ``errors``), which crashed the server on every
+    real start while the mocked suite stayed green.
+    """
+    asyncssh = pytest.importorskip("asyncssh")
+    host_key_path, authorized_path, client_key = _write_key_material(tmp_path)
+    port = _free_loopback_port()
+
+    async def scenario() -> bool:
+        runtime = await start_server_async(
+            bind_host="127.0.0.1",
+            port=port,
+            host_key_path=host_key_path,
+            authorized_client_key_path=authorized_path,
+            processed_dir=tmp_path,
+            max_turns=1,
+        )
+        try:
+            async with asyncssh.connect(
+                "127.0.0.1",
+                port=port,
+                username="honeypot",
+                client_keys=[client_key],
+                known_hosts=None,
+            ):
+                return True
+        finally:
+            await runtime.close()
+
+    assert asyncio.run(scenario()) is True
+
+
+def test_real_server_rejects_unauthorized_key_and_wrong_username(tmp_path: Path) -> None:
+    asyncssh = pytest.importorskip("asyncssh")
+    host_key_path, authorized_path, _ = _write_key_material(tmp_path)
+    stranger_key = asyncssh.generate_private_key("ssh-ed25519")
+    port = _free_loopback_port()
+
+    async def scenario() -> list[str]:
+        runtime = await start_server_async(
+            bind_host="127.0.0.1",
+            port=port,
+            host_key_path=host_key_path,
+            authorized_client_key_path=authorized_path,
+            processed_dir=tmp_path,
+            max_turns=1,
+        )
+        failures: list[str] = []
+        try:
+            for label, kwargs in (
+                ("unauthorized key", {"client_keys": [stranger_key]}),
+                ("wrong username", {"client_keys": [stranger_key]}),
+            ):
+                try:
+                    await asyncssh.connect(
+                        "127.0.0.1",
+                        port=port,
+                        username="honeypot" if label == "unauthorized key" else "root",
+                        known_hosts=None,
+                        **kwargs,
+                    )
+                except (asyncssh.Error, OSError):
+                    # The server drops disallowed peers by closing the connection,
+                    # so the client observes a disconnect rather than an auth failure.
+                    failures.append(label)
+        finally:
+            await runtime.close()
+        return failures
+
+    assert asyncio.run(scenario()) == ["unauthorized key", "wrong username"]
