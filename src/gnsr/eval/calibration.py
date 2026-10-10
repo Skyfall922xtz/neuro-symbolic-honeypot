@@ -28,7 +28,9 @@ and the arithmetic is auditable.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
+from typing import Callable
 
 
 @dataclass(frozen=True)
@@ -215,3 +217,86 @@ def summarize(
         "reliability": [b.as_dict() for b in bins],
         "risk_coverage": curve,
     }
+
+
+# ---------------------------------------------------------------------------
+# Bootstrap confidence intervals
+# ---------------------------------------------------------------------------
+# A single frozen split yields a point estimate, and a calibration study that reports only
+# point estimates invites the objection that a few points of difference are noise. Every
+# headline number is therefore paired with a percentile bootstrap interval.
+#
+# The generator is seeded, so the intervals are reproducible: these numbers are committed
+# as evidence and must not drift between runs.
+
+STATISTICS: dict[str, Callable[[list[float], list[float]], float]] = {
+    "top1": lambda conf, corr: (sum(corr) / len(corr)) if corr else 0.0,
+    "ece": lambda conf, corr: expected_calibration_error(
+        reliability_bins(conf, corr), len(conf)
+    ),
+    "brier": brier_score,
+    "aurc": lambda conf, corr: risk_coverage(conf, corr)[1],
+}
+
+
+def _quantile(sorted_values: list[float], q: float) -> float:
+    """Linear-interpolation quantile of an already-sorted list."""
+    if not sorted_values:
+        return 0.0
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    pos = q * (len(sorted_values) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_values) - 1)
+    frac = pos - lo
+    return sorted_values[lo] * (1 - frac) + sorted_values[hi] * frac
+
+
+def bootstrap_ci(
+    confidences: list[float],
+    correct: list[float],
+    statistic: Callable[[list[float], list[float]], float],
+    *,
+    n_resamples: int = 1000,
+    seed: int = 42,
+    level: float = 0.95,
+) -> tuple[float, float]:
+    """Percentile bootstrap interval for a paired statistic.
+
+    Resamples observations with replacement, which is the right unit here: the test
+    observations are independent records, and the interval answers "how much would this
+    number move on a different draw of the same size?".
+    """
+    if len(confidences) != len(correct):
+        raise ValueError("confidences and correct must have the same length")
+    n = len(confidences)
+    if n == 0:
+        return (0.0, 0.0)
+
+    rng = random.Random(seed)
+    draws: list[float] = []
+    for _ in range(n_resamples):
+        idx = [rng.randrange(n) for _ in range(n)]
+        draws.append(statistic([confidences[i] for i in idx], [correct[i] for i in idx]))
+    draws.sort()
+    tail = (1.0 - level) / 2.0
+    return (_quantile(draws, tail), _quantile(draws, 1.0 - tail))
+
+
+def summarize_with_ci(
+    confidences: list[float],
+    correct: list[float],
+    *,
+    n_bins: int = 10,
+    n_resamples: int = 1000,
+    seed: int = 42,
+) -> dict:
+    """`summarize` plus a 95% bootstrap interval for every headline statistic."""
+    out = summarize(confidences, correct, n_bins=n_bins)
+    intervals: dict[str, dict] = {}
+    for name, statistic in STATISTICS.items():
+        lo, hi = bootstrap_ci(confidences, correct, statistic,
+                              n_resamples=n_resamples, seed=seed)
+        intervals[name] = {"lo": round(lo, 4), "hi": round(hi, 4)}
+    out["ci95"] = intervals
+    return out
