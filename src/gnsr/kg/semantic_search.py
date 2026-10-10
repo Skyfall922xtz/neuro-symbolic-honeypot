@@ -20,13 +20,31 @@ import requests
 
 from ..common.paths import PROCESSED_DIR
 
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
 
 EMBEDDINGS_PATH = PROCESSED_DIR / "technique_embeddings.npz"
 IDS_PATH = PROCESSED_DIR / "technique_embedding_ids.json"
 
 _BATCH = 32
+
+_SESSION: requests.Session | None = None
+
+
+def _session() -> requests.Session:
+    """A reused connection pool, deliberately bypassing the environment.
+
+    Two measured costs are removed here. (1) A fresh ``requests.post`` per call
+    re-resolves and re-connects every time. (2) On Windows ``localhost`` resolves to
+    ``::1`` first while Ollama binds IPv4 only, so the default host cost **2130 ms per
+    call** against **69 ms** over ``127.0.0.1`` -- a 30x penalty paid on every query.
+    ``trust_env=False`` also keeps a system proxy from intercepting a loopback call.
+    """
+    global _SESSION
+    if _SESSION is None:
+        _SESSION = requests.Session()
+        _SESSION.trust_env = False
+    return _SESSION
 
 
 def embed_texts(
@@ -37,9 +55,10 @@ def embed_texts(
 ) -> np.ndarray:
     """Embed `texts` via Ollama, returning an L2-normalised (n, d) float32 array."""
     vectors: list[list[float]] = []
+    session = _session()
     for i in range(0, len(texts), batch_size):
         chunk = texts[i : i + batch_size]
-        resp = requests.post(
+        resp = session.post(
             f"{host}/api/embed",
             json={"model": model, "input": chunk},
             timeout=300,

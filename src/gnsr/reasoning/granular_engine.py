@@ -364,6 +364,65 @@ def verdict_from_scores(vector: dict, scored: list[tuple[Fraction, int]], ref: R
     )
 
 
+def verdict_from_memberships(
+    memberships: dict[str, Fraction],
+    *,
+    command: str = "",
+    vector: dict | None = None,
+    kg: KnowledgeGraphView | None = None,
+    matched_granules: list[dict] | None = None,
+    consensus: dict[str, Fraction] | None = None,
+    label: str | None = None,
+    certain: Fraction = DEFAULT_CERTAIN,
+) -> GranularVerdict:
+    """Build a verdict from an arbitrary membership function.
+
+    ``classify`` derives memberships from the granule partition. The live honeypot
+    path instead substitutes a score that has been **fused with the semantic arm**
+    and then **accumulated across the session** — neither of which is a granule
+    possibility. Everything downstream (the planner, the tactic mass, the ranking)
+    reads only this dataclass, so routing those scores back through one constructor
+    keeps a single verdict type across the pipeline instead of a parallel one.
+
+    ``label`` overrides the certain/ambiguous derivation. The live path supplies it
+    from the collapsed survivor set — a rough-set convergence test — rather than
+    from the fixed membership threshold, because a single command is genuinely
+    ambiguous and only a session can converge.
+    """
+    memberships = {t: mu for t, mu in memberships.items() if mu > 0}
+    if not memberships:
+        return GranularVerdict(
+            command=command, vector=vector or {}, memberships={}, verdict="unknown",
+            matched_granules=matched_granules or [],
+        )
+    if label is None:
+        label = ("certain" if any(mu >= certain for mu in memberships.values())
+                 else "ambiguous")
+
+    tactics: dict[str, Fraction] = defaultdict(Fraction)
+    if kg is not None:
+        for t, mu in memberships.items():
+            for tac in kg.tactics(t):
+                tactics[tac] += mu
+
+    origin: dict[str, int] = {}
+    for granule in matched_granules or []:
+        for t in granule.get("candidates", []):
+            origin.setdefault(t, int(granule.get("size", 0)))
+
+    return GranularVerdict(
+        command=command,
+        vector=vector or {},
+        memberships=memberships,
+        verdict=label,
+        consensus=consensus or {},
+        matched_granules=matched_granules or [],
+        tactics=dict(tactics),
+        cross_goal=label == "ambiguous" and len(tactics) > 1,
+        origin=origin,
+    )
+
+
 def classify(vector: dict, ref: ReferenceIndex, kg: KnowledgeGraphView | None = None,
              top_k: int = DEFAULT_TOP_K,
              sim_floor: Fraction = DEFAULT_SIM_FLOOR,
