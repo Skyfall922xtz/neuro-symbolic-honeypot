@@ -37,6 +37,11 @@ DEFAULT_BASE_URL = os.getenv("LLAMA_SERVER_URL", "http://127.0.0.1:8080")
 DEFAULT_MAX_TOKENS = 16384          # do NOT lower this; see model quirk above
 DEFAULT_TIMEOUT = 300
 
+# Ollama serves an OpenAI-compatible endpoint on its own port, so the live honeypot can
+# use a small chat model without a llama-server process.
+DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
+DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_CHAT_MODEL", "llama3.2:latest")
+
 
 def _as_float(value) -> float:
     """Coerce a membership value to float.
@@ -367,14 +372,64 @@ def get_reasoner(prefer: str = "auto") -> Reasoner:
     """Return the best available reasoner WITHOUT starting anything.
 
     prefer="stub" -> always the stub; "llm" -> the server client (may be unavailable);
-    "auto" -> the server if it is already listening, else the stub.
+    "ollama" -> the Ollama-served small chat model; "auto" -> the llama-server if it is
+    already listening, else the stub.
     """
     if prefer == "stub":
         return StubReasoner()
+    if prefer == "ollama":
+        return OllamaReasoner()
     llm = LlamaServerReasoner()
     if prefer == "llm":
         return llm
     return llm if llm.is_available() else StubReasoner()
+
+
+class OllamaReasoner(LlamaServerReasoner):
+    """Ranking via an Ollama-served chat model on its OpenAI-compatible endpoint.
+
+    WHY THIS AND NOT THE 27B
+    ------------------------
+    The offline arm runs Ternary-Bonsai-2-27B at ~4 tok/s, measured at **432 s for one
+    ranking call** (Task 3.2). That is a batch component, not an interactive one, which is
+    why the live honeypot path omitted the SLM entirely and was therefore symbolic-only.
+
+    The identical prompt against ``llama3.2:latest`` on the same machine measured **5.5 s
+    on the first (cold) call and 0.74 s warm** -- the difference between a component that
+    can sit in a live loop and one that cannot.
+
+    This is explicitly NOT a claim that the small model ranks better. Task 4.3 measured
+    the online SLM arm at 10.6% top-1 against 11.1% for the granular layer alone, i.e. no
+    improvement. It is wired in as an optional, measured component for that reason, and
+    the live path reports per turn whether it was used.
+    """
+
+    name = "ollama"
+
+    def __init__(self, model: str = DEFAULT_OLLAMA_MODEL,
+                 base_url: str = DEFAULT_OLLAMA_URL, **kwargs) -> None:
+        kwargs.setdefault("max_tokens", 512)
+        kwargs.setdefault("temperature", 0.0)
+        kwargs.setdefault("reasoning_effort", None)
+        kwargs.setdefault("timeout", 60)
+        extra = dict(kwargs.pop("extra_body", None) or {})
+        # Ollama's OpenAI endpoint selects the model per request, unlike llama-server.
+        extra.setdefault("model", model)
+        extra.setdefault("stream", False)
+        super().__init__(base_url=base_url, extra_body=extra, **kwargs)
+        self.model = model
+
+    def is_available(self) -> bool:
+        try:
+            r = requests.get(f"{self.base_url}/api/tags", timeout=5)
+            if r.status_code >= 500:
+                return False
+            models = {m.get("name", "") for m in r.json().get("models", [])}
+        except (requests.RequestException, ValueError):
+            return False
+        # Accept a bare name against a tagged one ("llama3.2" vs "llama3.2:latest").
+        return any(m == self.model or m.split(":")[0] == self.model.split(":")[0]
+                   for m in models)
 
 
 # ---------------------------------------------------------------------------

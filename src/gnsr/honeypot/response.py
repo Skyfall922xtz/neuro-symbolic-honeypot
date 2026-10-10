@@ -114,6 +114,19 @@ ACTIONS_BY_KEY: dict[str, DeceptionAction] = {a.key: a for a in ACTIONS}
 # exploit-mode fallback when the confirmed technique has no usable family profile
 _DEFAULT_EXPLOIT = "expose_system_inventory"
 
+# `binary_family` distinguishes "shell" from "execution", but the action catalogue has a
+# single surface for both -- `expose_shell` elicits "execution". Without this alias a
+# `bash -c ...` observation matches no action, so coherence silently fails and the
+# planner falls through to the default. Aliasing keeps the shell surface reachable.
+FAMILY_ALIASES = {"shell": "execution", "script_construct": "execution"}
+
+
+def action_family(family: str | None) -> str | None:
+    """Map an observed behavioural family onto the action catalogue's vocabulary."""
+    if family is None:
+        return None
+    return FAMILY_ALIASES.get(family, family)
+
 
 # ---------------------------------------------------------------------------
 # Family profiles (from the labelled corpus)
@@ -318,22 +331,51 @@ class PolicyPlanner:
 
         if mode == "explore":
             best = scored[0]
-            if best.information_gain < self.min_gain:
-                # no action would teach us anything: buy time instead of guessing
-                stall = next(s for s in scored if s.action.key == "stall")
-                chosen = stall
-                why = (f"No action is expected to reduce the candidate set "
-                       f"(best EIG {best.information_gain:.3f} < {self.min_gain}); "
-                       f"stalling to elicit more evidence before committing.")
-            else:
+            if best.information_gain >= self.min_gain:
                 chosen = best
                 why = (f"Uncertain ({verdict.verdict}); chose the action with the highest "
                        f"expected information gain ({best.information_gain:.3f} bits) to "
                        f"separate {len(verdict.upper)} surviving candidates.")
+            else:
+                # Nothing is expected to sharpen the candidate set. Previously this fell
+                # back to `stall`, which is the one action that is INCOHERENT by the Task
+                # 4.4 suspicion model -- it elicits no family, so the attacker reads it as
+                # a tell and suspicion rises. Serving instead the deception that matches
+                # the behaviour already observed keeps the illusion intact and may draw a
+                # more diagnostic follow-up. `stall` survives only as a last resort, for a
+                # command whose family no action can serve.
+                observed_family = action_family((verdict.vector or {}).get("binary_family"))
+                coherent = next(
+                    (s for s in scored if s.action.elicits_family == observed_family), None
+                )
+                if coherent is not None:
+                    chosen = coherent
+                    why = (f"No action is expected to reduce the candidate set (best EIG "
+                           f"{best.information_gain:.3f} < {self.min_gain}); serving the "
+                           f"deception coherent with the observed behaviour "
+                           f"({observed_family}) preserves the illusion and may elicit a "
+                           f"more diagnostic follow-up.")
+                else:
+                    chosen = next(s for s in scored if s.action.key == "stall")
+                    why = (f"No action is expected to reduce the candidate set "
+                           f"(best EIG {best.information_gain:.3f} < {self.min_gain}) and no "
+                           f"deception matches the observed behaviour; stalling instead of "
+                           f"guessing.")
         else:
             top = verdict.top[0] if verdict.top else None
             fam = self.profiles.dominant_family(top) if top else None
             pick = next((s for s in scored if s.action.elicits_family == fam), None)
+            if pick is None:
+                # The confirmed technique's corpus family may not be one the catalogue
+                # can serve (T1059.004's dominant family is "shell", and no action elicits
+                # it). Fall back to the behaviour actually observed before giving up, so
+                # exploit mode still answers coherently instead of defaulting blindly.
+                pick = next(
+                    (s for s in scored
+                     if s.action.elicits_family
+                     == action_family((verdict.vector or {}).get("binary_family"))),
+                    None,
+                )
             if pick is None:
                 pick = next(s for s in scored if s.action.key == _DEFAULT_EXPLOIT)
             chosen = pick

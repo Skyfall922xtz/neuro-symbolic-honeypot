@@ -22,6 +22,11 @@ from gnsr.honeypot.dashboard import (  # noqa: E402
     start_dashboard_server,
 )
 from gnsr.honeypot.ssh_server import DEFAULT_BIND_HOST, DEFAULT_PORT, start_server_async  # noqa: E402
+from gnsr.reasoning.reasoner import (  # noqa: E402
+    CachedReasoner,
+    DEFAULT_OLLAMA_MODEL,
+    OllamaReasoner,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -43,8 +48,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allow-private-bind", action="store_true",
                         help="explicitly allow an RFC1918 SSH bind")
     parser.add_argument("--max-turns", type=int, default=40)
+    parser.add_argument("--slm", action="store_true",
+                        help="add the small chat model as a ranking arm (opt-in; needs Ollama)")
+    parser.add_argument("--slm-model", default=DEFAULT_OLLAMA_MODEL,
+                        help=f"Ollama chat model for --slm (default: {DEFAULT_OLLAMA_MODEL})")
     parser.add_argument("--verbose", action="store_true")
     return parser
+
+
+def build_reasoner(args: argparse.Namespace):
+    """Construct the optional SLM arm. Returns None when it is unavailable.
+
+    Memoised in memory: a repeated command never re-queries the model, which matters at
+    ~0.7 s warm per call. If Ollama is not running the demo continues without it.
+    """
+    if not args.slm:
+        return None
+    reasoner = CachedReasoner(OllamaReasoner(model=args.slm_model), path=None)
+    if not reasoner.is_available():
+        print(f"SLM requested but {args.slm_model} is not available on Ollama; "
+              "continuing with granular + semantic + KG.")
+        return None
+    print(f"SLM ranking arm enabled: {args.slm_model}")
+    return reasoner
 
 
 async def serve(args: argparse.Namespace) -> None:
@@ -56,6 +82,7 @@ async def serve(args: argparse.Namespace) -> None:
     )
     hub.set_transport_status("starting")
     hub.publish("service_status", {"status": "starting", "service": "ssh"})
+    reasoner = build_reasoner(args)
     try:
         ssh = await start_server_async(
             bind_host=args.ssh_host,
@@ -67,6 +94,7 @@ async def serve(args: argparse.Namespace) -> None:
             processed_dir=PROCESSED_DIR,
             max_turns=args.max_turns,
             event_hub=hub,
+            slm_reasoner=reasoner,
         )
     except Exception:
         hub.set_transport_status("error")
@@ -82,6 +110,8 @@ async def serve(args: argparse.Namespace) -> None:
     dashboard_url = f"http://{dashboard.host}:{dashboard.port}/"
     print(f"Operator dashboard: {dashboard_url}")
     print(f"Synthetic SSH honeypot: {ssh.bind_host}:{ssh.port}")
+    print("Arms: rough/fuzzy granular + semantic embeddings + ATT&CK KG"
+          + (f" + SLM ({args.slm_model})" if reasoner is not None else " (SLM offline)"))
     print("SSH accepts only the configured public key, username 'honeypot', and interactive PTY shells.")
     print("Dashboard is read-only and loopback-only. Submitted commands are never executed on this host.")
     print("Press Ctrl+C to stop both services.")
