@@ -346,10 +346,13 @@ class PolicyPlanner:
     name = "policy"
 
     def __init__(self, profiles: FamilyProfiles, kg: KnowledgeGraphView | None = None,
-                 min_gain: float = 0.05) -> None:
+                 min_gain: float = 0.05, coherence: str = "family") -> None:
+        if coherence not in {"family", "tactic"}:
+            raise ValueError("coherence must be 'family' or 'tactic'")
         self.profiles = profiles
         self.kg = kg
         self.min_gain = min_gain
+        self.coherence = coherence
 
     def plan(self, verdict: GranularVerdict,
              session_features: dict | None = None,
@@ -371,7 +374,18 @@ class PolicyPlanner:
         scored_all = score_actions(verdict, self.profiles, mode)
         observed_family = action_family((reference.vector or {}).get("binary_family"))
         goal = self._goal_family(reference)
-        preferred = {f for f in (observed_family, goal) if f}
+        if self.coherence == "tactic":
+            # GOAL-ONLY constraint. The controller must serve the objective it INFERRED from
+            # its classifier output, not the behaviour it can read straight off the raw
+            # command. This is the difference between a task that measures inference and one
+            # that measures a lookup: `binary_family` is a pure function of the command text,
+            # so constraining on it lets any controller saturate the coherence metric without
+            # classifying anything.
+            preferred = {goal} if goal else set()
+        else:
+            # The live path's rule: a surface is coherent if it is plausible for either the
+            # observed behaviour or the inferred goal.
+            preferred = {f for f in (observed_family, goal) if f}
         eligible = [s for s in scored_all if s.action.elicits_family in preferred]
         # COHERENCE IS A CONSTRAINT; information gain is the OBJECTIVE. Ranking every action
         # and hoping the top scorer happened to be coherent produced incoherent replies

@@ -49,7 +49,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from ..honeypot.response import ACTIONS_BY_KEY, PolicyPlanner
+from ..honeypot.response import ACTIONS_BY_KEY, PolicyPlanner, goal_family
 from ..reasoning.granular_engine import classify
 
 # --- attacker dynamics (the gate sanity-checks that the arms separate) ---
@@ -94,6 +94,7 @@ class ClosedLoopResult:
     session_id: str
     technique_id: str
     controller: str
+    coherence: str = "family"
     turns: list[Turn] = field(default_factory=list)
     abandoned: bool = False
     completed: bool = False
@@ -223,6 +224,9 @@ class HoneypotController(ABC):
     """Classifies every observation, then chooses an action. Only the choice varies."""
 
     name: str = "controller"
+    # "family" scores coherence against the observable behavioural family; "tactic" scores it
+    # against the objective the controller had to INFER. See `run_session`.
+    coherence: str = "family"
 
     def __init__(self, profiles=None, kg=None, ref=None) -> None:
         self.profiles = profiles
@@ -238,13 +242,14 @@ class HoneypotController(ABC):
             self.ref = ReferenceIndex.build(train_rows, CONDITION_ATTRS, "technique_id")
 
     @abstractmethod
-    def choose_action(self, verdict, row: dict) -> tuple[str, str]:
-        """Return (action_key, mode) for a verdict. `row` is available for oracles."""
+    def choose_action(self, verdict, row: dict,
+                      truth: dict | None = None) -> tuple[str, str]:
+        """Return (action_key, mode). `truth` is ground truth and is only for oracles."""
 
-    def respond(self, row: dict, command: str,
-                state: SessionState | None = None) -> ControllerResponse:
+    def respond(self, row: dict, command: str, state: SessionState | None = None,
+                truth: dict | None = None) -> ControllerResponse:
         v = classify(row, self.ref, self.kg)
-        action, mode = self.choose_action(v, row)
+        action, mode = self.choose_action(v, row, truth)
         state = state if state is not None else SessionState()
         uncertainty = state.update(set(v.upper), v.memberships)
         return ControllerResponse(
@@ -263,7 +268,7 @@ class StaticController(HoneypotController):
         self.action_key = action_key
         self.name = f"static ({action_key})"
 
-    def choose_action(self, verdict, row):
+    def choose_action(self, verdict, row, truth=None):
         return self.action_key, "static"
 
 
@@ -276,7 +281,7 @@ class FixedStallController(HoneypotController):
 
     name = "fixed stall"
 
-    def choose_action(self, verdict, row):
+    def choose_action(self, verdict, row, truth=None):
         return "stall", "fixed"
 
 
@@ -285,7 +290,9 @@ class GranularController(HoneypotController):
 
     name = "granular adaptive"
 
-    def choose_action(self, verdict, row):
+    def choose_action(self, verdict, row, truth=None):
+        # `truth` is deliberately ignored: the controller only ever sees its own classifier
+        # output, which is what makes the tactic-coherence mode a real inference task.
         policy = self.planner.plan(verdict)
         return policy.action.key, policy.mode
 
@@ -296,6 +303,12 @@ class OracleController(HoneypotController):
     Not a real system — it is handed the ground truth. It exists so the granular controller
     can be placed between the fixed baselines and the ceiling instead of being judged in a
     vacuum.
+
+    In `tactic` coherence the ground truth it receives is the family implied by the TRUE
+    technique's ATT&CK tactic. That is the whole point: the honeypot can read the command's
+    behavioural family directly, so a family-level oracle is not a ceiling — it is the same
+    computation the honeypot can perform. A tactic-level oracle is only reachable by
+    classifying the technique correctly.
     """
 
     name = "oracle (upper bound)"
@@ -306,9 +319,13 @@ class OracleController(HoneypotController):
             a.elicits_family: a.key for a in ACTIONS_BY_KEY.values() if a.elicits_family
         }
 
-    def choose_action(self, verdict, row):
-        return self._family_to_action.get(row.get("binary_family"),
-                                          "expose_system_inventory"), "oracle"
+    def choose_action(self, verdict, row, truth=None):
+        truth = truth or {}
+        if self.coherence == "tactic":
+            key = truth.get("goal_family")
+        else:
+            key = truth.get("family") or row.get("binary_family")
+        return self._family_to_action.get(key, "expose_system_inventory"), "oracle"
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +341,18 @@ def _entropy(memberships: dict[str, Fraction]) -> float:
     return -sum(p * math.log2(p) for p in probs if p > 0)
 
 
+def _goal_family_of(kg, technique_id: str | None) -> str | None:
+    """The action family implied by a technique's ATT&CK tactic."""
+    if kg is None or not technique_id:
+        return None
+    tactics = kg.tactics(technique_id)
+    if not tactics:
+        return None
+    return goal_family(sorted(tactics)[0])
+
+
 def run_session(session, controller: HoneypotController, *,
+                coherence: str = "family",
                 threshold: float = DEFAULT_THRESHOLD,
                 rise: float = DEFAULT_RISE,
                 fall: float = DEFAULT_FALL,
@@ -340,10 +368,16 @@ def run_session(session, controller: HoneypotController, *,
     """
     result = ClosedLoopResult(session_id=session.session_id,
                               technique_id=session.technique_id,
-                              controller=controller.name)
+                              controller=controller.name,
+                              coherence=coherence)
     repertoire = session.observations
     if not repertoire:
         return result
+
+    # Under tactic coherence the expected surface is the one serving the TRUE technique's
+    # objective — which the honeypot can only reach by classifying correctly.
+    true_goal = _goal_family_of(controller.kg, session.technique_id) \
+        if coherence == "tactic" else None
 
     suspicion = 0.0
     previous_action: str | None = None
@@ -352,11 +386,13 @@ def run_session(session, controller: HoneypotController, *,
 
     for i in range(max_turns):
         obs = repertoire[i % len(repertoire)]
-        resp = controller.respond(obs.row, obs.command, state)
+        truth = {"family": obs.row.get("binary_family"), "goal_family": true_goal}
+        resp = controller.respond(obs.row, obs.command, state, truth=truth)
         action = ACTIONS_BY_KEY.get(resp.action)
         true_family = obs.row.get("binary_family")
+        expected = true_goal if coherence == "tactic" else true_family
         coherent = bool(action is not None and action.elicits_family is not None
-                        and action.elicits_family == true_family)
+                        and expected is not None and action.elicits_family == expected)
 
         # update suspicion BEFORE recording, so the recorded value is post-decision
         suspicion += -fall if coherent else rise
@@ -389,20 +425,26 @@ def run_session(session, controller: HoneypotController, *,
 
 
 def run_closed_loop(sessions, controller: HoneypotController, train_rows: list[dict],
-                    **kwargs) -> dict:
+                    coherence: str = "family", **kwargs) -> dict:
     """Run one controller over every session and aggregate the loop's metrics."""
+    if coherence not in {"family", "tactic"}:
+        raise ValueError("coherence must be 'family' or 'tactic'")
     controller.prepare(train_rows)
-    results = [run_session(s, controller, **kwargs) for s in sessions]
+    controller.coherence = coherence
+    if controller.planner is not None:
+        controller.planner.coherence = coherence
+    results = [run_session(s, controller, coherence=coherence, **kwargs) for s in sessions]
 
     n = len(results)
     if not n:
-        return {"controller": controller.name, "sessions": 0}
+        return {"controller": controller.name, "sessions": 0, "coherence": coherence}
 
     def mean(xs):
         return sum(xs) / len(xs) if xs else 0.0
 
     return {
         "controller": controller.name,
+        "coherence": coherence,
         "sessions": n,
         "mean_dwell_turns": mean([r.dwell_turns for r in results]),
         "completion_rate": mean([1.0 if r.completed else 0.0 for r in results]),

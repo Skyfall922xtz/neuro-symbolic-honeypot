@@ -48,6 +48,9 @@ def main() -> int:
         return _emit(checks)
     data = json.loads(OUT.read_text(encoding="utf-8"))
     ctrls = data.get("controllers", {})
+    tactic = data.get("controllers_tactic", {})
+
+    add(bool(tactic), "tactic-coherence results recorded", f"{len(tactic)} arms")
 
     # --- every arm present ---------------------------------------------------
     for label in ("static", "fixed stall", "granular adaptive", "oracle"):
@@ -82,9 +85,44 @@ def main() -> int:
             "adaptive outlasts the degenerate always-stall policy",
             f"{adapt['mean_dwell_turns']:.2f} vs {ctrls[stall_key]['mean_dwell_turns']:.2f}")
     if oracle:
-        add(oracle["mean_dwell_turns"] > adapt["mean_dwell_turns"],
-            "the oracle ceiling is above the adaptive arm (the gap is classification error)",
-            f"{oracle['mean_dwell_turns']:.2f} vs {adapt['mean_dwell_turns']:.2f}")
+        # Under FAMILY coherence the oracle is not a ceiling: it is handed the same
+        # observable field the honeypot reads, and the catalogue has one action per family,
+        # so the two compute the same thing. Assert that circularity rather than dressing it
+        # up as a result.
+        gap = oracle["mean_dwell_turns"] - adapt["mean_dwell_turns"]
+        add(abs(gap) < 0.25,
+            "family coherence is CIRCULAR: oracle and adaptive are within noise",
+            f"gap {gap:+.2f} turns ({oracle['mean_dwell_turns']:.2f} vs "
+            f"{adapt['mean_dwell_turns']:.2f})")
+
+    # --- the meaningful criterion: coherence must be INFERRED -----------------
+    if tactic:
+        t_static = next((v for k, v in tactic.items() if k.startswith("static")), None)
+        t_adapt = tactic.get("granular adaptive")
+        t_oracle = next((v for k, v in tactic.items() if k.startswith("oracle")), None)
+        t_stall = next((v for k, v in tactic.items() if k.startswith("fixed stall")), None)
+
+        if t_adapt and t_static:
+            add(t_adapt["mean_dwell_turns"] > t_static["mean_dwell_turns"],
+                "TACTIC: adaptive still outlasts the static honeypot",
+                f"{t_adapt['mean_dwell_turns']:.2f} vs {t_static['mean_dwell_turns']:.2f}")
+        if t_adapt and t_stall:
+            add(t_adapt["mean_dwell_turns"] > t_stall["mean_dwell_turns"],
+                "TACTIC: adaptive outlasts the always-stall policy",
+                f"{t_adapt['mean_dwell_turns']:.2f} vs {t_stall['mean_dwell_turns']:.2f}")
+        if t_adapt and t_oracle:
+            gap = t_oracle["mean_dwell_turns"] - t_adapt["mean_dwell_turns"]
+            reach = t_adapt["mean_dwell_turns"] / t_oracle["mean_dwell_turns"]
+            add(gap > 1.0,
+                "TACTIC: the oracle is a REAL ceiling with headroom",
+                f"gap {gap:+.2f} turns ({t_oracle['mean_dwell_turns']:.2f} vs "
+                f"{t_adapt['mean_dwell_turns']:.2f}); adaptive reaches {reach:.0%}")
+            add(t_oracle["coherence_rate"] > 0.9,
+                "TACTIC: an oracle that knows the objective is near-perfectly coherent",
+                f"{t_oracle['coherence_rate']:.1%}")
+            add(t_adapt["coherence_rate"] < t_oracle["coherence_rate"] - 0.2,
+                "TACTIC: the adaptive arm's coherence is limited by classification error",
+                f"{t_adapt['coherence_rate']:.1%} vs {t_oracle['coherence_rate']:.1%}")
 
     # --- robustness: the ordering must survive the whole sweep --------------
     sens = data.get("sensitivity", {})
@@ -98,6 +136,17 @@ def main() -> int:
         f"{len(sens) - len(failures)}/{len(sens)}" + (f"; failed: {failures}" if failures else ""))
     off = [s for s in sens if s.startswith("repeat=0.0")]
     add(bool(off), "sweep includes repeat=0.0 (the penalty switched off)", f"{len(off)} settings")
+
+    tsens = data.get("sensitivity_tactic", {})
+    add(bool(tsens), "tactic-coherence sensitivity sweep recorded", f"{len(tsens)} settings")
+    tfail = []
+    for setting, row in tsens.items():
+        sk = next((k for k in row if k.startswith("static")), None)
+        if sk and row.get("granular adaptive", 0) <= row[sk]:
+            tfail.append(setting)
+    add(not tfail, "TACTIC: adaptive beats static in every sensitivity setting",
+        f"{len(tsens) - len(tfail)}/{len(tsens)}"
+        + (f"; failed: {tfail}" if tfail else ""))
 
     # --- determinism ---------------------------------------------------------
     with DATASET.open(encoding="utf-8") as fh:
@@ -131,7 +180,10 @@ def main() -> int:
     add("coherence" in low, "report documents the suspicion mechanism")
     add("sensitivity" in low or "robustness" in low, "report carries the robustness sweep")
     add("oracle" in low, "report places the result against the oracle ceiling")
-    add("same classifier" in low, "report states that only the response policy varies")
+    add("circular" in low, "report labels the family-coherence mode as circular")
+    add("infer" in low, "report explains that tactic coherence requires inference")
+    add("same classifier" in low or "same classifier and differs only" in low,
+        "report states that only the response policy varies")
 
     return _emit(checks)
 

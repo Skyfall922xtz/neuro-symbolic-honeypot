@@ -231,6 +231,28 @@ def test_action_family_aliases_shell_onto_execution() -> None:
     assert action_family(None) is None
 
 
+def test_tactic_coherence_ignores_the_observable_family(discriminating) -> None:
+    """Under tactic coherence the constraint comes from the INFERRED goal only.
+
+    `binary_family` is a pure function of the command text, so a controller could satisfy a
+    family-level constraint without classifying anything. Tactic mode removes that shortcut:
+    with no KG available there is no inferred goal, so no surface is eligible.
+    """
+    verdict = _verdict({"T1": 0.5, "T2": 0.5})
+    verdict.vector = {"binary_family": "network_transfer"}
+
+    family = PolicyPlanner(discriminating, coherence="family").plan(verdict)
+    assert family.action.elicits_family == "network_transfer"
+
+    tactic = PolicyPlanner(discriminating, coherence="tactic").plan(verdict)
+    assert tactic.action.key == "stall"
+
+
+def test_planner_rejects_an_unknown_coherence_mode(discriminating) -> None:
+    with pytest.raises(ValueError, match="coherence"):
+        PolicyPlanner(discriminating, coherence="nonsense")
+
+
 def test_planner_reports_uncertainty_and_alternatives(discriminating) -> None:
     p = PolicyPlanner(discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
     assert p.uncertainty["verdict"] == "ambiguous"

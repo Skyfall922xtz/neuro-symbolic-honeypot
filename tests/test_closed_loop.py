@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -51,10 +52,10 @@ class _Always(HoneypotController):
     def prepare(self, train_rows):
         return None
 
-    def choose_action(self, verdict, row):
+    def choose_action(self, verdict, row, truth=None):
         return self.action, "test"
 
-    def respond(self, row, command, state=None) -> ControllerResponse:
+    def respond(self, row, command, state=None, truth=None) -> ControllerResponse:
         return ControllerResponse(action=self.action, mode="test", verdict="ambiguous",
                                   confidence=0.5, n_candidates=3,
                                   uncertainty=self.uncertainty, top="T1059")
@@ -63,6 +64,66 @@ class _Always(HoneypotController):
 # ---------------------------------------------------------------------------
 # entropy
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# coherence criteria
+# ---------------------------------------------------------------------------
+class _TacticAware(HoneypotController):
+    """Fixed action, with a minimal KG so tactic coherence can resolve a technique."""
+
+    name = "tactic-aware"
+
+    def __init__(self, action: str, tactics: dict) -> None:
+        super().__init__()
+        self.action = action
+        self.kg = SimpleNamespace(tactics=lambda t: set(tactics.get(t, ())))
+
+    def prepare(self, train_rows):
+        return None
+
+    def choose_action(self, verdict, row, truth=None):
+        return self.action, "test"
+
+    def respond(self, row, command, state=None, truth=None) -> ControllerResponse:
+        return ControllerResponse(action=self.action, mode="test", verdict="ambiguous",
+                                  confidence=0.5, n_candidates=1, uncertainty=0.0, top=None)
+
+
+def test_tactic_coherence_scores_against_the_true_objective() -> None:
+    """Coherence must be INFERRED, not read off the command.
+
+    The observation's `binary_family` is "discovery", which `expose_system_inventory`
+    matches — so under family coherence the same action scores as coherent. The session's
+    true technique is T1059, whose tactic is execution, so under tactic coherence that
+    action serves the wrong objective and is incoherent.
+    """
+    tactics = {"T1059": {"execution"}}
+    sessions = [_session("discovery", n=1, tech="T1059")]
+
+    family = run_closed_loop(sessions, _TacticAware("expose_system_inventory", tactics), [],
+                             coherence="family")
+    tactic = run_closed_loop(sessions, _TacticAware("expose_system_inventory", tactics), [],
+                             coherence="tactic")
+
+    assert family["coherence"] == "family"
+    assert family["coherence_rate"] == 1.0        # matches the observable family
+    assert tactic["coherence"] == "tactic"
+    assert tactic["coherence_rate"] == 0.0        # does not serve the true objective
+
+
+def test_tactic_coherence_rewards_a_correct_objective() -> None:
+    """The oracle's action serves the true tactic, so it scores coherent."""
+    sessions = [_session("discovery", n=1, tech="T1059")]
+    ctrl = _TacticAware("expose_shell", {"T1059": {"execution"}})   # shell -> execution
+    res = run_closed_loop(sessions, ctrl, [], coherence="tactic")
+    assert res["coherence_rate"] == 1.0
+
+
+def test_an_unknown_coherence_mode_is_rejected() -> None:
+    import pytest
+    with pytest.raises(ValueError, match="coherence"):
+        run_closed_loop([], _TacticAware("stall", {}), [], coherence="nonsense")
+
+
 def test_entropy_of_a_single_candidate_is_zero() -> None:
     assert _entropy({"T1": Fraction(1)}) == 0.0
 
@@ -243,7 +304,7 @@ def test_state_is_per_session_not_shared() -> None:
     class _Fixed(HoneypotController):
         name = "fixed"
 
-        def choose_action(self, verdict, row):
+        def choose_action(self, verdict, row, truth=None):
             return "stall", "test"
 
     rows = [_row("discovery") for _ in range(4)]
