@@ -149,6 +149,18 @@ class _PublicKeyOnlyServer:
     def kbdint_auth_supported(self) -> bool:
         return False
 
+    # asyncssh probes every registered auth method while negotiating. A method left
+    # unimplemented raises AttributeError mid-handshake and drops the connection, so
+    # each unsupported mechanism has to answer False explicitly.
+    def host_based_auth_supported(self) -> bool:
+        return False
+
+    def gss_kex_auth_supported(self) -> bool:
+        return False
+
+    def gss_mic_auth_supported(self) -> bool:
+        return False
+
     def session_requested(self):
         return True
 
@@ -397,6 +409,6 @@ async def start_server_async(
         allow_scp=False,
         agent_forwarding=False,
         x11_forwarding=False,
-        encoding_errors="replace",
+        errors="replace",
     )
     return ServerRuntime(server=server, bind_host=bind_host, port=port)
