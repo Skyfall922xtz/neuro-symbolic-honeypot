@@ -911,6 +911,7 @@
   "closed_loop": {
     "fixed stall": {
       "abandon_rate": 1.0,
+      "coherence": "family",
       "coherence_rate": 0.0,
       "completion_rate": 0.0,
       "contradiction_rate": 0.007905138339920948,
@@ -926,6 +927,7 @@
     },
     "granular adaptive": {
       "abandon_rate": 0.5849802371541502,
+      "coherence": "family",
       "coherence_rate": 0.46542443064182193,
       "completion_rate": 0.4150197628458498,
       "contradiction_rate": 0.019762845849802372,
@@ -941,6 +943,7 @@
     },
     "oracle (upper bound)": {
       "abandon_rate": 0.5770750988142292,
+      "coherence": "family",
       "coherence_rate": 0.47444946357989837,
       "completion_rate": 0.42292490118577075,
       "contradiction_rate": 0.019762845849802372,
@@ -956,6 +959,7 @@
     },
     "static (expose_system_inventory)": {
       "abandon_rate": 0.9802371541501976,
+      "coherence": "family",
       "coherence_rate": 0.031916996047430826,
       "completion_rate": 0.019762845849802372,
       "contradiction_rate": 0.011857707509881422,

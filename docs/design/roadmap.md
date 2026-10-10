@@ -264,6 +264,23 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       (top-1 0.243, AURC 0.635, sel@50% 0.322) while inheriting the semantic arm's
       miscalibration (ECE 0.352), because it fuses the possibility rather than the consensus.
       **Open follow-up:** report the consensus as the live path's confidence.
+- [x] **4.8** **Task 4.4 coherence redesign** *(2026-10-11)* — `src/gnsr/eval/closed_loop.py`,
+      `src/gnsr/honeypot/response.py`, `scripts/42_run_closed_loop.py`,
+      `scripts/43_verify_task_4_4.py` *(gate 38/38)*. Task 4.6 found the oracle was handed
+      `row["binary_family"]` — the same observable field the honeypot reads — so the
+      "ceiling" was the same computation, not an upper bound. Two coherence criteria are now
+      run and reported side by side:
+      **`family`** (the old one, labelled circular — the response must match the attacker's
+      observable behavioural family) and **`tactic`** (the response must match the family
+      implied by the **true technique's** ATT&CK tactic, so the controller has to serve the
+      objective it *inferred*). Under family coherence the oracle and adaptive arms are
+      within noise (5.58 vs 5.57 — the circularity, now asserted by the gate). Under tactic
+      coherence the oracle becomes a **real ceiling at 7.84 turns against the adaptive
+      controller's 4.52** — a **+3.32-turn gap** that is attributable to classification
+      error, with the adaptive arm reaching **58%** of it and still beating static
+      (4.52 vs 3.67) and stall (3.00) in all 12 sensitivity settings. This is the mode in
+      which the harness measures what it always claimed to: classification accuracy made
+      causal.
 
 ## Cut-lines (decided now, not in a panic later)
 
@@ -302,6 +319,8 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **The Task 4.4 oracle ceiling claim is WITHDRAWN.** The oracle is handed `row["binary_family"]` — the same field the honeypot observes — and the catalogue has one action per family, so the oracle and a coherence-constrained policy compute the same thing. Dwell time measures use of the observable family, not reasoning quality. Baselines-vs-adaptive still stands; the gap-to-ceiling interpretation does not. Redesign options are recorded in `reports/task_4_6_live_path_repair.md` Finding 5. |
 | 2026-10-11 | **Calibration is measured, and the granular layer's aggregation is the variable that matters.** The max-product possibility is overconfident by 0.63 ECE; the similarity-weighted consensus reaches ECE 0.022 and is also better at top-1. Task 3.3's max-product choice stands for *ranking* (better AURC) and is wrong for *confidence*. Report both, and do not present a possibility as a probability. |
 | 2026-10-11 | **A calibration number is only citable alongside a discrimination number.** A constant predictor is perfectly calibrated and useless, so every ECE here is reported with AURC and selective accuracy, and the gate explicitly checks that the consensus bins separate rather than being degenerate. |
+| 2026-10-11 | **Task 4.4 runs TWO coherence criteria and the family one is labelled circular.** `binary_family` is a pure function of the command text, so a family-level constraint is satisfiable without classifying anything. Tactic coherence — scoring against the family implied by the TRUE technique's ATT&CK tactic — is the criterion under which classification accuracy is causal. Both are reported; the gate asserts the circularity rather than hiding it. |
+| 2026-10-11 | **Bootstrap intervals are seeded and committed.** A single frozen split gives point estimates; every headline number carries a 95% percentile interval with a fixed seed so the committed evidence does not drift. Differences whose intervals overlap are stated as not established — the consensus's nominal top-1 advantage is one of them. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 

@@ -1,6 +1,6 @@
 # Task 4.5 — Metrics Consolidation
 
-Generated: 2026-10-10T16:55:00Z (UTC)
+Generated: 2026-10-10T18:20:56Z (UTC)
 
 This is the single authoritative metrics table for the project. Every number is drawn from the committed evaluation artifacts (Task 4.3 ablation, Task 4.4 closed loop, Tasks 2.2/2.3 rough-fuzzy analysis); only precision@K, F1@K and the overhead ratios are derived composites. No model inference is re-run here.
 
