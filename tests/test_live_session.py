@@ -172,6 +172,27 @@ def test_semantic_arm_is_used_and_fixes_the_shadow_verdict(semantic_engine) -> N
     assert turn.ttp == "T1003.008"
 
 
+def test_semantic_arm_outweighs_a_wrong_granular_top(semantic_engine) -> None:
+    """Regression: at an even fusion the granular layer's WRONG top won.
+
+    For `secretsdump.py -just-dc` the granular layer leads with T1070.004 (possibility
+    0.691) while the semantic arm leads with the correct T1003.004 (cosine 0.669). At a
+    50/50 split the wrong one narrowly won and the honeypot served a defence-evasion
+    surface. The weight follows the Task 4.3 measurement (~2:1 for the semantic arm).
+    """
+    turn = semantic_engine.process("secretsdump.py -just-dc")
+    assert turn.semantic_used is True
+    assert turn.ttp == "T1003.004"
+    assert turn.action == "expose_credential_store"
+
+
+def test_fusion_weight_favours_the_measured_stronger_arm() -> None:
+    """The granular signal carries less than half the weight, per Task 4.3."""
+    engine = LiveSessionEngine.from_artifacts(PROCESSED_DIR, session_id="alpha",
+                                              semantic=False)
+    assert 0.0 < engine.alpha < 0.5
+
+
 def test_exit_closes_only_the_logical_session(engine) -> None:
     turn = engine.process("exit")
     assert turn.closed is True

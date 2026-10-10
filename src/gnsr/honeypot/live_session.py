@@ -61,9 +61,16 @@ LOG = logging.getLogger(__name__)
 # handful, so the boundary is effectively gone and further probing is uninformative.
 CERTAIN_SURVIVORS = 2
 
-# Weight on the granular signal in the fusion (the rest goes to the semantic arm).
-# Even by default, matching the offline fusion before Phase 4 measures either side.
-DEFAULT_ALPHA = 0.5
+# Weight on the GRANULAR signal in the fusion (the remainder goes to the semantic arm).
+#
+# Task 4.3 measured semantic retrieval at 23.1% top-1 (closed vocabulary) against 11.1% for
+# the rough/fuzzy granular layer alone — roughly 2:1 — so the fusion follows that
+# measurement rather than splitting evenly. The even split in `granular_engine.fuse` was
+# explicitly a placeholder "until Phase 4 measures either side"; Phase 4 has now measured.
+# It matters in practice: at 50/50 the granular layer's *wrong* top for
+# `secretsdump.py -just-dc` (T1070.004, possibility 0.691) narrowly beat the semantic arm's
+# *correct* top (T1003.004, cosine 0.669) and the honeypot served a defence-evasion surface.
+DEFAULT_ALPHA = 1.0 / 3.0
 
 # SLM re-ranking. The model only sees the top candidates (the Task 4.3 protocol used 8),
 # and its confidence is blended at even weight. It is optional and bounded: a failure
