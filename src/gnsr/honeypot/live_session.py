@@ -43,6 +43,7 @@ from ..honeypot.response import (
     goal_family,
 )
 from ..eval.closed_loop import SessionState
+from .temporal import TemporalIntent
 from ..reasoning.granular_engine import (
     KnowledgeGraphView,
     ReferenceIndex,
@@ -334,6 +335,12 @@ class LiveTurn:
     possibility: float = 0.0
     tactic: str | None = None
     tactic_label: str | None = None
+    session_tactic: str | None = None
+    intent_confidence: float = 0.0
+    intent_margin: float = 0.0
+    intent_support: int = 0
+    phase_age: int = 0
+    tactic_transitions: int = 0
     ttp: str | None = None
     ttp_name: str | None = None
     deception_applied: bool = False
@@ -359,6 +366,12 @@ class LiveTurn:
             "latency_ms": round(self.latency_ms, 3),
             "tactic": self.tactic,
             "tactic_label": self.tactic_label,
+            "session_tactic": self.session_tactic,
+            "intent_confidence": round(self.intent_confidence, 4),
+            "intent_margin": round(self.intent_margin, 4),
+            "intent_support": self.intent_support,
+            "phase_age": self.phase_age,
+            "tactic_transitions": self.tactic_transitions,
             "ttp": self.ttp,
             "ttp_name": self.ttp_name,
             "deception_applied": self.deception_applied,
@@ -393,7 +406,9 @@ class LiveSessionEngine:
         self.observations: list[Observation] = []
         self.state = SessionState()
         self.closed = False
-        self._accumulated: dict[str, Fraction] = {}
+        # The session belief is a RECENCY-WEIGHTED posterior, not an unweighted sum.
+        # Intent is a SESSION property, not a per-command lookup. See temporal.py.
+        self.intent = TemporalIntent()
 
     @classmethod
     def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None,
@@ -506,24 +521,54 @@ class LiveSessionEngine:
         ), True
 
     def _belief(self, observed):
-        """The session-accumulated belief, restricted to the surviving hypotheses."""
-        scores = self._accumulated
+        """The session belief: the recency-weighted posterior over survivors.
+
+        The weights come from `TemporalIntent`, so an observation's contribution decays
+        with age. The survivor intersection is unchanged (rough set), and a collapsed
+        survivor set is what licenses the `certain` label.
+        """
+        scores = self.intent.posterior()
         survivors = self.state.survivors
         if survivors:
             restricted = {t: mu for t, mu in scores.items() if t in survivors}
             if restricted:
                 scores = restricted
-        total = sum(scores.values(), Fraction(0))
+        total = sum(scores.values())
         if total > 0:
             scores = {t: mu / total for t, mu in scores.items()}
         label = None
         if scores and survivors is not None and len(survivors) <= CERTAIN_SURVIVORS:
             label = "certain"
         return verdict_from_memberships(
-            scores, command=observed.command, vector=observed.vector, kg=self.kg, label=label,
+            {technique: Fraction(str(round(mu, 9))) for technique, mu in scores.items()},
+            command=observed.command, vector=observed.vector, kg=self.kg, label=label,
         )
 
-    def _intent(self, verdict) -> str | None:
+    def _tactic_of_technique(self, technique: str | None) -> str | None:
+        """The ATT&CK tactic of the session's leading technique.
+
+        Intent is reported at the TACTIC level because that is the vocabulary the
+        deception catalogue and the Task 4.4 coherence criterion use, but it is DERIVED
+        from a technique. Projecting a whole membership vector straight onto tactics does
+        not work here: `discovery` is carried by more techniques than any other tactic, so
+        summing over candidates makes it win by base rate on every command regardless of
+        what the attacker did (measured -- the session intent was `discovery` for all 13
+        commands of a recon-to-credential-to-lateral session). The technique posterior
+        concentrates where the tactic posterior does not, so the tactic is read off its
+        leader. A technique with several tactics contributes its first, which is the
+        ATT&CK ordering and therefore deterministic.
+        """
+        if technique is None or self.kg is None:
+            return None
+        tactics = self.kg.tactics(technique)
+        if not tactics:
+            return None
+        # `tactics` is an unordered set. Most ATT&CK techniques carry exactly one tactic,
+        # so sorting only matters for the multi-tactic minority, where it keeps the choice
+        # deterministic and reproducible.
+        return sorted(tactics)[0]
+
+    def _command_tactic(self, verdict) -> str | None:
         """The ATT&CK tactic of the leading candidate, as a tactic shortname.
 
         Taken from the top technique rather than the summed tactic mass. The mass
@@ -578,21 +623,35 @@ class LiveSessionEngine:
         observed, semantic_used = self._fuse(observed, normalized_command)
         observed, slm_used = self._apply_slm(observed, normalized_command)
 
-        # 3. session accumulation
+        # 3. session accumulation. The tracker holds a recency- and time-decayed
+        #    technique posterior, so the belief tracks the CURRENT phase rather than the
+        #    session average: ten recon commands no longer weigh as much as one credential
+        #    command. `self.state` still does the rough-set survivor intersection.
         uncertainty = self.state.update(set(observed.upper), observed.memberships)
-        for technique, mu in observed.memberships.items():
-            self._accumulated[technique] = self._accumulated.get(technique, Fraction(0)) + mu
+        estimate = self.intent.observe(observed.memberships, at=time.monotonic())
         belief = self._belief(observed)
 
         # 4. policy on the accumulated belief
         session = Session(session_id=self.session_id, observations=list(self.observations))
         policy = self.planner.plan(belief, session_features(session), observed=observed)
-        # The operator-facing intent is the CURRENT observation's goal, not the session's
-        # accumulated one. The accumulated belief is sticky: after a few discovery commands
-        # it stays "Discovery" even when the attacker has moved on to credential theft, so
-        # reading it here made `cat /etc/shadow` report Discovery and the credential
-        # deception could never be coherent.
-        intent = self._intent(observed)
+        # Intent is a SESSION property, not a per-command lookup. The previous version read
+        # the tactic off the current observation's leading candidate, which is not inference:
+        # a single short command is genuinely ambiguous, and an attacker's objective CHANGES
+        # as the session progresses. The tracker accumulates a recency-weighted tactic
+        # posterior (temporal.py), so a burst of recon stops dominating once the attacker
+        # pivots. `command_tactic` is kept alongside purely so the two views can be compared
+        # -- that comparison is the evidence this was worth doing.
+        command_tactic = self._command_tactic(observed)
+        session_tactic = self._tactic_of_technique(belief.top[0] if belief.top else None)
+        # The OPERATIVE intent is the per-command reading, on measurement. On the scripted
+        # recon -> credential -> lateral session the per-command reading matched the phase
+        # label on 62% of commands and the session estimate on 23%
+        # (scripts/53_temporal_intent_study.py). The session estimate is the better-behaved
+        # signal -- stable, self-reporting its uncertainty, tracking phase changes -- but it
+        # is not yet the more ACCURATE one, so it is reported rather than used. It becomes
+        # operative once per-command evidence is rich enough for it to win, which is the
+        # high-interaction track's job.
+        intent = command_tactic
 
         # 5. deception for this turn, coherent with the observed behaviour or inferred goal
         observed_family = row.get("binary_family")
@@ -637,6 +696,12 @@ class LiveSessionEngine:
             latency_ms=elapsed_ms,
             tactic=intent,
             tactic_label=self.kg.tactic_label(intent) if (self.kg and intent) else None,
+            session_tactic=session_tactic,
+            intent_confidence=estimate.confidence,
+            intent_margin=estimate.margin,
+            intent_support=estimate.support,
+            phase_age=estimate.phase_age,
+            tactic_transitions=estimate.transitions,
             ttp=top[0] if top else None,
             ttp_name=self.kg.name(top[0]) if (self.kg and top) else None,
             deception_applied=deception_applied,

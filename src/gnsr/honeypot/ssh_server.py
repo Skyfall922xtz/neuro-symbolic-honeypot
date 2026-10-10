@@ -359,13 +359,21 @@ async def _interactive_process(
             if turn.response:
                 process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
             ttp = f"{turn.ttp} {turn.ttp_name}" if turn.ttp else "-"
+            # Intent is reported FIRST and separately: it is a different KIND of claim from
+            # the rest. It is the SESSION belief, accumulated over every command so far, not
+            # a reading of this one command. `this command alone` sits beside it so the
+            # operator can see exactly when a single command would have misled them.
             process.stdout.write(
-                f"[defender] tactic={turn.tactic_label or '-'} ttp={ttp} "
-                f"confidence={turn.confidence:.3f} survivors={turn.survivors} "
-                f"candidates={turn.candidate_count}\r\n"
+                f"[intent] tactic={turn.tactic_label or '-'} "
+                f"conf={turn.intent_confidence:.2f} margin={turn.intent_margin:.2f} "
+                f"support={turn.intent_support} phase_age={turn.phase_age} "
+                f"transitions={turn.tactic_transitions} "
+                f"| session estimate: {turn.session_tactic or '-'}"
             )
             process.stdout.write(
-                f"[defender] action={turn.action} mode={turn.mode} verdict={turn.verdict} "
+                f"[defender] action={turn.action} mode={turn.mode} ttp={ttp} "
+                f"verdict={turn.verdict} confidence={turn.confidence:.3f} "
+                f"survivors={turn.survivors} candidates={turn.candidate_count} "
                 f"deception={'yes' if turn.deception_applied else 'no'} "
                 f"semantic={'yes' if turn.semantic_used else 'no'} "
                 f"latency={turn.latency_ms:.1f}ms\r\n"

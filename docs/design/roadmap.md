@@ -302,6 +302,30 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       the next probe's capture read its output. The hang guard and its regression test live in
       `scripts/51_cowrie_baseline.py` and `tests/test_cowrie_baseline.py`.
 
+- [x] **4.10** **Temporal intent inference** *(2026-10-11)* — `src/gnsr/honeypot/temporal.py`,
+      `scripts/53_temporal_intent_study.py`, `scripts/54_verify_task_4_10.py` *(gate 20/20)*.
+      The live path inferred intent from ONE command: it read the ATT&CK tactic off the
+      current observation's leading candidate. That is a lookup, not inference — a single
+      short command is genuinely ambiguous, and an attacker's objective **changes** mid-session.
+      The replacement is a recency-weighted posterior with two decay channels (per command and
+      per wall-clock second) plus explicit phase tracking, replacing the order-blind
+      `_accumulated` sum that weighted a command from ten steps ago exactly as much as the last.
+      **Result — mixed, and recorded as such.** Intent is no longer frozen: it moves
+      `discovery` → `execution` across a scripted recon→credential→lateral session, detects
+      **3 phase transitions**, and reports its own support, age and margin. But on this session
+      the session estimate matched the phase label on **23%** of commands against the
+      per-command reading's **62%**. Aggregation made intent *stable*, not more *correct*. Two
+      causes, both measured: (1) projecting a membership vector onto tactics is **base-rate
+      biased** — `discovery` is carried by the most techniques, so a naive projection reported
+      `discovery` for all 13 commands; prior correction (PMI) is worse and promotes the rarest
+      tactic, and top-k and membership sharpening both scored below the naive projection; (2)
+      the per-command membership vector is flat (~25 near-equal candidates), so no weighting
+      recovers information the classifier never produced. **The per-command reading therefore
+      remains the operative intent**, with the session estimate reported alongside it in the new
+      `[intent]` line, and this is the measured argument for the high-interaction track: richer
+      per-command evidence is what would make intent inference discriminate, not more
+      aggregation on top of the current attributes.
+
 ## Cut-lines (decided now, not in a panic later)
 
 - Behind by end of **W5** → drop live deployment, keep offline replay.
