@@ -293,6 +293,9 @@ async def _interactive_process(
             {"session_id": engine.session_id, "remote_ip": remote_ip, "transport": "ssh"},
         )
         process.stdout.write("GN-SR isolated simulated honeypot\r\n")
+        process.stdout.write(
+            "Granular (rough/fuzzy) + semantic + ATT&CK KG. SLM ranking is offline.\r\n"
+        )
         process.stdout.write("No command runs on the host. Type help for commands.\r\n")
         turns = 0
         while turns < max_turns and not engine.closed:
@@ -344,14 +347,28 @@ async def _interactive_process(
                     "uncertainty": turn.uncertainty,
                     "survivors": turn.survivors,
                     "latency_ms": turn.latency_ms,
+                    "tactic": turn.tactic,
+                    "tactic_label": turn.tactic_label,
+                    "ttp": turn.ttp,
+                    "ttp_name": turn.ttp_name,
+                    "deception_applied": turn.deception_applied,
+                    "semantic_used": turn.semantic_used,
+                    "slm_used": turn.slm_used,
                 },
             )
             if turn.response:
                 process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
+            ttp = f"{turn.ttp} {turn.ttp_name}" if turn.ttp else "-"
+            process.stdout.write(
+                f"[defender] tactic={turn.tactic_label or '-'} ttp={ttp} "
+                f"confidence={turn.confidence:.3f} survivors={turn.survivors} "
+                f"candidates={turn.candidate_count}\r\n"
+            )
             process.stdout.write(
                 f"[defender] action={turn.action} mode={turn.mode} verdict={turn.verdict} "
-                f"confidence={turn.confidence:.3f} candidates={turn.candidate_count} "
-                f"survivors={turn.survivors} latency={turn.latency_ms:.2f}ms\r\n"
+                f"deception={'yes' if turn.deception_applied else 'no'} "
+                f"semantic={'yes' if turn.semantic_used else 'no'} "
+                f"latency={turn.latency_ms:.1f}ms\r\n"
             )
             turns += 1
         if turns >= max_turns and not engine.closed:
@@ -380,6 +397,7 @@ async def start_server_async(
     processed_dir: Path,
     max_turns: int = 40,
     event_hub=None,
+    slm_reasoner=None,
 ) -> ServerRuntime:
     """Start an opt-in SSH service; no network listener exists until called."""
     if not (1 <= port <= 65535):
@@ -409,7 +427,7 @@ async def start_server_async(
     semaphore = asyncio.Semaphore(MAX_SESSIONS)
 
     def engine_factory() -> LiveSessionEngine:
-        return LiveSessionEngine.from_artifacts(processed_dir)
+        return LiveSessionEngine.from_artifacts(processed_dir, slm=slm_reasoner)
 
     def process_factory(process):
         return _interactive_process(

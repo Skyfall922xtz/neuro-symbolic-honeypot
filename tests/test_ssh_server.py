@@ -178,6 +178,13 @@ class FakeEngine:
             candidate_count=0,
             survivors=0,
             latency_ms=0.1,
+            tactic=None,
+            tactic_label=None,
+            ttp=None,
+            ttp_name=None,
+            deception_applied=False,
+            semantic_used=False,
+            slm_used=False,
         )
 
 

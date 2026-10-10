@@ -56,6 +56,8 @@ class EventHub:
         self.command_count = 0
         self.verdict_counts = {"certain": 0, "ambiguous": 0, "unknown": 0}
         self.action_counts: dict[str, int] = {}
+        self.tactic_counts: dict[str, int] = {}
+        self.deception_count = 0
 
     @property
     def history(self) -> tuple[DashboardEvent, ...]:
@@ -83,6 +85,8 @@ class EventHub:
             "command_count": self.command_count,
             "verdict_counts": dict(self.verdict_counts),
             "action_counts": dict(self.action_counts),
+            "tactic_counts": dict(self.tactic_counts),
+            "deception_count": self.deception_count,
             "recent_events": [event.as_dict() for event in self._history],
         }
 
@@ -100,6 +104,9 @@ class EventHub:
                 "last_response": None,
                 "last_verdict": None,
                 "last_action": None,
+                "last_tactic": None,
+                "last_ttp": None,
+                "last_ttp_name": None,
             }
         elif event.type == "command_observed":
             self.command_count += 1
@@ -109,6 +116,11 @@ class EventHub:
             action = data.get("action")
             if isinstance(action, str):
                 self.action_counts[action] = self.action_counts.get(action, 0) + 1
+            tactic = data.get("tactic_label") or data.get("tactic")
+            if isinstance(tactic, str):
+                self.tactic_counts[tactic] = self.tactic_counts.get(tactic, 0) + 1
+            if data.get("deception_applied"):
+                self.deception_count += 1
             if isinstance(session_id, str) and session_id in self.active_sessions:
                 session = self.active_sessions[session_id]
                 session["turns"] += 1
@@ -116,6 +128,9 @@ class EventHub:
                 session["last_response"] = data.get("response")
                 session["last_verdict"] = verdict
                 session["last_action"] = action
+                session["last_tactic"] = tactic
+                session["last_ttp"] = data.get("ttp")
+                session["last_ttp_name"] = data.get("ttp_name")
         elif event.type == "session_ended" and isinstance(session_id, str):
             self.active_sessions.pop(session_id, None)
         elif event.type == "service_status":

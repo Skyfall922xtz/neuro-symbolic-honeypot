@@ -2,28 +2,104 @@
 
 This module is deliberately transport-agnostic: it accepts one command string and returns
 one synthetic terminal response plus a defender-facing decision event. It does not create
-network listeners, spawn processes, or evaluate user input as shell code. A future SSH
-adapter can call this interface after its transport and containment design is approved.
+network listeners, spawn processes, or evaluate user input as shell code.
+
+Pipeline per command
+--------------------
+1. **Granular layer** (Task 2.x / 3.3) — the 9 coarsened condition attributes are looked
+   up against the rough/fuzzy granule partition, giving a soft membership per candidate TTP.
+2. **Semantic arm** (Task 1.3/1.6, optional) — the command text is embedded and matched
+   against the ATT&CK procedure index. Task 4.3 measured this as the strongest single
+   signal (20.9-23.1% top-1 vs 12.7% for granular alone), so it is fused in rather than
+   left in the offline harness. The granular attributes describe the *shape* of a command
+   and cannot see its target, which is precisely what embeddings recover.
+3. **Session accumulation** (Task 4.4) — surviving hypotheses are the intersection of the
+   per-observation upper approximations, and memberships are summed across the session.
+   A single command is genuinely ambiguous; only a session converges.
+4. **Policy** (Task 3.4) — explore/exploit action selection over the accumulated belief.
+5. **Deception** — the chosen action selects which fake surface is live for THIS turn, so
+   the reply the attacker is waiting on reflects the inference instead of a static table.
 """
 
 from __future__ import annotations
 
 import csv
+import logging
 import posixpath
 import shlex
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 
 from ..granular.behavior_table import CONDITION_ATTRS, to_decision_row
-from ..honeypot.response import FamilyProfiles, PolicyPlanner
+from ..honeypot.response import ACTIONS_BY_KEY, FamilyProfiles, PolicyPlanner, action_family
 from ..eval.closed_loop import SessionState
-from ..reasoning.granular_engine import KnowledgeGraphView, ReferenceIndex, classify
+from ..reasoning.granular_engine import (
+    KnowledgeGraphView,
+    ReferenceIndex,
+    classify,
+    verdict_from_memberships,
+)
 from ..reasoning.log_parser import Observation, Session, session_features
+from .semantic import SemanticArm, normalized
 
 MAX_COMMAND_LENGTH = 512
+
+LOG = logging.getLogger(__name__)
+
+# The survivor set at or below which the belief counts as converged. This is a
+# rough-set criterion, not a tuned float: the hypothesis set has collapsed to a
+# handful, so the boundary is effectively gone and further probing is uninformative.
+CERTAIN_SURVIVORS = 2
+
+# Weight on the granular signal in the fusion (the rest goes to the semantic arm).
+# Even by default, matching the offline fusion before Phase 4 measures either side.
+DEFAULT_ALPHA = 0.5
+
+# SLM re-ranking. The model only sees the top candidates (the Task 4.3 protocol used 8),
+# and its confidence is blended at even weight. It is optional and bounded: a failure
+# disables it for the session rather than slowing every turn.
+SLM_CANDIDATES = 8
+SLM_WEIGHT = 0.5
+
+# ATT&CK tactic shortname -> the behavioural family whose commands serve that goal.
+# Used as the second, goal-level basis for deception coherence (see `is_coherent`).
+_TACTIC_FAMILY = {
+    "credential-access": "credential_access",
+    "discovery": "discovery",
+    "execution": "execution",
+    "persistence": "persistence",
+    "privilege-escalation": "execution",
+    "defense-evasion": "defense_evasion",
+    "defense-impairment": "defense_evasion",
+    "stealth": "defense_evasion",
+    "exfiltration": "network_transfer",
+    "command-and-control": "network_transfer",
+    "lateral-movement": "network_transfer",
+    "collection": "file_ops",
+    "impact": "impact",
+    "resource-development": "network_transfer",
+    "reconnaissance": "discovery",
+    "initial-access": "execution",
+}
+
+# One plausible breadcrumb per deception surface. Appended only when the deception is
+# coherent with the inferred intent, and only to a real content reply. Each points at
+# the NEXT diagnostic step, which is the "gather intelligence" half of the goal: the
+# attacker is invited deeper into the fabricated environment instead of being blocked.
+_LEAD = {
+    "expose_credential_store": "# rotation: disabled by ops on 2026-09-14 (simulated)",
+    "present_persistence_hook": "# unit is writable by group adm (simulated)",
+    "offer_network_path": "# 10.0.4.0/24 reachable via ops jump host (simulated)",
+    "expose_file_share": "# share mounted read-only from fileserver (simulated)",
+    "degrade_defences": "# endpoint agent last check-in 41 days ago (simulated)",
+    "expose_shell": "# last login: 3 days ago from 10.0.0.5 (simulated)",
+}
+
+_ERROR_PREFIXES = ("bash:", "cat:", "ls:", "curl:", "wget:", "nc:", "ncat:", "unit not found")
 
 
 @dataclass
@@ -35,6 +111,7 @@ class VirtualHost:
     hostname: str = "web-01"
     exposures: set[str] = field(default_factory=set)
     history: list[str] = field(default_factory=list)
+    revealed: list[str] = field(default_factory=list)
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -51,6 +128,58 @@ class VirtualHost:
         if exposure:
             self.exposures.add(exposure)
 
+    # -- deception ----------------------------------------------------------
+    def is_coherent(self, action_key: str | None, family: str | None = None,
+                    tactic: str | None = None) -> bool:
+        """Is the deception surface plausible for this observation?
+
+        Two independent bases, and a surface is coherent if EITHER holds:
+
+        * **behaviour** — the action's elicited family equals the observed token family
+          (``binary_family``). This is the Task 4.4 definition and it is the strict one.
+        * **goal** — the action's elicited family equals the family implied by the inferred
+          ATT&CK tactic. The scope asks for deception "based on the inferred attacker
+          objective", so the goal is a legitimate basis in its own right.
+
+        The second basis exists because the token coarsening has a known blind spot
+        (Task 2.1): ``cat`` is ``file_ops`` whether it reads a README or ``/etc/shadow``.
+        Under the strict rule alone, reading ``/etc/shadow`` could never make a credential
+        store coherent, and the honeypot would answer credential theft with a file share —
+        exactly the semantically wrong behaviour the semantic arm was added to remove.
+        """
+        if not action_key:
+            return False
+        action = ACTIONS_BY_KEY.get(action_key)
+        if action is None or action.elicits_family is None:
+            return False
+        if family and action.elicits_family == action_family(family):
+            return True
+        if tactic and action.elicits_family == _TACTIC_FAMILY.get(tactic):
+            return True
+        return False
+
+    def render(self, command: str, *, action: str | None = None,
+               family: str | None = None, tactic: str | None = None) -> str:
+        """Answer the command, shaped by the deception decision made for THIS turn.
+
+        ``run`` answers from a table keyed on the command alone, so the policy the
+        honeypot computed could only ever alter FUTURE listings — never the reply the
+        attacker was waiting on. That is why the honeypot read as inert. ``render``
+        applies the action's surface before answering, so a coherent deception is
+        visible immediately, and records that the surface was revealed.
+        """
+        if action:
+            self.apply_action(action)
+        response = self.run(command)
+        if self.is_coherent(action, family, tactic):
+            if action not in self.revealed:
+                self.revealed.append(action)
+            lead = _LEAD.get(action)
+            if lead and response and not response.lower().startswith(_ERROR_PREFIXES):
+                return f"{response}\n{lead}"
+        return response
+
+    # -- surface ------------------------------------------------------------
     def run(self, command: str) -> str:
         """Render a response for a tiny allowlist; never invoke an operating-system shell."""
         self.history.append(command)
@@ -69,7 +198,8 @@ class VirtualHost:
         if executable == "clear":
             return ""
         if executable in {"help", "?"}:
-            return "Simulated commands: whoami id pwd hostname uname ls dir cat ps ip sudo systemctl exit"
+            return ("Simulated commands: whoami id pwd hostname uname ls dir cat ps ip "
+                    "sudo systemctl exit")
         if executable == "whoami":
             return self.user
         if executable == "id":
@@ -105,7 +235,9 @@ class VirtualHost:
             return "User root may run the following commands on web-01:\n    (ALL) NOPASSWD: /usr/bin/systemctl status *"
         if executable in {"systemctl", "service"}:
             if "persistence" in self.exposures:
-                return "backup-agent.service - nightly backup agent\nLoaded: loaded (/etc/systemd/system/backup-agent.service; enabled)\nActive: active (running)"
+                return ("backup-agent.service - nightly backup agent\nLoaded: loaded "
+                        "(/etc/systemd/system/backup-agent.service; enabled)\n"
+                        "Active: active (running)")
             return "Unit not found (simulated)."
         if executable in {"curl", "wget", "ssh", "nc", "ncat", "netcat"}:
             if "network_path" in self.exposures:
@@ -162,7 +294,8 @@ class VirtualHost:
         }
         if target == "/etc/shadow":
             if "credentials" in self.exposures:
-                return "root:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::\nbackup:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::"
+                return ("root:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::\n"
+                        "backup:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::")
             return "cat: /etc/shadow: Permission denied"
         if target == "/root/shared" or target.startswith("/root/shared/"):
             if "file_share" not in self.exposures:
@@ -191,6 +324,13 @@ class LiveTurn:
     uncertainty: float
     survivors: int
     latency_ms: float
+    tactic: str | None = None
+    tactic_label: str | None = None
+    ttp: str | None = None
+    ttp_name: str | None = None
+    deception_applied: bool = False
+    semantic_used: bool = False
+    slm_used: bool = False
     closed: bool = False
 
     def as_dict(self) -> dict:
@@ -208,28 +348,54 @@ class LiveTurn:
             "uncertainty": round(self.uncertainty, 4),
             "survivors": self.survivors,
             "latency_ms": round(self.latency_ms, 3),
+            "tactic": self.tactic,
+            "tactic_label": self.tactic_label,
+            "ttp": self.ttp,
+            "ttp_name": self.ttp_name,
+            "deception_applied": self.deception_applied,
+            "semantic_used": self.semantic_used,
+            "slm_used": self.slm_used,
             "closed": self.closed,
         }
 
 
 class LiveSessionEngine:
-    """Feed line-oriented commands through the current granular response pipeline."""
+    """Feed line-oriented commands through the granular + semantic response pipeline."""
 
     def __init__(self, ref: ReferenceIndex, planner: PolicyPlanner,
                  kg: KnowledgeGraphView | None = None, *, session_id: str | None = None,
-                 host: VirtualHost | None = None) -> None:
+                 host: VirtualHost | None = None, semantic: SemanticArm | None = None,
+                 alpha: float = DEFAULT_ALPHA, slm=None,
+                 slm_weight: float = SLM_WEIGHT) -> None:
+        if not 0.0 <= alpha <= 1.0:
+            raise ValueError("alpha must be in [0, 1]")
+        if not 0.0 <= slm_weight <= 1.0:
+            raise ValueError("slm_weight must be in [0, 1]")
         self.ref = ref
         self.planner = planner
         self.kg = kg
         self.session_id = session_id or f"live-{uuid.uuid4().hex[:10]}"
         self.host = host or VirtualHost()
+        self.semantic = semantic
+        self.alpha = alpha
+        self.slm = slm
+        self.slm_weight = slm_weight
+        self._slm_failed = False
         self.observations: list[Observation] = []
         self.state = SessionState()
         self.closed = False
+        self._accumulated: dict[str, Fraction] = {}
 
     @classmethod
-    def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None) -> "LiveSessionEngine":
-        """Load the existing training-only pipeline artifacts; no DB or model is started."""
+    def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None,
+                       semantic: bool = True, alpha: float = DEFAULT_ALPHA,
+                       slm=None) -> "LiveSessionEngine":
+        """Load the training-only pipeline artifacts; no DB or model server is started.
+
+        ``semantic=False`` keeps the engine hermetic, which the unit tests use so the
+        suite never depends on Ollama being up. ``slm`` is an already-constructed
+        ``Reasoner``; when omitted the path is granular + semantic + KG only.
+        """
         table_path = processed_dir / "behavior_dataset.csv"
         with table_path.open(encoding="utf-8", newline="") as fh:
             raw_rows = list(csv.DictReader(fh))
@@ -239,8 +405,106 @@ class LiveSessionEngine:
         ref = ReferenceIndex.build(train_rows, CONDITION_ATTRS, "technique_id")
         profiles = FamilyProfiles.build(train_rows)
         kg = KnowledgeGraphView.load(processed_dir)
-        return cls(ref, PolicyPlanner(profiles, kg), kg, session_id=session_id)
+        arm = SemanticArm.load(processed_dir) if semantic else None
+        return cls(ref, PolicyPlanner(profiles, kg), kg, session_id=session_id,
+                   semantic=arm, alpha=alpha, slm=slm)
 
+    # -- inference ----------------------------------------------------------
+    def _fuse(self, verdict, command: str) -> tuple:
+        """Fuse the semantic arm into the granular membership. Returns (verdict, used)."""
+        if self.semantic is None or not self.semantic.healthy:
+            return verdict, False
+        raw = self.semantic.scores(command)
+        if not raw:
+            return verdict, False
+        sem = normalized(raw)
+        fused: dict[str, Fraction] = {}
+        for technique in set(verdict.memberships) | set(sem):
+            granular = float(verdict.memberships.get(technique, 0.0))
+            model = sem.get(technique, 0.0)
+            score = self.alpha * granular + (1.0 - self.alpha) * model
+            if score > 0:
+                fused[technique] = Fraction(str(round(score, 6)))
+        if not fused:
+            return verdict, False
+        return verdict_from_memberships(
+            fused,
+            command=verdict.command,
+            vector=verdict.vector,
+            kg=self.kg,
+            matched_granules=verdict.matched_granules,
+            consensus=verdict.consensus,
+        ), True
+
+    def _apply_slm(self, verdict, command: str) -> tuple:
+        """Blend the model's ranking into the membership. Returns (verdict, used).
+
+        Optional and bounded. The model sees only the top candidates (the Task 4.3
+        protocol used 8), and any failure disables it for the rest of the session rather
+        than paying a timeout on every subsequent turn.
+
+        Task 4.3 measured the online SLM arm as no better than granular-only, so this is
+        a switch to be measured, not a claimed improvement. The live path records whether
+        it fired on each turn so the two can be compared from real sessions.
+        """
+        if self.slm is None or self._slm_failed:
+            return verdict, False
+        candidates = [t for t, _ in verdict.ranked[:SLM_CANDIDATES]]
+        if not candidates:
+            return verdict, False
+        context = {"technique_names": {t: self.kg.name(t) for t in candidates}} if self.kg else {}
+        try:
+            proposals = self.slm.propose(command, candidates, context)
+        except Exception as exc:  # noqa: BLE001 - a model server must never break the path
+            self._slm_failed = True
+            LOG.warning("SLM disabled for this session (%s)", type(exc).__name__)
+            return verdict, False
+        model = {p.technique_id: float(p.confidence) for p in proposals}
+        if not any(value > 0 for value in model.values()):
+            return verdict, False
+        blended: dict[str, Fraction] = {}
+        for technique in set(verdict.memberships) | set(model):
+            granular = float(verdict.memberships.get(technique, 0.0))
+            score = ((1.0 - self.slm_weight) * granular
+                     + self.slm_weight * model.get(technique, 0.0))
+            if score > 0:
+                blended[technique] = Fraction(str(round(score, 6)))
+        if not blended:
+            return verdict, False
+        return verdict_from_memberships(
+            blended,
+            command=verdict.command,
+            vector=verdict.vector,
+            kg=self.kg,
+            matched_granules=verdict.matched_granules,
+            consensus=verdict.consensus,
+        ), True
+
+    def _belief(self, observed):
+        """The session-accumulated belief, restricted to the surviving hypotheses."""
+        scores = self._accumulated
+        survivors = self.state.survivors
+        if survivors:
+            restricted = {t: mu for t, mu in scores.items() if t in survivors}
+            if restricted:
+                scores = restricted
+        total = sum(scores.values(), Fraction(0))
+        if total > 0:
+            scores = {t: mu / total for t, mu in scores.items()}
+        label = None
+        if scores and survivors is not None and len(survivors) <= CERTAIN_SURVIVORS:
+            label = "certain"
+        return verdict_from_memberships(
+            scores, command=observed.command, vector=observed.vector, kg=self.kg, label=label,
+        )
+
+    def _intent(self, belief) -> str | None:
+        """The dominant ATT&CK tactic of the current belief, as a tactic shortname."""
+        if not belief.tactics:
+            return None
+        return max(belief.tactics.items(), key=lambda kv: (kv[1], kv[0]))[0]
+
+    # -- main loop ----------------------------------------------------------
     def process(self, command: str) -> LiveTurn:
         """Classify one bounded line and return a response from the synthetic host only."""
         if self.closed:
@@ -251,8 +515,8 @@ class LiveSessionEngine:
             raise ValueError(f"command exceeds {MAX_COMMAND_LENGTH} characters")
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in command):
             raise ValueError("commands must not contain control characters")
-        normalized = command.strip()
-        if not normalized:
+        normalized_command = command.strip()
+        if not normalized_command:
             raise ValueError("command must not be empty")
 
         started = time.perf_counter()
@@ -260,7 +524,7 @@ class LiveSessionEngine:
         observation = Observation(
             session_id=self.session_id,
             index=index,
-            command=normalized,
+            command=normalized_command,
             timestamp=datetime.now(timezone.utc).isoformat(),
             user=self.host.user,
             cwd=self.host.cwd,
@@ -270,34 +534,59 @@ class LiveSessionEngine:
         )
         self.observations.append(observation)
         row = observation.attributes()
-        verdict = classify(row, self.ref, self.kg)
-        uncertainty = self.state.update(set(verdict.upper), verdict.memberships)
+
+        # 1+2. granular classification, then semantic fusion, then optional SLM ranking
+        observed = classify(row, self.ref, self.kg)
+        observed, semantic_used = self._fuse(observed, normalized_command)
+        observed, slm_used = self._apply_slm(observed, normalized_command)
+
+        # 3. session accumulation
+        uncertainty = self.state.update(set(observed.upper), observed.memberships)
+        for technique, mu in observed.memberships.items():
+            self._accumulated[technique] = self._accumulated.get(technique, Fraction(0)) + mu
+        belief = self._belief(observed)
+
+        # 4. policy on the accumulated belief
         session = Session(session_id=self.session_id, observations=list(self.observations))
-        policy = self.planner.plan(verdict, session_features(session))
-        self.host.apply_action(policy.action.key)
-        response = self.host.run(normalized)
-        closed = normalized.split(maxsplit=1)[0].lower() in {"exit", "logout"}
+        policy = self.planner.plan(belief, session_features(session))
+        intent = self._intent(belief)
+
+        # 5. deception for this turn, coherent with the observed behaviour or inferred goal
+        observed_family = row.get("binary_family")
+        response = self.host.render(normalized_command, action=policy.action.key,
+                                    family=observed_family, tactic=intent)
+        deception_applied = self.host.is_coherent(policy.action.key, observed_family, intent)
+
+        closed = normalized_command.split(maxsplit=1)[0].lower() in {"exit", "logout"}
         self.closed = closed or policy.action.key == "terminate"
         elapsed_ms = (time.perf_counter() - started) * 1000.0
 
         top_candidates = [
             {"technique_id": technique, "membership": round(float(membership), 4),
              "name": self.kg.name(technique) if self.kg else None}
-            for technique, membership in verdict.ranked[:5]
+            for technique, membership in belief.ranked[:5]
         ]
+        top = belief.top
         return LiveTurn(
             session_id=self.session_id,
             index=index,
-            command=normalized,
+            command=normalized_command,
             response=response,
             action=policy.action.key,
             mode=policy.mode,
-            verdict=verdict.verdict,
-            confidence=float(verdict.confidence),
-            candidate_count=len(verdict.upper),
+            verdict=belief.verdict,
+            confidence=float(belief.confidence),
+            candidate_count=len(belief.upper),
             top_candidates=top_candidates,
             uncertainty=uncertainty,
             survivors=len(self.state.survivors) if self.state.survivors is not None else 0,
             latency_ms=elapsed_ms,
+            tactic=intent,
+            tactic_label=self.kg.tactic_label(intent) if (self.kg and intent) else None,
+            ttp=top[0] if top else None,
+            ttp_name=self.kg.name(top[0]) if (self.kg and top) else None,
+            deception_applied=deception_applied,
+            semantic_used=semantic_used,
+            slm_used=slm_used,
             closed=self.closed,
         )

@@ -21,6 +21,7 @@ from gnsr.honeypot.response import (  # noqa: E402
     PolicyPlanner,
     SLMPlanner,
     _entropy,
+    action_family,
     build_slm_prompt,
     expected_information_gain,
     score_actions,
@@ -200,9 +201,34 @@ def test_planner_exploits_when_certain(discriminating) -> None:
 
 
 def test_planner_stalls_when_no_action_is_informative(uninformative) -> None:
+    """Stall survives only as the last resort, for a command no action can serve."""
     p = PolicyPlanner(uninformative).plan(_verdict({"T1": 0.5, "T2": 0.5}))
     assert p.mode == "explore"
     assert p.action.key == "stall"
+
+
+def test_planner_serves_a_coherent_deception_when_nothing_is_informative(uninformative) -> None:
+    """Regression: the uninformative fallback was `stall`, which is a tell.
+
+    `stall` elicits no family, so by the Task 4.4 suspicion model the attacker reads it as
+    incoherent and suspicion rises — the fallback actively hurt dwell time. Serving the
+    surface that matches the observed behaviour keeps the illusion intact and may draw a
+    more diagnostic follow-up.
+    """
+    verdict = _verdict({"T1": 0.5, "T2": 0.5})
+    verdict.vector = {"binary_family": "discovery"}
+    p = PolicyPlanner(uninformative).plan(verdict)
+    assert p.mode == "explore"
+    assert p.action.key != "stall"
+    assert p.action.elicits_family == "discovery"
+
+
+def test_action_family_aliases_shell_onto_execution() -> None:
+    """`binary_family` splits "shell" from "execution"; the catalogue has one surface."""
+    assert action_family("shell") == "execution"
+    assert action_family("script_construct") == "execution"
+    assert action_family("file_ops") == "file_ops"
+    assert action_family(None) is None
 
 
 def test_planner_reports_uncertainty_and_alternatives(discriminating) -> None:
