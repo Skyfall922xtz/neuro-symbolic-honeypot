@@ -925,18 +925,18 @@
       "sessions": 253
     },
     "granular adaptive": {
-      "abandon_rate": 0.857707509881423,
-      "coherence_rate": 0.1696687370600414,
-      "completion_rate": 0.1422924901185771,
-      "contradiction_rate": 0.011857707509881422,
+      "abandon_rate": 0.6600790513833992,
+      "coherence_rate": 0.38785996612083573,
+      "completion_rate": 0.33992094861660077,
+      "contradiction_rate": 0.015810276679841896,
       "controller": "granular adaptive",
-      "mean_candidate_reduction": 6.83399209486166,
-      "mean_coherent_turns": 1.300395256916996,
-      "mean_dwell_turns": 3.9446640316205532,
-      "mean_final_survivors": 24.66403162055336,
-      "mean_final_suspicion": 1.0212648221343876,
-      "mean_intelligence_yield": 1.359683794466403,
-      "mean_uncertainty_reduction": 0.734826623443158,
+      "mean_candidate_reduction": 6.857707509881423,
+      "mean_coherent_turns": 3.0316205533596836,
+      "mean_dwell_turns": 5.146245059288537,
+      "mean_final_survivors": 24.640316205533598,
+      "mean_final_suspicion": 0.7835573122529645,
+      "mean_intelligence_yield": 1.391304347826087,
+      "mean_uncertainty_reduction": 0.7413221965600355,
       "sessions": 253
     },
     "oracle (upper bound)": {
@@ -973,73 +973,73 @@
   "closed_loop_sensitivity": {
     "repeat=0.0,rise=0.2": {
       "fixed stall": 5.0,
-      "granular adaptive": 5.6798,
+      "granular adaptive": 6.4348,
       "oracle (upper bound)": 6.6957,
       "static (expose_system_inventory)": 5.1581
     },
     "repeat=0.0,rise=0.34": {
       "fixed stall": 3.0,
-      "granular adaptive": 3.9842,
+      "granular adaptive": 5.2016,
       "oracle (upper bound)": 5.6522,
       "static (expose_system_inventory)": 3.2134
     },
     "repeat=0.0,rise=0.5": {
       "fixed stall": 2.0,
-      "granular adaptive": 3.0158,
+      "granular adaptive": 4.3518,
       "oracle (upper bound)": 4.8854,
       "static (expose_system_inventory)": 2.2095
     },
     "repeat=0.05,rise=0.2": {
       "fixed stall": 5.0,
-      "granular adaptive": 5.6719,
+      "granular adaptive": 6.4308,
       "oracle (upper bound)": 6.6917,
       "static (expose_system_inventory)": 5.1383
     },
     "repeat=0.05,rise=0.34": {
       "fixed stall": 3.0,
-      "granular adaptive": 3.9684,
+      "granular adaptive": 5.1818,
       "oracle (upper bound)": 5.6285,
       "static (expose_system_inventory)": 3.1897
     },
     "repeat=0.05,rise=0.5": {
       "fixed stall": 2.0,
-      "granular adaptive": 3.0079,
+      "granular adaptive": 4.3439,
       "oracle (upper bound)": 4.8696,
       "static (expose_system_inventory)": 2.1858
     },
     "repeat=0.1,rise=0.2": {
       "fixed stall": 4.0,
-      "granular adaptive": 4.9921,
+      "granular adaptive": 5.9605,
       "oracle (upper bound)": 6.2569,
       "static (expose_system_inventory)": 4.1739
     },
     "repeat=0.1,rise=0.34": {
       "fixed stall": 3.0,
-      "granular adaptive": 3.9447,
+      "granular adaptive": 5.1462,
       "oracle (upper bound)": 5.585,
       "static (expose_system_inventory)": 3.166
     },
     "repeat=0.1,rise=0.5": {
       "fixed stall": 2.0,
-      "granular adaptive": 3.0079,
+      "granular adaptive": 4.3439,
       "oracle (upper bound)": 4.8696,
       "static (expose_system_inventory)": 2.1621
     },
     "repeat=0.2,rise=0.2": {
       "fixed stall": 3.0,
-      "granular adaptive": 4.2055,
+      "granular adaptive": 5.4071,
       "oracle (upper bound)": 5.6719,
       "static (expose_system_inventory)": 3.166
     },
     "repeat=0.2,rise=0.34": {
       "fixed stall": 3.0,
-      "granular adaptive": 3.9289,
+      "granular adaptive": 5.1146,
       "oracle (upper bound)": 5.5455,
       "static (expose_system_inventory)": 3.1225
     },
     "repeat=0.2,rise=0.5": {
       "fixed stall": 2.0,
-      "granular adaptive": 2.9842,
+      "granular adaptive": 4.3043,
       "oracle (upper bound)": 4.8617,
       "static (expose_system_inventory)": 2.1542
     }
