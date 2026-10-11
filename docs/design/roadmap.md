@@ -374,8 +374,20 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       probe count and denominator.
       **The generalisable lesson, third time:** *the instrument defines the finding.* A perfect
       score on a surface the attacker never has to reach is worse than a mediocre score on a
-      wide one, because it invites confidence it has not earned. Live validation over the real
-      wire (SSH identification string, echo, CR/LF, KEX) is still outstanding.
+      wide one, because it invites confidence it has not earned.
+      **Live validation then found two MORE defects that no offline probe could reach**, which
+      is the whole argument for doing it: `ssh -vv` reported `AsyncSSH_2.24.1` as the remote
+      software version — sent before authentication, emitted by the LIBRARY and not by this
+      code, so no probe here could see it (fixed with `server_version`); and an
+      offline-written PTY check produced `PTY allocation request failed on channel 0` for
+      `ssh -tt ... < file`, which sends an empty `TERM` — a reply no real host produces, and
+      invisible to a test double that always had a terminal type. A 62-command session captured
+      from the ParrotOS guest over VMnet8 is committed as evidence
+      (`data/processed/live_transport_transcript.txt`): identification names no framework, 392
+      CRLF pairs and zero bare LF, 63 prompts all `root@web-01:~#`, 18/18 probe commands
+      covered, no telemetry, **0 of 23 probes fired, resistance 1.000**.
+      Still unmeasured: timing (a real host is not a consistent 5 ms), concurrency
+      (`MAX_SESSIONS = 2`), and long engagements.
 
 - [x] **4.15** **Surface fidelity — and a probe suite that did not go blind** *(2026-10-11)* —
       `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
@@ -531,6 +543,7 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Defender telemetry must never reach the client, and "opt-in" is the honest way to keep a measurement instrument.** The `[intent]`/`[defender]` lines were written to the attacker's terminal unconditionally — a total compromise of the deception, and the *same* unterminated-line defect Task 4.11 fixed in Cowrie, found twice in two transports because the fix was applied to one. `operator_telemetry` now defaults to False on both the handler and the server, `--operator-telemetry` warns when enabled, and the dashboard hub receives the identical payload either way so nothing is lost. The flag survives only because the Cowrie comparison uses those lines as its measurement channel — a research endpoint, not a deployment, and that distinction must travel with its numbers. |
 | 2026-10-11 | **A denial is a fingerprint.** `ssh host 'whoami'` was refused with *"Only an interactive simulated PTY shell is supported."* — a tell (the message names the simulation) and an invitation to keep probing. Exec is now served through the same engine, so classification and deception apply unchanged and only the response is written. The same reasoning removed the terminal-type gate: real sshd accepts any `TERM`, so rejecting `xterm-kitty`, `screen` or `tmux` was itself a fingerprint. The only refusals left are a subsystem request and a channel with no PTY, and both answer the way sshd does. |
 | 2026-10-11 | **A metric's denominator must come from the set actually run.** Adding a second probe family (the transport preamble) would have silently mis-scaled every resistance figure if `detection_confidence` kept dividing by the module-level command-probe total. `DetectabilityReport.weight_total` is now carried on the report and set by `run_probes`, defaulting to the command-probe total so a hand-built report cannot score as perfectly stealthy by omission. |
+| 2026-10-11 | **Live validation is not a formality, and it found two defects no offline probe could reach.** (1) `ssh -vv` reported `AsyncSSH_2.24.1` as the remote software version — sent before authentication, and emitted by the LIBRARY rather than by this code, so no probe written here could see it; a real Ubuntu host reports `OpenSSH_8.9p1`, and the string now says so. (2) An offline-written "no PTY requested" check produced `PTY allocation request failed on channel 0` for `ssh -tt ... < file`, which sends an empty `TERM` because there is no local terminal — real sshd serves the shell regardless, so the *fix itself* was a tell. Both were invisible to a test double. **Rule: for any claim about a transport, capture the bytes a real client received and parse them back; a function-level assertion is necessary but not sufficient.** The capture is committed (`data/processed/live_transport_transcript.txt`), and `scripts/62_validate_live_transport.py` re-derives the figure from it. |
 | 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)

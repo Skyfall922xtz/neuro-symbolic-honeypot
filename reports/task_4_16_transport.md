@@ -1,8 +1,8 @@
 # Task 4.16 — Transport-layer fidelity: the banner, the prompt, and a leak
 
-**Status:** complete. Gate `scripts/61_verify_task_4_16.py`.
+**Status:** complete. Gate `scripts/61_verify_task_4_16.py`, **64/64**, including live validation.
 
-**Four tells, two of them critical, all of them emitted before the attacker typed anything.**
+**Six tells, three of them critical. Two of the six were found only by a real client.**
 
 ---
 
@@ -109,20 +109,74 @@ The suite is now **22 probes** (18 command + 4 transport) and both responders fi
   moment a second family existed. `DetectabilityReport` defaults that field to the command-probe
   total, so a hand-built report cannot score as perfectly stealthy by omission.
 
-## 5. What is still not measured
+## 5. Live validation over the real wire
 
-* **Live validation over the real transport is outstanding.** Everything here is asserted
-  against the banner and prompt *functions*, which the server calls — so the server cannot drift
-  from the probe. But the actual bytes on the wire (SSH identification string, KEX, channel
-  echo, CR/LF handling, terminal negotiation) have not been captured from a real client yet.
-  That is the next step and it needs the ParrotOS guest.
-* The SSH **identification string** (`SSH-2.0-...`) is emitted by AsyncSSH, not by this code,
-  and is not probed. It is a known open item.
-* Timing is not probed: the defender answers in ~5 ms, and a real host under an interactive
-  shell is not that consistent. A latency probe would be a reasonable addition.
-* The Cowrie comparison harness remains instrumented by design (§3). Its telemetry is the
-  measurement channel, and `scripts/55` documents it — but it is a research endpoint, not a
-  deployment, and that distinction should be stated wherever its numbers are quoted.
+The offline work was asserted against the banner and prompt *functions*, which the server
+calls, so the server cannot drift from the probe. That is not the same as the bytes on the wire,
+and the difference caught **two more defects that no offline probe could have reached.**
+
+### 5.1 `ssh -vv` reported `AsyncSSH_2.24.1` — critical
+
+```
+debug1: Remote protocol version 2.0, remote software version AsyncSSH_2.24.1
+```
+
+A real Ubuntu 22.04 host reports `OpenSSH_8.9p1 Ubuntu-3ubuntu0.10`. The identification string
+is sent **before authentication, before the banner, before anything** — so the honeypot was
+identified to any client running `ssh -v` before it had a chance to deceive anyone.
+
+No offline probe could see it, because **the library emits that string, not this module.** The
+fix is `server_version=SERVER_VERSION` on `create_server`, plus a new transport probe
+(`identification_string_discloses_framework`, critical) that checks for `AsyncSSH`, `paramiko`,
+`libssh`, `Twisted`, `Cowrie`, `dropbear` and `Go`'s `crypto/ssh`.
+
+Verified live after the fix: `OpenSSH_8.9p1 Ubuntu-3ubuntu0.10`.
+
+### 5.2 An offline-written check produced an impossible reply — medium
+
+`ssh -tt host < file` sends an **empty `TERM`**, because there is no local terminal to take it
+from. The check written in §3 — "no PTY was requested" — fired on that, and the client got:
+
+```
+PTY allocation request failed on channel 0
+```
+
+Real sshd runs the shell whether or not a PTY was allocated, and whatever `TERM` says. So the
+"fix" was itself a tell, and it was invisible offline because the test double always had a
+terminal type. The gate now serves a shell with `term_type=None` and asserts no offline-invented
+refusal is emitted.
+
+### 5.3 The capture
+
+Captured from the ParrotOS guest (192.168.198.128) against the honeypot on the host
+(192.168.198.1:2222), one interactive session, 62 commands, committed as evidence:
+
+| property | value |
+|---|---|
+| identification string | `OpenSSH_8.9p1 Ubuntu-3ubuntu0.10` — names no framework |
+| line endings | **392 CRLF pairs, zero bare LF** |
+| prompts | 63, every one `root@web-01:~#` (`#` for root, `~` for `$HOME`) |
+| commands parsed into clean reply pairs | 62 / 62 |
+| probe-command coverage | **18 / 18** |
+| defender telemetry in the transcript | **none** |
+| self-disclosure in the transcript | **none** |
+| **probes fired** | **0 of 23** |
+| **fingerprinting resistance** | **1.000** |
+
+The one `command not found` in the transcript is `route -n`, and it is *correct*: net-tools is
+not installed on Ubuntu 22.04 by default. The three occurrences of the string `honeypot` are
+from the probe battery's own `echo honeypot-probe`, not from the honeypot.
+
+### 5.4 What the capture still does not cover
+
+* **Timing.** The defender answers in ~5 ms, consistently, and a real interactive host is not
+  that regular. A latency-distribution probe would be a reasonable addition.
+* **Concurrency.** `MAX_SESSIONS = 2`. Behaviour under more simultaneous clients is untested.
+* **A long engagement.** 62 commands in one session, against a real attacker's hours.
+* **KEX / cipher negotiation.** Not probed; the client accepted the defaults.
+* **The Cowrie comparison harness remains instrumented by design** (§3). Its telemetry is the
+  measurement channel and `scripts/55` documents it — but it is a research endpoint, not a
+  deployment, and that distinction should travel with its numbers.
 
 ## 6. Files
 
@@ -136,6 +190,9 @@ The suite is now **22 probes** (18 command + 4 transport) and both responders fi
 | `scripts/61_verify_task_4_16.py` | new gate |
 | `tests/test_ssh_server.py` | exec served; default is clean; opt-in is terminated; prompt and banner pinned |
 | `tests/test_detectability.py` | transport family tests |
+| `scripts/62_validate_live_transport.py` | parses the live capture and runs the full suite against it |
+| `data/processed/live_transport_transcript.txt` | the raw capture, committed as evidence |
+| `data/processed/live_transport.json` | the parsed transport facts and the live resistance figure |
 | `reports/task_4_16_transport.md` | this report |
 
-Suite: **582 tests**. Gates 58: 46/46, 59: 30/30, 60: 40/40, 61: 44/44.
+Suite: **582 tests**. Gates: 58 → 46/46, 59 → 30/30, 60 → 40/40, 61 → **64/64**.

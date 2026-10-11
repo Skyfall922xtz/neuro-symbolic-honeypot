@@ -46,7 +46,11 @@ from gnsr.eval.detectability import (  # noqa: E402
 from gnsr.eval.replay import load_sessions  # noqa: E402
 from gnsr.granular.behavior_table import to_decision_row  # noqa: E402
 from gnsr.honeypot.live_session import LiveSessionEngine, VirtualHost  # noqa: E402
-from gnsr.honeypot.ssh_server import session_banner, shell_prompt  # noqa: E402
+from gnsr.honeypot.ssh_server import (  # noqa: E402
+    SERVER_VERSION,
+    session_banner,
+    shell_prompt,
+)
 from gnsr.honeypot.response import FamilyProfiles  # noqa: E402
 from gnsr.reasoning.granular_engine import KnowledgeGraphView  # noqa: E402
 
@@ -65,14 +69,16 @@ def load_train_rows() -> list[dict]:
 def transport_preamble() -> str:
     """The bytes the SSH transport emits BEFORE the first command.
 
-    Built from the same functions the server calls, so the probe and the transport cannot
-    drift apart. This is the text Task 4.13's suite was structurally blind to: the login
-    banner and the shell prompt are emitted by the transport, not by the command layer, so no
-    probe that inspects a command reply can ever see them. Both responders below are served
-    over that same transport, so both carry it.
+    Built from the same functions and constants the server uses, so the probe and the
+    transport cannot drift apart. This is the text Task 4.13's suite was structurally blind
+    to: the identification string, the login banner and the shell prompt are all emitted by
+    the transport, not by the command layer, so no probe that inspects a command reply can
+    ever see them. Both responders below are served over that same transport.
     """
     host = VirtualHost()
-    return session_banner(host) + shell_prompt(host.user, host.hostname, host.cwd)
+    return (f"SSH-2.0-{SERVER_VERSION}\r\n"
+            + session_banner(host)
+            + shell_prompt(host.user, host.hostname, host.cwd))
 
 
 def probe_static() -> tuple:

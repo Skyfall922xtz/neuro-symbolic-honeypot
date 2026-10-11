@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,24 @@ _PRIVATE_NETWORKS = tuple(
 # Both are module-level functions so the probe suite can assert on the exact bytes offline,
 # and so the transport and the probe cannot drift apart.
 # ---------------------------------------------------------------------------
+# The SSH identification string. AsyncSSH announces ITSELF by default — `AsyncSSH_2.24.1` —
+# which names the honeypot framework before authentication and before the banner is ever sent.
+# It is a critical tell, and no offline probe could see it, because AsyncSSH emits it rather
+# than this module: only the live validation, reading a real client's `-vv` output, found it.
+# This is what a patched Ubuntu 22.04 host reports.
+SERVER_VERSION = "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"
+
+# Frameworks that announce themselves in the identification string. Any of these is a
+# give-away, so the preamble probe family checks the string as well as the banner.
+_FRAMEWORK_SIGNATURES = re.compile(
+    r"AsyncSSH|paramiko|libssh|Twisted|Cowrie|dropbear|Golang|crypto/ssh", re.I)
+
+
+def _identification_string_discloses_framework(text: str) -> bool:
+    """The SSH identification string must name a real sshd, not the framework behind it."""
+    return bool(_FRAMEWORK_SIGNATURES.search(text))
+
+
 def shell_prompt(user: str, hostname: str, cwd: str) -> str:
     """The bash prompt a real Ubuntu host renders: `\\u@\\h:\\w\\$`.
 
@@ -470,19 +489,20 @@ async def _interactive_process(
             await _exec_once(process, engine_factory, command, event_hub)
             return
 
-        if not term_type:
-            # No PTY was requested. Real sshd answers exactly this.
-            process.stderr.write("PTY allocation request failed on channel 0\r\n")
-            process.exit(1)
-            return
-
+        # A shell channel is served whether or not a PTY was allocated, and whatever TERM
+        # says. Real sshd runs the shell in both cases (without job control when there is no
+        # PTY), and the live validation caught this: `ssh -tt ... < file` sends an EMPTY TERM
+        # because there is no local terminal, and refusing that produced
+        # "PTY allocation request failed on channel 0" — an offline-written check that no real
+        # host would ever produce. `term_type` is recorded for the dashboard and not gated on.
         engine: LiveSessionEngine = engine_factory()
         peer = process.get_extra_info("peername") if hasattr(process, "get_extra_info") else None
         remote_ip = str(peer[0]) if peer else "local client"
         _publish_dashboard_event(
             event_hub,
             "session_started",
-            {"session_id": engine.session_id, "remote_ip": remote_ip, "transport": "ssh"},
+            {"session_id": engine.session_id, "remote_ip": remote_ip, "transport": "ssh",
+             "term_type": term_type or ""},
         )
         # The MOTD a real Ubuntu host prints. The previous banner announced the honeypot.
         process.stdout.write(session_banner(engine.host))
@@ -616,6 +636,7 @@ async def start_server_async(
         port,
         server_host_keys=[str(host_key_path)],
         authorized_client_keys=str(authorized_client_key_path),
+        server_version=SERVER_VERSION,
         process_factory=process_factory,
         line_editor=False,
         encoding="utf-8",

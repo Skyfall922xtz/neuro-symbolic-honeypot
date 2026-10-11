@@ -219,14 +219,13 @@ class FakeProcess:
         self.exit_status = status
 
 
-@pytest.mark.parametrize("bad_request", [{"subsystem": "sftp"}, {"term_type": None}])
-def test_interactive_handler_rejects_subsystems_and_a_missing_pty(bad_request) -> None:
-    """Only two requests are genuinely refused, and neither refusal names the simulation.
+@pytest.mark.parametrize("bad_request", [{"subsystem": "sftp"}])
+def test_interactive_handler_rejects_subsystems(bad_request) -> None:
+    """A subsystem request is the ONE thing genuinely refused, and it is not named as a decoy.
 
     Task 4.16: an EXEC request (`ssh host 'whoami'`) used to be refused here, with a message
     that mentioned a simulation — simultaneously a tell and an invitation to keep probing. It
-    is now served (see the exec tests below). A subsystem request and a channel with no PTY
-    are the only real refusals, and both answer the way sshd does.
+    is now served (see the exec tests below).
     """
     process = FakeProcess("whoami\n", **bad_request)
     factory_calls = []
@@ -242,6 +241,20 @@ def test_interactive_handler_rejects_subsystems_and_a_missing_pty(bad_request) -
     assert process.stderr.writes
     assert "simulated" not in "".join(process.stderr.writes).lower()
     assert not factory_calls
+
+
+def test_a_shell_without_a_pty_is_still_served() -> None:
+    """Real sshd runs the shell whether or not a PTY was allocated.
+
+    The live validation caught this: `ssh -tt ... < file` sends an EMPTY TERM because there is
+    no local terminal, and an offline-written check that rejected it produced
+    "PTY allocation request failed on channel 0" — a reply no real host produces.
+    """
+    process = FakeProcess("whoami\r\n", term_type=None)
+    engine = FakeEngine()
+    asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5))
+    assert engine.commands == ["whoami"]
+    assert "root" in "".join(process.stdout.writes)
 
 
 def test_exec_request_is_served_not_refused() -> None:
