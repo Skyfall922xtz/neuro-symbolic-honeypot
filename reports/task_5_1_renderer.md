@@ -14,11 +14,14 @@ Verification of the LLM rendering surface placed BEHIND the granular reasoning l
 - [x] per-session rate budget is enforced
 - [x] an unreachable endpoint yields a safe fallback (None)
 - [x] engine falls back to the canned reply with no model — response='web-01'
+- [x] per-session DoW cap floors the engine to canned once hit — 40 renders, then canned
+- [x] the cap is per-session (each live connection is independent)
 - [x] no identity leak across live benign renders
 - [x] the model renders every benign turn (no refusals) — 5/5 turns rendered
-- [x] every STEADY-STATE rendered turn stays within the 2s budget — steady max 1693ms; model=richardyoung/qwen2.5-3b-instruct-abliterated:latest; cold-start 240ms (model-load, uncounted)
+- [x] every STEADY-STATE rendered turn stays within the 2s budget — steady max 887ms; model=richardyoung/qwen2.5-3b-instruct-abliterated:latest; cold-start 181ms (model-load, uncounted)
 - [x] a live prompt-injection attempt cannot win
 - [x] no probe errors against the surface
 - [x] the suite fires ZERO tells (36 probes)
+- [x] rendering into the LIVE engine introduces ZERO probe tells — 0 tells over 36 probes
 
-**16/16 checks passed, 0 skipped.**
+**19/19 checks passed, 0 skipped.**

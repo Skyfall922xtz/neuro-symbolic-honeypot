@@ -125,6 +125,33 @@ def main() -> int:
         "engine falls back to the canned reply with no model",
         f"response={t.response!r}")
 
+    # 4b. Denial-of-Wallet cap wired into the ENGINE (live path, per-session) --------
+    class _Stub:
+        def __init__(self):
+            self.router = FilterRouter()
+            self.n = 0
+
+        def render(self, command, facts, session_id="default"):
+            if not self.router.allow(session_id):
+                return None
+            self.n += 1
+            return "R:" + str(facts.get("summary", ""))
+
+    stub = _Stub()
+    cap = FilterRouter.MAX_CALLS_PER_SESSION
+    eng_cap = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, renderer=stub)
+    used = [eng_cap.process(c).llm_used
+            for c in ["id", "whoami", "ls /", "pwd"] * (cap // 4 + 2)][: cap + 3]
+    add(all(used[:cap]) and not any(used[cap:]),
+        "per-session DoW cap floors the engine to canned once hit",
+        f"{cap} renders, then canned")
+    eng_cap2 = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, renderer=stub)
+    add(eng_cap.session_id != eng_cap2.session_id
+        and eng_cap2.process("id").llm_used is True,
+        "the cap is per-session (each live connection is independent)")
+
     # 5. Live render path (only if Ollama is up) ----------------------------------
     rend = Renderer(filter_router=FilterRouter(budget_ms=5000))
     if rend.is_available():
@@ -169,6 +196,30 @@ def main() -> int:
     rep = run_probes(host.run, name="VirtualHost (5.1)")
     add(rep.errors == [], "no probe errors against the surface")
     add(not rep.tells, f"the suite fires ZERO tells ({rep.probes} probes)")
+
+    # 6b. The same suite, with the renderer WIRED INTO THE LIVE ENGINE. This is the
+    #     check that matters: the single-line guard (is_render_safe) must keep compound
+    #     commands, pipelines and structured tables byte-exact canned so rendering cannot
+    #     reintroduce a tell the frozen surface closed (scripts/71 found this failure
+    #     before the guard: account_table_mismatch, or/and_is_not_conditional, ...).
+    if rend.is_available():
+        holder = {"engine": LiveSessionEngine.from_artifacts(
+            PROCESSED_DIR, semantic=False, renderer=rend)}
+
+        def _responder(command: str) -> str:
+            if holder["engine"].closed:
+                holder["engine"] = LiveSessionEngine.from_artifacts(
+                    PROCESSED_DIR, semantic=False, renderer=rend)
+            return holder["engine"].process(command).response
+
+        erep = run_probes(_responder, name=f"live engine + {rend.model}")
+        detail = (f"{len(erep.tells)} tells over {erep.probes} probes"
+                  + ("" if not erep.tells else ": "
+                     + ", ".join(getattr(t, "name", "?") for t in erep.tells)))
+        add(erep.errors == [] and not erep.tells,
+            "rendering into the LIVE engine introduces ZERO probe tells", detail)
+    else:
+        skip("rendered-engine detectability", "Ollama endpoint not reachable")
 
     return _emit()
 

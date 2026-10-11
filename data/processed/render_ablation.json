@@ -1,0 +1,304 @@
+{
+  "generated_at": "2026-10-11T19:05:39+00:00",
+  "renderer": {
+    "model": "richardyoung/qwen2.5-3b-instruct-abliterated:latest",
+    "available": true
+  },
+  "renderer_offline": false,
+  "decision_preservation": {
+    "coherence": "family",
+    "sessions": 253,
+    "control": {
+      "mean_dwell_turns": 5.565217391304348,
+      "completion_rate": 0.4150197628458498,
+      "abandon_rate": 0.5849802371541502,
+      "mean_final_suspicion": 0.6989723320158104,
+      "mean_coherent_turns": 3.652173913043478,
+      "coherence_rate": 0.46542443064182193,
+      "mean_intelligence_yield": 1.4110671936758894,
+      "mean_uncertainty_reduction": 0.7484101225553019,
+      "mean_candidate_reduction": 6.865612648221344,
+      "contradiction_rate": 0.019762845849802372,
+      "mean_final_survivors": 24.632411067193676
+    },
+    "rendered_reply_path": {
+      "mean_dwell_turns": 5.565217391304348,
+      "completion_rate": 0.4150197628458498,
+      "abandon_rate": 0.5849802371541502,
+      "mean_final_suspicion": 0.6989723320158104,
+      "mean_coherent_turns": 3.652173913043478,
+      "coherence_rate": 0.46542443064182193,
+      "mean_intelligence_yield": 1.4110671936758894,
+      "mean_uncertainty_reduction": 0.7484101225553019,
+      "mean_candidate_reduction": 6.865612648221344,
+      "contradiction_rate": 0.019762845849802372,
+      "mean_final_survivors": 24.632411067193676
+    },
+    "absolute_deltas": {
+      "mean_dwell_turns": 0.0,
+      "completion_rate": 0.0,
+      "abandon_rate": 0.0,
+      "mean_final_suspicion": 0.0,
+      "mean_coherent_turns": 0.0,
+      "coherence_rate": 0.0,
+      "mean_intelligence_yield": 0.0,
+      "mean_uncertainty_reduction": 0.0,
+      "mean_candidate_reduction": 0.0,
+      "contradiction_rate": 0.0,
+      "mean_final_survivors": 0.0
+    },
+    "max_delta": 0.0,
+    "control_summary": {
+      "name": "control",
+      "sessions": 253,
+      "ttp_entropy_bits": 5.3803,
+      "ttp_entropy_normalized": 0.9109,
+      "distinct_ttps_named": 60,
+      "intelligence_yield_ttps_per_session": 1.4111,
+      "interaction_depth_commands_per_session": 1.5257,
+      "deception_persistence": 0.2727,
+      "dwell_turns": {
+        "mean": 5.5652,
+        "median": 6,
+        "n": 253
+      },
+      "dwell_wall_clock": {
+        "mean_ms": null,
+        "n": 0
+      },
+      "cost_asymmetry": {
+        "sessions": 253,
+        "commands": 1408,
+        "defender_total_ms": null,
+        "defender_per_command_ms": null,
+        "attacker_cost_model": "absent",
+        "attacker_total": null,
+        "advantage_ratio": null
+      },
+      "completion_rate": 0.415,
+      "abandon_rate": 0.585
+    },
+    "rendered_summary": {
+      "name": "rendered-reply-path",
+      "sessions": 253,
+      "ttp_entropy_bits": 5.3803,
+      "ttp_entropy_normalized": 0.9109,
+      "distinct_ttps_named": 60,
+      "intelligence_yield_ttps_per_session": 1.4111,
+      "interaction_depth_commands_per_session": 1.5257,
+      "deception_persistence": 0.2727,
+      "dwell_turns": {
+        "mean": 5.5652,
+        "median": 6,
+        "n": 253
+      },
+      "dwell_wall_clock": {
+        "mean_ms": null,
+        "n": 0
+      },
+      "cost_asymmetry": {
+        "sessions": 253,
+        "commands": 1408,
+        "defender_total_ms": null,
+        "defender_per_command_ms": null,
+        "attacker_cost_model": "absent",
+        "attacker_total": null,
+        "advantage_ratio": null
+      },
+      "completion_rate": 0.415,
+      "abandon_rate": 0.585
+    }
+  },
+  "reply_surface": {
+    "battery": [
+      "whoami",
+      "id",
+      "uname -a",
+      "cat /etc/hostname",
+      "ls /",
+      "ls -l /etc",
+      "htop",
+      "docker ps",
+      "systemctl status nginx",
+      "nmap -sS 127.0.0.1",
+      "git status",
+      "pip list"
+    ],
+    "canned": {
+      "rows": [
+        {
+          "command": "whoami",
+          "latency_ms": 8.55,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "id",
+          "latency_ms": 7.86,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "uname -a",
+          "latency_ms": 6.62,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "cat /etc/hostname",
+          "latency_ms": 280.12,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "ls /",
+          "latency_ms": 6.55,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "ls -l /etc",
+          "latency_ms": 6.44,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "htop",
+          "latency_ms": 5.67,
+          "llm_used": false,
+          "off_battery_gap": true
+        },
+        {
+          "command": "docker ps",
+          "latency_ms": 6.51,
+          "llm_used": false,
+          "off_battery_gap": true
+        },
+        {
+          "command": "systemctl status nginx",
+          "latency_ms": 6.52,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "nmap -sS 127.0.0.1",
+          "latency_ms": 7.11,
+          "llm_used": false,
+          "off_battery_gap": true
+        },
+        {
+          "command": "git status",
+          "latency_ms": 7.67,
+          "llm_used": false,
+          "off_battery_gap": true
+        },
+        {
+          "command": "pip list",
+          "latency_ms": 8.0,
+          "llm_used": false,
+          "off_battery_gap": false
+        }
+      ],
+      "mean_latency_ms": 29.8,
+      "rich_repeat_distinct_replies": 1,
+      "off_battery": [
+        "htop",
+        "docker ps",
+        "nmap -sS 127.0.0.1",
+        "git status"
+      ]
+    },
+    "rendered": {
+      "rows": [
+        {
+          "command": "whoami",
+          "latency_ms": 206.75,
+          "llm_used": true,
+          "off_battery_gap": false
+        },
+        {
+          "command": "id",
+          "latency_ms": 250.21,
+          "llm_used": true,
+          "off_battery_gap": false
+        },
+        {
+          "command": "uname -a",
+          "latency_ms": 892.89,
+          "llm_used": true,
+          "off_battery_gap": false
+        },
+        {
+          "command": "cat /etc/hostname",
+          "latency_ms": 125.49,
+          "llm_used": true,
+          "off_battery_gap": false
+        },
+        {
+          "command": "ls /",
+          "latency_ms": 693.01,
+          "llm_used": true,
+          "off_battery_gap": false
+        },
+        {
+          "command": "ls -l /etc",
+          "latency_ms": 8.97,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "htop",
+          "latency_ms": 200.98,
+          "llm_used": true,
+          "off_battery_gap": true
+        },
+        {
+          "command": "docker ps",
+          "latency_ms": 140.48,
+          "llm_used": true,
+          "off_battery_gap": true
+        },
+        {
+          "command": "systemctl status nginx",
+          "latency_ms": 7.84,
+          "llm_used": false,
+          "off_battery_gap": false
+        },
+        {
+          "command": "nmap -sS 127.0.0.1",
+          "latency_ms": 161.61,
+          "llm_used": true,
+          "off_battery_gap": true
+        },
+        {
+          "command": "git status",
+          "latency_ms": 157.55,
+          "llm_used": true,
+          "off_battery_gap": true
+        },
+        {
+          "command": "pip list",
+          "latency_ms": 192.4,
+          "llm_used": true,
+          "off_battery_gap": false
+        }
+      ],
+      "mean_latency_ms": 253.18,
+      "rendered_turns": 10,
+      "rich_repeat_distinct_replies": 1,
+      "off_battery": [
+        "htop",
+        "docker ps",
+        "nmap -sS 127.0.0.1",
+        "git status"
+      ],
+      "leaks": []
+    }
+  },
+  "detectability_with_renderer": {
+    "probes": 36,
+    "tells": 0,
+    "tell_names": [],
+    "errors": []
+  }
+}

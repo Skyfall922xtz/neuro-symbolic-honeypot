@@ -94,6 +94,29 @@ def sanitize_command(command: str) -> str:
     return text.replace("\n", "; ").replace("\r", "")
 
 
+def is_render_safe(command: str, canned_reply: str) -> bool:
+    """Whether this reply may be PHRASED by the model instead of served byte-exact.
+
+    The renderer's job is to make a self-contained output read like a real host wrote it.
+    It must not rephrase content whose EXACT STRUCTURE is load-bearing. Measured
+    (scripts/71_render_ablation.py): rendering compound commands (`&&`/`||`/`;`), shell
+    pipelines (`|`), redirects/substitutions, or multi-line structured replies (account
+    tables, listings, state-mutation sequences) trips probe tells the frozen surface had
+    closed — `account_table_mismatch`, `or/and_is_not_conditional`,
+    `readable_but_not_removable`. A model asked to copy `host_output` for
+    `false || whoami` or a `cat /etc/shadow` table can drop a line or collapse stages and
+    the two halves then disagree. Single-line identity/version outputs reproduce verbatim
+    and are safe. Everything else stays canned byte-exact — the renderer is a fidelity
+    ENHANCEMENT for the common case, never a rewrites-structure tool.
+    """
+    if any(op in command for op in ("&&", "||", "|", ";", "`", "(", ")", "<", ">")):
+        return False
+    stripped = canned_reply.strip("\n")
+    if not stripped or "\n" in stripped:
+        return False
+    return len(stripped) <= _MAX_REPLY_CHARS
+
+
 def validate_reply(reply: str) -> str | None:
     """Return the reply if structurally plausible shell output, else None.
 
