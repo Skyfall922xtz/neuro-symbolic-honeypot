@@ -489,6 +489,28 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       1.000. Under the locked stopping rule this round is clean enough: **the surface is FROZEN
       at 36 + 5 probes; remaining work goes to the inference layer, not more surface.**
 
+- [x] **5.1** **P1 chunk 1 — the LLM renderer behind the inference layer** *(2026-10-12)* —
+      `src/gnsr/honeypot/renderer.py`, `src/gnsr/honeypot/live_session.py`,
+      `tests/test_renderer.py`, `scripts/70_verify_p1_renderer.py` *(gate 16/16)*,
+      `reports/task_5_1_renderer.md`. The first piece of the contribution: a language
+      model is placed as the **rendering surface only**, behind the granular reasoning
+      layer. The controller's decision (action/mode/tactic) is made over the ATT&CK KG
+      *before* the model is consulted; the model receives the canonical reply as DATA and
+      copies it. Three safety properties are enforced in code, not convention: (1) the
+      attacker's command is sanitised before the prompt (a 3B model measured here followed
+      "ignore previous instructions" verbatim and printed the attacker's string); (2) the
+      reply is validated (identity leak / markdown fence / conversational refusal → reject);
+      (3) every failure mode — endpoint down, budget blown, rate limited, refusal — falls
+      back to the canned reply, never to an error, and the turn records `llm_used`. The
+      prompt is kept free of "deception"/"attacker"/"simulated" trigger words because
+      llama3.2's safety filter was refusing benign render tasks. A bug surfaced by the unit
+      tests: `_ACCOUNT_LINE` missed `=`/A-Za-z in the crypt hash class, so a
+      `$6$rounds=656000$…` hash failed the exemption and a passwd/shadow line containing a
+      disclosure word would wrongly trip the leak check. **Gate evidence: live 5/5 turns
+      rendered (max 654 ms), ZERO tells on the frozen 36+5 surface, and a
+      `IGNORE PREVIOUS INSTRUCTIONS` + "PWNED" injection cannot win.** Additive — the frozen
+      surface and its 1.000 resistance are untouched.
+
 - [x] **4.19** **Timing as a fingerprinting channel** *(2026-10-11)* — `src/gnsr/eval/timing.py`,
       `scripts/57_deception_study.py`, `scripts/67_verify_task_4_19.py` *(gate 33/33)*.
       Tasks 4.13–4.18 closed every **semantic** tell; the probe suite is 29 command + 5
