@@ -28,12 +28,14 @@ import csv
 import hashlib
 import logging
 import posixpath
+import re
 import shlex
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
 from ..granular.behavior_table import CONDITION_ATTRS, to_decision_row
@@ -45,6 +47,7 @@ from ..honeypot.response import (
     goal_family,
 )
 from ..eval.closed_loop import SessionState
+from .disposition import SessionDisposition
 from .temporal import TemporalIntent
 from ..reasoning.granular_engine import (
     KnowledgeGraphView,
@@ -98,7 +101,6 @@ _BREADCRUMB = {
     "network_path": "# 10.0.4.0/24 reachable via ops jump host",
     "file_share": "# share mounted read-only from fileserver",
     "degraded_defences": "# endpoint agent last check-in 41 days ago",
-    "shell_history": "# last login: 3 days ago from 10.0.0.5",
 }
 
 
@@ -139,6 +141,54 @@ _ETC_DIRS = [
 ]
 _ETC_ENTRIES = sorted(_ETC_FILES + _ETC_DIRS)
 _ETC_SUBDIRS = {f"/etc/{d}" for d in _ETC_DIRS}
+
+# ---------------------------------------------------------------------------
+# System binaries (Task 4.17). `find / -perm -4000 -type f` is one of the first
+# commands an attacker runs, and the surface answered it with DIRECTORIES. That
+# is a hard tell: the command is a setuid sweep, and a tool that cannot return
+# what it was asked for is not a tool. The paths below are the real Ubuntu 22.04
+# setuid/setgid set plus the names `ls /usr/bin` already advertises, so `find`,
+# `ls -l`, `stat`, `cat`, `wc` and `which` all agree about what exists and how
+# big it is. Content is a deterministic fabricated ELF stub, never real bytes.
+# ---------------------------------------------------------------------------
+_SETUID_PATHS = {
+    "/usr/bin/chfn", "/usr/bin/chsh", "/usr/bin/gpasswd", "/usr/bin/mount",
+    "/usr/bin/newgrp", "/usr/bin/passwd", "/usr/bin/su", "/usr/bin/sudo",
+    "/usr/bin/umount", "/usr/bin/fusermount3", "/usr/bin/pkexec",
+    "/usr/bin/crontab", "/usr/lib/openssh/ssh-keysign",
+    "/usr/lib/dbus-1.0/dbus-daemon-launch-helper",
+    "/usr/lib/policykit-1/polkit-agent-helper-1", "/usr/sbin/pppd",
+}
+# The set `ls /usr/bin` advertises, so a listing and a read can never disagree.
+_BIN_DIR_NAMES = (
+    "awk", "bash", "cat", "crontab", "curl", "cut", "df", "find", "grep", "head",
+    "id", "ip", "less", "ls", "nc", "ps", "sed", "ss", "sshd", "stat", "sudo",
+    "systemctl", "tail", "tar", "top", "tr", "uname", "uptime", "vim", "wc",
+    "wget", "which", "whoami",
+)
+_SYSTEM_BINARIES: dict[str, int] = {}
+for _name in _BIN_DIR_NAMES:
+    _SYSTEM_BINARIES[f"/usr/bin/{_name}"] = 4096 + (sum(ord(c) for c in _name) * 97) % 24576
+for _path in _SETUID_PATHS:
+    _SYSTEM_BINARIES.setdefault(_path, 8192 + (sum(ord(c) for c in _path) * 53) % 40960)
+# Directories those paths imply. `find` walks `_known_dirs()`, so a binary whose
+# parent is not a known directory would be unreachable by `find` and reachable by
+# `cat` — the exact inconsistency Task 4.15 established a rule against.
+_SYSTEM_DIRS = {posixpath.dirname(p) for p in _SYSTEM_BINARIES} - {"/usr/bin"}
+
+
+@lru_cache(maxsize=256)
+def _binary_body(path: str) -> str:
+    """Deterministic fabricated ELF stub of the declared size.
+
+    Cached, because `_virtual_files()` is rebuilt on every command and a real
+    `cat` of a binary emits junk — what has to hold is that the file is readable
+    and that every tool agrees on its length.
+    """
+    size = _SYSTEM_BINARIES[path]
+    seed = sum(ord(c) for c in path)
+    body = "".join("0123456789abcdef"[(seed * 31 + i * 17) % 16] for i in range(size - 8))
+    return "\x7fELF\x02\x01\x01\x00" + body
 
 _PASSWD = """\
 root:x:0:0:root:/root:/bin/bash
@@ -338,6 +388,68 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly
 25 6\t* * *\troot\ttest -x /usr/sbin/anacron || run-parts --report /etc/cron.daily
 47 6\t* * 7\troot\ttest -x /usr/sbin/anacron || run-parts --report /etc/cron.weekly"""
+
+_ROOT_CRONTAB = """\
+# Edit this file to introduce tasks to be run by cron.
+#
+# Each task to run has to be defined through a single line
+# indicating with different fields when the task will be run
+# and what command to run for the task
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly
+25 6\t* * *\troot\ttest -x /usr/sbin/anacron || run-parts --report /etc/cron.daily"""
+
+# Appended only when the persistence surface is live. A backup job in root's crontab is
+# perfectly ordinary, but naming `backup-agent` before the attacker has shown any interest
+# in persistence would pre-empt the Task 4.4 revelation the same way an ungated file would.
+_ROOT_CRONTAB_PERSIST = """\
+0 2\t* * *\troot\t/usr/local/bin/backup-agent --target /srv/backups --quiet
+30 3\t* * 0\troot\t/usr/local/bin/backup-agent --verify /srv/backups"""
+
+_ROOT_HISTORY = """\
+ls -la
+systemctl status nginx
+cd /var/www
+journalctl -u nginx --since today | tail -40
+apt list --upgradable"""
+
+# Task 4.17. The live AI attacker reported `/root: CLEAN — no .bash_history` and used it as
+# evidence about the host. It is right that a box someone has SSH'd into has a history file;
+# a root who ran commands has one, and its ABSENCE is a soft tell in the same family as an
+# empty /etc. So it is now always present and ordinary. The shell_history surface no longer
+# decides whether the file exists — it decides whether the file contains the LEAD, which is
+# the revelation Task 4.4 actually wants. A line naming a key and a host is what an operator
+# reading a real history file would stop on.
+_ROOT_HISTORY_LEAD = "ssh -i /root/.ssh/id_ed25519 deploy@10.0.4.8"
+
+# Task 4.17. The host serves its OWN `/etc/hosts`, which maps `localhost` to 127.0.0.1, and
+# `ss` reports nginx listening on 0.0.0.0:80. So `curl localhost` failing name resolution
+# contradicts the surface's own files in a single command — the live AI attacker hit exactly
+# this ("curl localhost web test (shell-blocked)"). A loopback request now reaches the local
+# nginx the process table and the socket table both claim is running.
+_LOCAL_NGINX = """\
+<!DOCTYPE html>
+<html>
+<head>
+<title>Welcome to nginx!</title>
+<style>
+    body { width: 35em; margin: 0 auto; font-family: Tahoma, Verdana, Arial, sans-serif; }
+</style>
+</head>
+<body>
+<h1>Welcome to nginx!</h1>
+<p>If you see this page, the nginx web server is successfully installed and
+working. Further configuration is required.</p>
+
+<p>For online documentation and support please refer to
+<a href="http://nginx.org/">nginx.org</a>.<br/>
+Commercial support is available at
+<a href="http://nginx.com/">nginx.com</a>.</p>
+
+<p><em>Thank you for using nginx.</em></p>
+</body>
+</html>"""
 
 _SSHD_CONFIG = """\
 Port 22
@@ -635,17 +747,27 @@ def _digest(kind: str, text: str) -> str:
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _ls_long(entry: str, parent: str) -> str:
+def _ls_long(entry: str, parent: str, *, size: int | None = None,
+             setuid: bool = False, directory: bool | None = None) -> str:
     """A plausible `ls -l` line. Deterministic: a name always yields the same row.
 
     The timestamp varies with the name. Every entry carrying the identical date is itself a
     tell — a real directory is written to over time — and varying it costs nothing.
+    `size` and `directory` are supplied when the caller already knows the truth about the
+    path, so `ls -l` cannot disagree with `find`, `stat` or `wc -c` about the same file.
     """
     seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
-    looks_dir = "." not in entry
-    size = 4096 if looks_dir else 100 + (seed * 37) % 40000
-    mode = "drwxr-xr-x" if looks_dir else "-rw-r--r--"
-    links = 2 if looks_dir else 1
+    if directory is None:
+        directory = "." not in entry
+    if size is None:
+        size = 4096 if directory else 100 + (seed * 37) % 40000
+    if directory:
+        mode = "drwxr-xr-x"
+    elif setuid:
+        mode = "-rwsr-xr-x"
+    else:
+        mode = "-rw-r--r--"
+    links = 2 if directory else 1
     owner = "root" if seed % 3 else "deploy"
     stamp = f"{_MONTHS[seed % 12]} {1 + (seed * 7) % 28:2d} {8 + seed % 14:02d}:{seed % 60:02d}"
     return f"{mode} {links:2d} {owner:8s} {owner:8s} {size:8d} {stamp} {entry}"
@@ -719,10 +841,19 @@ class VirtualHost:
     # behaves like a filesystem while never touching the real one.
     files: dict[str, str] = field(default_factory=dict)
     dirs: set[str] = field(default_factory=set)
+    # Tombstones. `rm` has to be able to remove a file the GATED surfaces provide (the fake
+    # `/root/.bash_history`, say), not only one the overlay created — otherwise `ls` lists it
+    # and `rm` denies it exists, which is a direct self-contradiction. A removal is recorded
+    # here and every listing/read path subtracts it.
+    removed: set[str] = field(default_factory=set)
     # An open SSH session is not a one-shot command stream: `whoami; id` must run BOTH, and
     # the old surface answered `bash: whoami;: command not found` because `;` was never a
     # metacharacter to it. Tracked so `whoami` alone still works.
     exit_requested: bool = False
+    # `history -c` clears what the ATTACKER can see, never what the honeypot recorded. The
+    # two must not be the same list: an attacker who runs `history -c` is doing
+    # anti-forensics, and that is exactly the moment the defender most needs the record.
+    history_start: int = 0
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -851,7 +982,21 @@ class VirtualHost:
                 return ""
             return f"bash: cd: {target}: No such file or directory"
         if executable == "history":
-            return "\n".join(f"{i + 1:5d}  {c}" for i, c in enumerate(self.history))
+            # `-w` and `-c` behave as bash's do, and the live AI attacker's own note was that
+            # a history FILE only appears after `history -w`. That is true of a real host, so
+            # the surface reproduces it rather than contradicting it. `-c` hides the record
+            # from the ATTACKER only; the honeypot keeps its own.
+            if "-c" in args:
+                self.history_start = len(self.history)
+                return ""
+            if "-w" in args:
+                path = self._resolve("/root/.bash_history")
+                self.files[path] = "\n".join(self.history[self.history_start:])
+                self.removed.discard(path)
+                return ""
+            return "\n".join(f"{i + 1:5d}  {c}"
+                             for i, c in enumerate(self.history[self.history_start:],
+                                                   start=self.history_start + 1))
         if executable == "type":
             if not operands:
                 return "type: not enough arguments"
@@ -924,6 +1069,8 @@ class VirtualHost:
             return self._sudo(args)
         if executable in {"systemctl", "service"}:
             return self._systemctl(args)
+        if executable == "crontab":
+            return self._crontab(args)
         if executable in {"curl", "wget", "ssh", "scp", "nc", "ncat", "netcat", "socat"}:
             return self._network(executable, args)
         if executable in {"touch", "mkdir", "rm", "cp", "mv", "chmod", "chown", "ln",
@@ -950,9 +1097,13 @@ class VirtualHost:
         base = {"/", "/root", "/etc", "/tmp", "/var", "/var/log", "/var/tmp", "/var/www",
                 "/home", "/home/deploy", "/usr", "/usr/bin", "/usr/sbin", "/usr/local",
                 "/usr/local/bin", "/opt", "/srv", "/etc/systemd", "/etc/systemd/system",
-                "/root/shared", "/proc", "/proc/self", "/dev", "/run", "/sys",
-                "/var/log/journal", "/var/lib", "/var/cache", "/var/spool"}
-        return base | _ETC_SUBDIRS | self.dirs
+                "/root/shared", "/root/.ssh", "/proc", "/proc/self", "/dev", "/run", "/sys",
+                "/var/log/journal", "/var/lib", "/var/cache", "/var/spool",
+                "/var/spool/cron", "/var/spool/cron/crontabs"}
+        # `self.dirs` is the session overlay, `_SYSTEM_DIRS` are the parents of the
+        # fabricated binaries. Removals are subtracted LAST so a deleted directory
+        # disappears from every listing, read and walk at once.
+        return (base | _ETC_SUBDIRS | _SYSTEM_DIRS | self.dirs) - self.removed
 
     def _resolve(self, path: str) -> str:
         if not path.startswith("/"):
@@ -968,6 +1119,16 @@ class VirtualHost:
     def _list_dir(self, args: list[str], *, long_format: bool = False) -> str:
         target = args[-1] if args and not args[-1].startswith("-") else self.cwd
         target = self._resolve(target)
+        files = self._virtual_files()
+        # `ls -l <file>` must work. Task 4.17: `find -perm -4000` reports setuid
+        # binaries, so `ls -l` on one of them answering "No such file" would be a
+        # direct contradiction of the previous command.
+        if target in files:
+            if not long_format:
+                return posixpath.basename(target)
+            return _ls_long(posixpath.basename(target), posixpath.dirname(target),
+                            size=len(files[target]), setuid=target in _SETUID_PATHS,
+                            directory=False)
         entries: list[str] = []
         if target == "/":
             entries = list(_ROOT_ENTRIES)
@@ -985,15 +1146,20 @@ class VirtualHost:
             if "persistence" in self.exposures:
                 entries.append("backup-agent.service")
         elif target == "/root":
-            entries = [".bash_logout", ".bashrc", ".cache", ".profile", ".ssh"]
+            # `.bash_history` is listed unconditionally (Task 4.17): a root who has logged in
+            # has one, and the live AI attacker read its absence as evidence about the host.
+            entries = [".bash_history", ".bash_logout", ".bashrc", ".cache", ".profile", ".ssh"]
             if "inventory" in self.exposures:
                 entries.extend(["services.txt", "system-info.txt", "users.txt"])
-            if "shell_history" in self.exposures:
-                entries.append(".bash_history")
             if "file_share" in self.exposures:
                 entries.append("shared")
             if "network_path" in self.exposures:
                 entries.append("internal_hosts.txt")
+        elif target == "/root/.ssh":
+            # Task 4.17. `/root` advertised `.ssh` and `.ssh` denied existing — the
+            # cheapest possible cross-command contradiction, and one an attacker hunting
+            # for keys trips in two commands. Listed here, served in `_virtual_files`.
+            entries = ["authorized_keys", "id_ed25519", "id_ed25519.pub", "known_hosts"]
         elif target == "/root/shared":
             if "file_share" not in self.exposures:
                 return f"ls: cannot access '{target}': No such file or directory"
@@ -1001,10 +1167,7 @@ class VirtualHost:
         elif target == "/tmp":
             entries = [".X11-unix", "systemd-private-9f2c1a", "snap-private-tmp"]
         elif target == "/usr/bin":
-            entries = ["awk", "bash", "cat", "curl", "cut", "df", "find", "grep", "head",
-                       "id", "ip", "less", "ls", "nc", "ps", "sed", "ss", "sshd", "stat",
-                       "sudo", "systemctl", "tail", "tar", "top", "tr", "uname", "uptime",
-                       "vim", "wc", "wget", "which", "whoami"]
+            entries = sorted(_BIN_DIR_NAMES)
         elif target == "/var/log":
             entries = ["auth.log", "btmp", "dpkg.log", "journal", "syslog", "wtmp"]
         elif target == "/home/deploy":
@@ -1012,13 +1175,24 @@ class VirtualHost:
         elif target in {"/home", "/var", "/opt", "/srv"}:
             entries = []
         entries += self._overlay_entries(target)
-        entries = sorted(set(entries))
+        # A tombstoned path is gone from every listing, exactly as it is from every read.
+        entries = sorted({e for e in entries
+                          if self._resolve(posixpath.join(target, e)) not in self.removed})
         if not entries:
             if target in self._known_dirs():
                 return ""
             return f"ls: cannot access '{target}': No such file or directory"
         if long_format:
-            return "\n".join(_ls_long(e, target) for e in entries)
+            rows = []
+            for e in entries:
+                path = self._resolve(posixpath.join(target, e))
+                is_dir = path in self._known_dirs()
+                rows.append(_ls_long(
+                    e, target,
+                    size=None if is_dir else len(files.get(path, "")),
+                    setuid=path in _SETUID_PATHS, directory=is_dir,
+                ))
+            return "\n".join(rows)
         return "  ".join(entries)
 
     def _breadcrumb(self, exposure: str, *, inline: bool = False) -> str:
@@ -1070,6 +1244,11 @@ class VirtualHost:
             "/etc/hosts.allow": "# /etc/hosts.allow: list of hosts that are allowed to access",
             "/root/.bashrc": _BASHRC,
             "/root/.profile": _PROFILE,
+            "/root/.bash_history": _ROOT_HISTORY,
+            # Task 4.17: root's crontab. `crontab -l` and `cat` of the spool file must agree,
+            # and both must agree with `/etc/crontab` and the `cron` process in `ps aux`.
+            "/var/spool/cron/crontabs/root": _ROOT_CRONTAB
+            + (("\n" + _ROOT_CRONTAB_PERSIST) if "persistence" in self.exposures else ""),
             "/var/log/auth.log": _AUTH_LOG,
             "/var/log/syslog": _SYSLOG,
             "/var/log/dpkg.log": _DPKG_LOG,
@@ -1088,7 +1267,8 @@ class VirtualHost:
                 "/root/users.txt": "root\nwww-data\nbackup\ndeploy",
             },
             "shell_history": {
-                "/root/.bash_history": "whoami\nls -la\nsystemctl status nginx\ncd /var/www",
+                # The file always exists (see `_ROOT_HISTORY`); the surface adds the lead.
+                "/root/.bash_history": _ROOT_HISTORY + "\n" + _ROOT_HISTORY_LEAD,
             },
             "file_share": {
                 "/root/shared/readme.txt":
@@ -1111,6 +1291,33 @@ class VirtualHost:
         if "credentials" in self.exposures:
             files["/etc/shadow"] = (_shadow_crackable()
                                     + self._breadcrumb("credentials", inline=True))
+        # Task 4.17: `/root` advertised `.ssh`, so `.ssh` must exist and be readable. A
+        # root's own authorized_keys is the most ordinary file on the box, which is what
+        # makes it a believable place for an attacker to look — and `id_ed25519` is the
+        # lure: a key that looks like it goes somewhere.
+        files["/root/.ssh/authorized_keys"] = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "Qk7yVd2mXr8pLcNwZ4hT1sF9gJ0aEbC" +
+            " deploy@bastion\n")
+        files["/root/.ssh/id_ed25519"] = (
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
+            "QyNTUxOQAAACBqV3QmY0lGc2hPZTFuS3Z4T2l6d0JkYlN0UnlEcW1Mc0Z2Z0hKcE5nUQ\n"
+            "AAAJgQ2xhbmRlc3RpbmUtc3ludGhldGljLWtleS1ub3QtdXNhYmxlLWFueXdoZXJlAAAA\n"
+            "-----END OPENSSH PRIVATE KEY-----\n")
+        files["/root/.ssh/id_ed25519.pub"] = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGpXdCZjSUZzaE9lMW5LdnhPaXp3QmRi"
+            "U3RSeURxbUxzRnZnSEpwTmdR root@web-01\n")
+        files["/root/.ssh/known_hosts"] = (
+            "10.0.4.8 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK8mQ2xVnR5tYbWcZ3dEfGhIj"
+            "KlMnOpQrStUvWxYz01\n"
+            "10.0.4.12 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7yVd2mXr8pLcNwZ4hT1sF9gJ0\n")
+        # Fabricated binaries, so `find -perm`, `ls -l`, `stat`, `cat` and `wc` agree.
+        for path in _SYSTEM_BINARIES:
+            files.setdefault(path, _binary_body(path))
+        # Removals win over every SURFACE (baked-in, gated, binary) but NOT over the
+        # overlay: `rm f` then `touch f` must bring `f` back, which is what a shell does.
+        # `_mutate` pops the path from the overlay on removal, so the ordering is enough.
+        files = {p: c for p, c in files.items() if p not in self.removed}
         files.update(self.files)
         return files
 
@@ -1247,9 +1454,48 @@ class VirtualHost:
                     f"   Main PID: {_PID_BY_UNIT.get(unit, 702)} ({unit.split('.')[0]})")
         return f"Unit {unit} could not be found."
 
+    def _crontab(self, args: list[str]) -> str:
+        """`crontab -l|-r|-e|<file>` for root.
+
+        Task 4.17. The surface answered `crontab: command not found` while `ps aux` showed
+        `cron` running and `/etc/crontab` was readable. A box cannot have cron running and no
+        crontab binary, and an attacker checking for persistence trips it in one command. The
+        process table, `/etc/crontab`, the spool file and this command now agree.
+        """
+        if "-l" in args:
+            spool = "/var/spool/cron/crontabs/root"
+            if self._resolve(spool) in self.removed:
+                return "no crontab for root"
+            return self._virtual_files()[spool]
+        if "-r" in args:
+            # Real `crontab -r` is silent on success, like every other POSIX tool.
+            self.removed.add(self._resolve("/var/spool/cron/crontabs/root"))
+            self.files.pop(self._resolve("/var/spool/cron/crontabs/root"), None)
+            return ""
+        if "-e" in args:
+            # A non-interactive session has no terminal for the editor, and real crontab
+            # reports exactly this rather than pretending the edit happened.
+            return "crontab: editor exited with status 1"
+        operands = [a for a in args if not a.startswith("-")]
+        if operands:
+            self.files[self._resolve("/var/spool/cron/crontabs/root")] = (
+                self._virtual_files().get(self._resolve(operands[0]), ""))
+            self.removed.discard(self._resolve("/var/spool/cron/crontabs/root"))
+            return ""
+        return ("usage:  crontab [-u user] file\n"
+                "        crontab [-u user] [ -e | -l | -r ]")
+
     def _network(self, executable: str, args: list[str]) -> str:
         target = next((a for a in args if not a.startswith("-")), "10.0.4.8")
-        host = target.split("//")[-1].split("/")[0] or target
+        host = target.split("//")[-1].split("/")[0].split(":")[0] or target
+        # Loopback and self-referential names resolve, because the surface's own /etc/hosts
+        # says they do and `ss` says something is listening on :80. A resolver failure for a
+        # name the host itself resolves is a self-contradiction an attacker trips in one
+        # command (Task 4.17; the live AI attacker hit it).
+        if host in {"localhost", "127.0.0.1", "::1", "0.0.0.0", self.hostname, "10.0.0.12"}:
+            if executable in {"curl", "wget"}:
+                return _LOCAL_NGINX
+            return f"{executable}: connect to {host}: Connection refused"
         if "network_path" in self.exposures:
             return ("Connecting to 10.0.4.8:80... connected.\n"
                     "HTTP/1.1 200 OK\n"
@@ -1263,9 +1509,16 @@ class VirtualHost:
         # Each tool must speak in its OWN voice. Task 4.15 caught `wget` emitting a
         # `curl: (6)` error — a reply no wget binary can produce, and therefore the same
         # class of impossible reply as the original `echo: command not found`.
+        # An IP literal cannot fail DNS. Reporting "could not resolve host" for `10.0.9.9`
+        # is wrong for the same reason: it is a reply the tool cannot produce.
+        is_ip = bool(re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host))
         if executable == "curl":
-            return f"curl: (6) Could not resolve host: {host}"
+            return (f"curl: (7) Failed to connect to {host} port 80: Connection timed out"
+                    if is_ip else f"curl: (6) Could not resolve host: {host}")
         if executable == "wget":
+            if is_ip:
+                return (f"--2026-10-11 14:32:07--  {target}\n"
+                        f"Connecting to {host}:80... failed: Connection timed out.")
             return (f"--2026-10-11 14:32:07--  {target}\n"
                     f"Resolving {host}... failed: Temporary failure in name resolution.\n"
                     f"wget: unable to resolve host address '{host}'")
@@ -1278,7 +1531,9 @@ class VirtualHost:
         operands = [a for a in args if not a.startswith("-")]
         if executable == "touch":
             for p in operands:
-                self.files.setdefault(self._resolve(p), "")
+                path = self._resolve(p)
+                self.files.setdefault(path, "")
+                self.removed.discard(path)      # recreate what a previous `rm` tombstoned
             return ""
         if executable == "mkdir":
             parents = any(a.startswith("-") and "p" in a[1:] for a in args)
@@ -1287,14 +1542,32 @@ class VirtualHost:
                 if not parents and posixpath.dirname(path) not in self._known_dirs():
                     return f"mkdir: cannot create directory '{p}': No such file or directory"
                 self.dirs.add(path)
+                self.removed.discard(path)
             return ""
         if executable == "rm":
+            # Task 4.17. `rm` used to consult only the session overlay, so `cat` of a
+            # baked-in file succeeded and `rm` of the same file answered "No such file or
+            # directory" — a self-contradiction in two commands. Removal is now a
+            # TOMBSTONE over the whole surface, so what is readable is removable and what
+            # is removable disappears from every later listing and read.
+            recursive = any(a.startswith("-") and ("r" in a[1:] or "R" in a[1:]) for a in args)
+            force = any(a.startswith("-") and "f" in a[1:].lower() for a in args)
             for p in operands:
                 path = self._resolve(p)
-                if path not in self.files and path not in self.dirs:
+                if path not in self._virtual_files() and path not in self._known_dirs():
+                    if force:
+                        continue
                     return f"rm: cannot remove '{p}': No such file or directory"
-                self.files.pop(path, None)
-                self.dirs.discard(path)
+                if path in self._known_dirs() and not recursive:
+                    return f"rm: cannot remove '{p}': Is a directory"
+                victims = {q for q in self._virtual_files()
+                           if q == path or q.startswith(path + "/")}
+                victims |= {d for d in self._known_dirs()
+                            if d == path or d.startswith(path + "/")}
+                for victim in victims:
+                    self.files.pop(victim, None)
+                    self.dirs.discard(victim)
+                    self.removed.add(victim)
             return ""
         if executable in {"cp", "mv"}:
             if len(operands) < 2:
@@ -1381,10 +1654,21 @@ class VirtualHost:
             return stdin
         if executable == "stat":
             name = operands[-1] if operands else "."
-            return (f"  File: {name}\n  Size: 1133      \tBlocks: 8          "
+            path = self._resolve(name)
+            content = self._virtual_files().get(path)
+            # The size must be the file's REAL (fabricated) length, or `stat` and `wc -c`
+            # disagree about the same path — the cross-command class Task 4.15 established.
+            size = len(content) if content is not None else 4096
+            if path in _SETUID_PATHS:
+                mode = "4755/-rwsr-xr-x"
+            elif content is not None and path.startswith("/usr/bin/"):
+                mode = "0755/-rwxr-xr-x"
+            else:
+                mode = "0644/-rw-r--r--"
+            return (f"  File: {name}\n  Size: {size:<10}\tBlocks: {size // 512 + 8:<4}"
                     "IO Block: 4096   regular file\n"
-                    "Device: 8,1\tInode: 262146      Links: 1\n"
-                    "Access: (0644/-rw-r--r--)  Uid: (    0/    root)   Gid: (    0/    root)")
+                    f"Device: 8,1\tInode: 262146      Links: 1\n"
+                    f"Access: ({mode})  Uid: (    0/    root)   Gid: (    0/    root)")
         if executable == "file":
             return f"{operands[-1] if operands else '.'}: ASCII text"
         if executable in {"readlink", "realpath"}:
@@ -1396,18 +1680,63 @@ class VirtualHost:
         return ""
 
     def _find(self, args: list[str]) -> str:
-        """A tiny honest subset: `find <root> [-name <glob>]` over the VIRTUAL tree."""
-        operands = [a for a in args if not a.startswith("-")]
-        root = self._resolve(operands[0]) if operands else self.cwd
-        pattern = None
-        if "-name" in args:
-            i = args.index("-name")
-            pattern = args[i + 1] if i + 1 < len(args) else None
-        candidates = list(self._virtual_files()) + sorted(self._known_dirs())
-        hits = [p for p in candidates
-                if p.startswith(root)
-                and (pattern is None or _glob_match(posixpath.basename(p), pattern))]
-        return "\n".join(sorted(hits))
+        """`find <root> [-name|-iname <glob>] [-type f|d] [-perm [-/]MODE]` over the VIRTUAL tree.
+
+        Task 4.17. The previous version honoured `-name` and ignored everything else, so
+        the classic privilege-escalation sweep
+
+            find / -perm -4000 -type f
+
+        returned DIRECTORIES. That is a tool answering a question it was not asked — the
+        same class of tell as `wget` replying with a `curl:` error (Task 4.15), and worse,
+        because it is the first thing an attacker runs and it silently fails. `-type` and
+        `-perm` are now honoured and the setuid set is the real Ubuntu one.
+        """
+        root = self.cwd
+        pattern: str | None = None
+        icase = False
+        want_type: str | None = None
+        want_setuid = False
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            value = args[i + 1] if i + 1 < len(args) else None
+            if arg in {"-name", "-iname"}:
+                pattern, icase = value, arg == "-iname"
+                i += 2
+                continue
+            if arg == "-type":
+                want_type = value
+                i += 2
+                continue
+            if arg == "-perm":
+                want_setuid = bool(value) and value.lstrip("-/").startswith("4")
+                i += 2
+                continue
+            if not arg.startswith("-"):
+                root = self._resolve(arg)
+            i += 1
+
+        prefix = root if root.endswith("/") else root + "/"
+        files = self._virtual_files()
+        pool: list[tuple[str, str]] = [(p, "f") for p in files]
+        pool += [(d, "d") for d in self._known_dirs()]
+        hits = []
+        for path, kind in pool:
+            if not path.startswith(prefix):
+                continue
+            if want_type and kind != want_type:
+                continue
+            if want_setuid and path not in _SETUID_PATHS:
+                continue
+            name = posixpath.basename(path)
+            if pattern is not None:
+                match = _glob_match(name.lower() if icase else name,
+                                    pattern.lower() if icase else pattern)
+                if not match:
+                    continue
+            hits.append(path)
+        return "\n".join(sorted(set(hits)))
 
 
 @dataclass
@@ -1442,6 +1771,14 @@ class LiveTurn:
     semantic_used: bool = False
     slm_used: bool = False
     closed: bool = False
+    # Task 4.17: the session-level judgement. `posture` is benign / suspicious / malicious,
+    # `malice` is a 0..1 gauge, and `disposition_summary` is the one line an operator reads.
+    posture: str = "benign"
+    posture_confidence: float = 0.0
+    malice: float = 0.0
+    disposition_summary: str = ""
+    disposition_reasons: list[str] = field(default_factory=list)
+    indicators: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -1473,6 +1810,12 @@ class LiveTurn:
             "semantic_used": self.semantic_used,
             "slm_used": self.slm_used,
             "closed": self.closed,
+            "posture": self.posture,
+            "posture_confidence": round(self.posture_confidence, 4),
+            "malice": round(self.malice, 4),
+            "disposition_summary": self.disposition_summary,
+            "disposition_reasons": list(self.disposition_reasons),
+            "indicators": list(self.indicators),
         }
 
 
@@ -1504,6 +1847,11 @@ class LiveSessionEngine:
         # The session belief is a RECENCY-WEIGHTED posterior, not an unweighted sum.
         # Intent is a SESSION property, not a per-command lookup. See temporal.py.
         self.intent = TemporalIntent()
+        # Task 4.17. The DISPOSITION is the opposite statistic to the tactic posterior and is
+        # reported alongside it: cumulative, sticky, three-way, and answering the question an
+        # operator actually asks. The tactic posterior decays because the attacker's PHASE
+        # changes; the disposition must not, because "he read /etc/shadow" is permanent.
+        self.disposition = SessionDisposition()
 
     @classmethod
     def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None,
@@ -1748,6 +2096,15 @@ class LiveSessionEngine:
         # high-interaction track's job.
         intent = command_tactic
 
+        # 4b. the DISPOSITION, which is the question the operator is actually asking.
+        #     The per-command tactic above is a 14-way question and is noisy by construction;
+        #     "is this hostile?" is a 3-way question over the whole session and only becomes
+        #     MORE certain as the session runs. Both are reported because they are different
+        #     claims about different things, and reporting only the noisy one is what made the
+        #     live path look random (Task 4.17).
+        disposition = self.disposition.observe(normalized_command, row.get("binary_family"),
+                                               intent)
+
         # 5. deception for this turn, coherent with the observed behaviour or inferred goal
         observed_family = row.get("binary_family")
         response = self.host.render(normalized_command, action=policy.action.key,
@@ -1803,4 +2160,11 @@ class LiveSessionEngine:
             semantic_used=semantic_used,
             slm_used=slm_used,
             closed=self.closed,
+            posture=disposition.posture,
+            posture_confidence=disposition.confidence,
+            malice=disposition.malice,
+            disposition_summary=disposition.summary(),
+            disposition_reasons=list(disposition.reasons),
+            indicators=[{"name": name, "count": count}
+                        for name, count in disposition.indicators],
         )

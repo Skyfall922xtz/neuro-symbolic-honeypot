@@ -35,7 +35,7 @@ from gnsr.eval.detectability import (  # noqa: E402
     SEVERITY_WEIGHT,
     run_probes,
 )
-from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
+from gnsr.honeypot.live_session import LiveTurn, VirtualHost  # noqa: E402
 from gnsr.honeypot.ssh_server import (  # noqa: E402
     SERVER_VERSION,
     _interactive_process,
@@ -117,14 +117,15 @@ class _Engine:
 
     def process(self, command: str):
         self.commands.append(command)
-        return SimpleNamespace(
+        # A REAL LiveTurn. A SimpleNamespace here silently lost the disposition fields Task
+        # 4.17 added, and the gate crashed rather than failing a check. Constructing the
+        # dataclass means the fake cannot drift from the type it stands in for.
+        return LiveTurn(
             session_id=self.session_id, index=len(self.commands) - 1, command=command,
             response="root", action="observe", mode="baseline", verdict="unknown",
             confidence=0.0, candidate_count=0, top_candidates=[], uncertainty=0.0,
-            survivors=0, latency_ms=0.1, tactic=None, tactic_label=None, ttp=None,
-            ttp_name=None, session_tactic=None, intent_confidence=0.0, intent_margin=0.0,
-            intent_support=0, phase_age=0, tactic_transitions=0, deception_applied=False,
-            semantic_used=False, slm_used=False,
+            survivors=0, latency_ms=0.1, posture="benign",
+            disposition_summary="BENIGN (0.50) — system reconnaissance",
         )
 
 

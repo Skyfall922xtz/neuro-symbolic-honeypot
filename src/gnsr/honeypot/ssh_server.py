@@ -384,6 +384,14 @@ def _command_event(turn, remote_ip: str) -> dict:
         "deception_applied": turn.deception_applied,
         "semantic_used": turn.semantic_used,
         "slm_used": turn.slm_used,
+        # Task 4.17. The session-level judgement travels with every event, because the
+        # dashboard's job is to answer "is this hostile?" and the per-command tactic cannot.
+        "posture": turn.posture,
+        "posture_confidence": turn.posture_confidence,
+        "malice": turn.malice,
+        "disposition_summary": turn.disposition_summary,
+        "disposition_reasons": turn.disposition_reasons,
+        "indicators": turn.indicators,
     }
 
 
@@ -399,6 +407,10 @@ def _write_operator_telemetry(process, turn) -> None:
     produced a false 100% adaptation rate.
     """
     ttp = f"{turn.ttp} {turn.ttp_name}" if turn.ttp else "-"
+    process.stdout.write(
+        f"[posture] {turn.posture} confidence={turn.posture_confidence:.2f} "
+        f"malice={turn.malice:.2f} | {turn.disposition_summary}\r\n"
+    )
     process.stdout.write(
         f"[intent] tactic={turn.tactic_label or '-'} "
         f"conf={turn.intent_confidence:.2f} margin={turn.intent_margin:.2f} "
