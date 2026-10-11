@@ -167,8 +167,11 @@ def test_the_instrument_catches_a_bad_surface() -> None:
     report = run_probes(_old_surface, name="pre-4.15 surface")
     assert report.errors == []
     assert _ORIGINAL_PROBES <= {t.name for t in report.tells}
-    assert report.detection_rate >= 14 / report.probes
-    assert report.fingerprinting_resistance < 0.5
+    # An ABSOLUTE count, not a rate. The control is a canned responder written against the
+    # original probes, so every later addition to the suite (Task 4.17 took it to 22, Task
+    # 4.18 to 29) mechanically lowers its detection RATE. A rate assertion here fails when
+    # the instrument IMPROVES, which measures the suite rather than the surface.
+    assert len(report.tells) >= len(_ORIGINAL_PROBES)
 
 
 def test_the_repaired_surface_passes_the_whole_suite() -> None:

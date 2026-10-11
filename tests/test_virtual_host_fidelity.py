@@ -390,3 +390,148 @@ def test_an_ip_literal_cannot_fail_dns() -> None:
     assert host.run("curl http://10.0.9.9/x").startswith("curl: (7)")
     # a NAME may legitimately fail resolution
     assert "Could not resolve" in host.run("curl http://evil.example/x")
+
+
+# ---------------------------------------------------------------------------
+# Task 4.18 — the tells a SECOND live AI attacker reported
+#
+# Same species as the 4.17 set: two parts of the fabricated host disagreeing. The first of
+# these is the one it rated critical, and it is the only one that is a property of the
+# PIPELINE rather than of any single command.
+# ---------------------------------------------------------------------------
+def test_a_pipe_receives_newline_terminated_output() -> None:
+    """`ls DIR | wc -l` must equal the number of entries `ls DIR` prints.
+
+    The surface returned a space-joined listing with no trailing newline, so `wc -l` counted
+    zero and printed 0 while `ls /usr/bin` listed 91 entries — the host contradicting its own
+    pipe.
+    """
+    host = VirtualHost()
+    entries = len(host.run("ls /usr/bin").split())
+    assert entries > 20
+    assert host.run("ls /usr/bin | wc -l").strip() == str(entries)
+    assert host.run("echo hi | wc -l").strip() == "1"
+
+
+def test_direct_and_piped_line_counts_agree() -> None:
+    """`wc -l FILE` and `cat FILE | wc -l` are the same question about the same bytes."""
+    host = VirtualHost()
+    for path in ("/etc/passwd", "/etc/group", "/etc/hosts", "/etc/os-release"):
+        direct = host.run(f"wc -l {path}").split()[0]
+        piped = host.run(f"cat {path} | wc -l").strip()
+        assert direct == piped, f"{path}: {direct} vs {piped}"
+
+
+def test_grep_reads_a_pipe() -> None:
+    host = VirtualHost()
+    assert host.run("cat /etc/passwd | grep root").strip().startswith("root:x:0:0")
+
+
+def test_ubuntu_has_its_debian_metadata() -> None:
+    """Ubuntu 22.04 IS a Debian derivative: /etc/debian_version and dpkg define it."""
+    host = VirtualHost()
+    assert "ubuntu" in host.run("cat /etc/os-release").lower()
+    assert "No such file" not in host.run("cat /etc/debian_version")
+    assert "No such file" not in host.run("cat /var/lib/dpkg/status")
+    assert "debian_version" in host.run("ls /etc")
+    assert "status" in host.run("ls /var/lib/dpkg")
+
+
+def test_dpkg_l_agrees_with_the_status_file() -> None:
+    """The listing is generated FROM the database, so the two cannot drift apart."""
+    host = VirtualHost()
+    listing = host.run("dpkg -l")
+    status = host.run("cat /var/lib/dpkg/status")
+    assert "ii  bash" in listing
+    assert "Package: bash" in status
+    for name in ("nginx", "openssh-server", "cron"):
+        assert name in listing, name
+    assert host.run("dpkg --version").startswith("Debian 'dpkg'")
+
+
+def test_file_reads_the_file_it_describes() -> None:
+    """`file` must not answer "ASCII text" for a setuid executable."""
+    host = VirtualHost()
+    assert "ELF" in host.run("file /usr/bin/sudo")
+    assert "ASCII" in host.run("file /etc/passwd")
+    assert "cannot open" in host.run("file /nonexistent")
+    assert "empty" in host.run("file /var/log/lastlog")
+
+
+def test_which_does_not_fabricate_paths() -> None:
+    """`which foo` answering `/usr/bin/foo` while `foo` answers "not found" is a lie."""
+    host = VirtualHost()
+    assert host.run("which definitely-not-a-real-binary-xyz").strip() == ""
+    assert host.run("which foo").strip() == ""
+    assert host.run("which bash").strip() == "/usr/bin/bash"
+    assert host.run("which ssh-keygen").strip() == "/usr/bin/ssh-keygen"
+    # `type` makes the same claim, so it reads the same table
+    assert host.run("type foo").endswith("not found")
+    assert "/usr/bin/bash" in host.run("type bash")
+
+
+def test_every_listed_binary_is_answerable() -> None:
+    """The invariant: anything `ls /usr/bin` names must never answer "command not found"."""
+    host = VirtualHost()
+    for name in host.run("ls /usr/bin").split():
+        assert "command not found" not in host.run(f"{name} --version"), name
+        assert host.run(f"which {name}").strip(), name
+
+
+def test_the_kernel_view_is_not_split() -> None:
+    """/proc is one filesystem: uptime, stat, net/tcp and a pid entry are all present."""
+    host = VirtualHost()
+    for path in ("/proc/uptime", "/proc/stat", "/proc/net/tcp", "/proc/net/route",
+                 "/proc/net/dev", "/proc/1/cmdline", "/proc/sys/kernel/hostname",
+                 "/proc/mounts"):
+        assert "No such file" not in host.run(f"cat {path}"), path
+    assert len(host.run("ls /proc").split()) >= 5
+    assert "net" in host.run("ls /proc").split()
+    assert "tcp" in host.run("ls /proc/net").split()
+
+
+def test_usrmerge_symlinks_resolve() -> None:
+    """On Ubuntu 22.04 /bin, /sbin, /lib and /lib64 are symlinks into /usr."""
+    host = VirtualHost()
+    assert host.run("readlink /bin").strip() == "usr/bin"
+    assert host.run("readlink /sbin").strip() == "usr/sbin"
+    assert host.run("realpath /bin").strip() == "/usr/bin"
+    assert "No such file" not in host.run("ls /bin")
+    assert "bash" in host.run("ls /bin").split()
+    assert "bin -> usr/bin" in host.run("ls -l /")
+
+
+def test_a_system_binary_is_executable_and_root_owned() -> None:
+    """`-rw-r--r-- deploy deploy` is not the shell the box is running."""
+    host = VirtualHost()
+    for path in ("/usr/bin/bash", "/usr/bin/ls", "/usr/bin/grep"):
+        fields = host.run(f"ls -l {path}").split()
+        assert fields[0].startswith("-rwxr-xr-x"), f"{path}: {fields[0]}"
+        assert fields[2] == "root", f"{path}: {fields[2]}"
+    assert host.run("ls -l /usr/bin/sudo").startswith("-rwsr-xr-x")
+
+
+def test_the_authenticated_account_exists() -> None:
+    """The service authenticates `honeypot`, so the account must be in all three tables."""
+    host = VirtualHost()
+    assert "honeypot:x:1001" in host.run("grep honeypot /etc/passwd")
+    assert "honeypot:x:1001" in host.run("grep honeypot /etc/group")
+    assert "honeypot:" in host.run("grep honeypot /etc/shadow")
+    assert "honeypot" in host.run("ls /home").split()
+    assert ".ssh" in host.run("ls /home/honeypot").split()
+    assert "authorized_keys" in host.run("ls /home/honeypot/.ssh").split()
+
+
+def test_bash_runs_as_an_interpreter() -> None:
+    host = VirtualHost()
+    assert host.run("bash --version").startswith("GNU bash, version")
+    assert host.run("bash -c 'echo inner'").strip() == "inner"
+    # `bash -c` chains a pipeline the outer splitter would otherwise see as one argument
+    assert "root:x:0:0" in host.run("bash -c 'cat /etc/passwd | grep root'")
+
+
+def test_ssh_keygen_reads_the_lure() -> None:
+    """The box advertises a key, so the tool that consumes one must exist."""
+    host = VirtualHost()
+    assert host.run("ssh-keygen -y -f /root/.ssh/id_ed25519").startswith("ssh-ed25519 ")
+    assert "SHA256:" in host.run("ssh-keygen -l -f /root/.ssh/id_ed25519")
