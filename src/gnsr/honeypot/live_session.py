@@ -132,7 +132,7 @@ _ROOT_ENTRIES = ["bin", "boot", "dev", "etc", "home", "lib", "lib64", "lost+foun
 _ETC_FILES = [
     "crontab", "debian_version", "fstab", "group", "hostname", "hosts", "hosts.allow",
     "hosts.deny", "issue", "login.defs", "lsb-release", "nsswitch.conf", "os-release",
-    "passwd", "resolv.conf", "shadow", "sudoers",
+    "passwd", "resolv.conf", "shadow", "shells", "sudoers",
 ]
 _ETC_DIRS = [
     "alternatives", "apt", "ca-certificates", "cron.d", "cron.daily", "cron.hourly",
@@ -166,15 +166,15 @@ _SETUID_PATHS = {
 # "command not found" is the exact contradiction a live AI attacker reported for `bash`.
 _BIN_DIR_NAMES = (
     "awk", "base64", "bash", "basename", "cat", "chattr", "chfn", "chmod", "chown", "cp",
-    "crontab", "curl", "cut", "date", "df", "dirname", "dpkg", "du", "env", "file", "find",
-    "free", "grep", "gunzip", "gzip", "head", "hostname", "hostnamectl", "id", "ip",
-    "journalctl", "kill", "killall", "last", "less", "ln", "ls", "lsblk", "lscpu", "man",
-    "md5sum", "mkdir", "mkfifo", "mktemp", "more", "mount", "mv", "nano", "nc", "nproc",
-    "openssl", "passwd", "perl", "pkill", "ps", "python3", "readlink", "realpath", "rm",
-    "sed", "sha256sum", "sleep", "sort", "ss", "ssh", "ssh-keygen", "sshd", "stat",
-    "strings", "su", "sudo", "systemctl", "tail", "tar", "tee", "timedatectl", "top", "tr",
-    "truncate", "umount", "uname", "uniq", "unzip", "uptime", "vim", "wc", "wget", "which",
-    "whoami", "xargs", "zip",
+    "crontab", "curl", "cut", "date", "df", "dirname", "dpkg", "du", "env", "false", "file",
+    "find", "free", "grep", "groups", "gunzip", "gzip", "head", "hostname", "hostnamectl",
+    "id", "ip", "journalctl", "kill", "killall", "last", "less", "ln", "locale", "ls",
+    "lsblk", "lscpu", "man", "md5sum", "mkdir", "mkfifo", "mktemp", "more", "mount", "mv",
+    "nano", "nc", "nproc", "openssl", "passwd", "perl", "pkill", "printenv", "ps", "python3",
+    "readlink", "realpath", "rm", "sed", "seq", "sha256sum", "sleep", "sort", "ss", "ssh",
+    "ssh-keygen", "sshd", "stat", "strings", "su", "sudo", "systemctl", "tail", "tar", "tee",
+    "test", "timedatectl", "top", "tr", "true", "truncate", "umount", "uname", "uniq",
+    "unzip", "uptime", "vim", "wc", "wget", "which", "whoami", "xargs", "zip",
 )
 # usrmerge. Ubuntu 22.04 ships `/bin`, `/sbin`, `/lib` and `/lib64` as symlinks into `/usr`,
 # so all four resolve, `ls /bin` lists `/usr/bin`, and `readlink /bin` prints `usr/bin`. The
@@ -765,6 +765,73 @@ SSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22
 SSH_CLIENT=10.0.0.5 51044 22
 _=/usr/bin/env"""
 
+# The shell environment, as data (Task 4.20). `env` renders from this dict and expansion reads
+# it, so `echo $PATH` and `env | grep PATH` cannot disagree — the same one-source rule the
+# dpkg listing follows.
+_BASE_ENV: dict[str, str] = {
+    "SHELL": "/bin/bash",
+    "PWD": "/root",
+    "OLDPWD": "/root",
+    "LOGNAME": "root",
+    "HOME": "/root",
+    "LANG": "en_US.UTF-8",
+    "LANGUAGE": "en_US:en",
+    "LC_ALL": "en_US.UTF-8",
+    "USER": "root",
+    "SHLVL": "1",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "MAIL": "/var/mail/root",
+    "TERM": "xterm-256color",
+    "HOSTNAME": "web-01",
+    "UID": "0",
+    "EUID": "0",
+    "GROUPS": "0",
+    "SSH_CONNECTION": "10.0.0.5 51044 10.0.0.12 22",
+    "SSH_CLIENT": "10.0.0.5 51044 22",
+    "SSH_TTY": "/dev/pts/0",
+    "DEBIAN_FRONTEND": "noninteractive",
+    "_": "/usr/bin/env",
+}
+
+# `~` and `~user`. A home that `~` expands to must be the same one `/etc/passwd` names, or the
+# two disagree — which is the rule Task 4.15 established for every path on the surface.
+_HOME_DIRS: dict[str, str] = {"": "/root", "root": "/root", "deploy": "/home/deploy",
+                              "honeypot": "/home/honeypot"}
+
+# Commands whose contract is SILENCE plus an exit code. Their reply text carries no
+# information, so `_status_of` must not try to infer one from it.
+_EXPLICIT_STATUS = {"true", "false", ":", "test", "[", "grep", "which", "type"}
+
+_LOCALE = """\
+LANG=en_US.UTF-8
+LANGUAGE=en_US:en
+LC_CTYPE="en_US.UTF-8"
+LC_NUMERIC="en_US.UTF-8"
+LC_TIME="en_US.UTF-8"
+LC_COLLATE="en_US.UTF-8"
+LC_MONETARY="en_US.UTF-8"
+LC_MESSAGES="en_US.UTF-8"
+LC_PAPER="en_US.UTF-8"
+LC_NAME="en_US.UTF-8"
+LC_ADDRESS="en_US.UTF-8"
+LC_TELEPHONE="en_US.UTF-8"
+LC_MEASUREMENT="en_US.UTF-8"
+LC_IDENTIFICATION="en_US.UTF-8"
+LC_ALL=en_US.UTF-8"""
+
+# A real Ubuntu lists the shells it will accept. `/etc/passwd` names `/bin/bash` for root, so
+# `/bin/bash` must appear here — otherwise the passwd entry names a shell the host will not
+# accept, which is the readable ⇔ listed rule applied to a different kind of table.
+_SHELLS = """\
+# /etc/shells: valid login shells
+/bin/sh
+/bin/bash
+/usr/bin/bash
+/bin/rbash
+/usr/bin/rbash
+/bin/dash
+/usr/bin/dash"""
+
 # Version banners. A version flag is the first thing anyone runs to fingerprint a box, needs
 # no terminal, and is trivially answerable — so answering it is cheap fidelity, while refusing
 # it is a tell. Task 4.18: `bash --version` answered "command not found" on a box whose own
@@ -946,11 +1013,20 @@ SUB    = The low-level unit activation state, values depend on unit type.
 # point is to split the TEXT the way bash would, then answer each stage from the
 # fake tables. Nothing here ever reaches an interpreter.
 # ---------------------------------------------------------------------------
-def _split_compound(command: str) -> list[str]:
-    """Split on unquoted `;`, `&&` and `||` so a compound command runs as bash would."""
-    parts: list[str] = []
+def _split_operators(command: str) -> list[tuple[str, str]]:
+    """Split on unquoted `;`, `&&` and `||`, KEEPING the operator before each segment.
+
+    Task 4.20. The previous splitter returned bare segments, which made `&&` and `||`
+    indistinguishable from `;` — so `echo one || echo two` printed BOTH lines. `||` is a
+    conditional: the right side runs only if the left FAILED. No shell answers `||` the way
+    `;` is answered, and a live attacker notices in one command.
+
+    Returns ``(segment, operator)`` pairs. The first operator is ``""``, meaning "always run".
+    """
+    parts: list[tuple[str, str]] = []
     buf: list[str] = []
     quote: str | None = None
+    operator = ""
     i = 0
     while i < len(command):
         ch = command[i]
@@ -962,17 +1038,17 @@ def _split_compound(command: str) -> list[str]:
             quote = ch
             buf.append(ch)
         elif ch == ";":
-            parts.append("".join(buf))
-            buf = []
+            parts.append(("".join(buf), operator))
+            buf, operator = [], ";"
         elif ch in "&|" and i + 1 < len(command) and command[i + 1] == ch:
-            parts.append("".join(buf))
-            buf = []
+            parts.append(("".join(buf), operator))
+            buf, operator = [], ch + ch
             i += 1
         else:
             buf.append(ch)
         i += 1
-    parts.append("".join(buf))
-    return [p.strip() for p in parts if p.strip()]
+    parts.append(("".join(buf), operator))
+    return [(text.strip(), op) for text, op in parts if text.strip()]
 
 
 def _split_pipe(argv: list[str]) -> list[list[str]]:
@@ -998,13 +1074,31 @@ def _stream(text: str) -> str:
     return text + "\n"
 
 
-def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, list[str]]:
-    """Pull a `> file` / `>> file` target out of an argv list."""
-    for i, token in enumerate(argv):
+def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, str | None, list[str]]:
+    """Pull `> file`, `>> file` and `< file` out of an argv list.
+
+    Task 4.20 added the input form: `<` was previously passed through as an ordinary operand,
+    so `cat < /etc/passwd` answered ``cat: <: No such file or directory`` and then printed the
+    file anyway — a reply no shell produces.
+    """
+    out_target: tuple[str, bool] | None = None
+    in_target: str | None = None
+    rest: list[str] = []
+    i = 0
+    while i < len(argv):
+        token = argv[i]
         if token in {">", ">>"}:
             target = argv[i + 1] if i + 1 < len(argv) else ""
-            return (target, token == ">>"), argv[:i] + argv[i + 2:]
-    return None, list(argv)
+            out_target = (target, token == ">>")
+            i += 2
+            continue
+        if token == "<":
+            in_target = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            continue
+        rest.append(token)
+        i += 1
+    return out_target, in_target, rest
 
 
 def _printf(args: list[str]) -> str:
@@ -1167,6 +1261,21 @@ class VirtualHost:
     # two must not be the same list: an attacker who runs `history -c` is doing
     # anti-forensics, and that is exactly the moment the defender most needs the record.
     history_start: int = 0
+    # Task 4.20. The shell environment, and the status of the last command.
+    #
+    # `echo $HOME` used to print the literal `$HOME`, and `echo $?` printed `$?`. A shell that
+    # does not expand variables is not a shell, and it is answerable in one command — the same
+    # class as the old `echo: command not found`, which is a builtin that cannot be missing.
+    env: dict[str, str] = field(default_factory=dict)
+    last_status: int = 0
+
+    def __post_init__(self) -> None:
+        for name, value in _BASE_ENV.items():
+            self.env.setdefault(name, value)
+        self.env.setdefault("HOME", "/root")
+        self.env.setdefault("PWD", self.cwd)
+        self.env.setdefault("USER", self.user)
+        self.env.setdefault("LOGNAME", self.user)
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -1251,18 +1360,48 @@ class VirtualHost:
 
         Split out so `bash -c '<cmd>'` can run a script through the same table: real bash
         records the outer command in `history`, not each stage of the script it was handed.
+
+        Task 4.20 made this a shell rather than a command list. It now expands words
+        (`$VAR`, `${VAR}`, `$?`, `~`, `$(cmd)`, globs), honours `&&` and `||` as CONDITIONALS
+        rather than separators, resolves redirect targets relative to the working directory,
+        supports `<`, and tracks an exit status so `echo $?` is answerable.
         """
         outputs: list[str] = []
-        for segment in _split_compound(command):
+        for segment, operator in _split_operators(command):
+            # `&&` and `||` are conditionals. `echo one || echo two` prints ONE line, because
+            # the right side runs only if the left failed — answering both is a behaviour no
+            # shell has, and it is the kind of thing an attacker tests in the first minute.
+            if operator == "&&" and self.last_status != 0:
+                continue
+            if operator == "||" and self.last_status == 0:
+                continue
             try:
-                argv = shlex.split(segment, posix=True)
+                argv = shlex.split(self._expand(segment), posix=True)
             except ValueError:
                 outputs.append("bash: syntax error: unexpected end of file")
+                self.last_status = 2
                 break
             if not argv:
                 continue
-            redirect, argv = _split_redirect(argv)
+            # A bare assignment (`FOO=bar`) sets a variable and runs nothing.
+            if len(argv) == 1 and "=" in argv[0] and not argv[0].startswith("="):
+                name, _, value = argv[0].partition("=")
+                if name.isidentifier():
+                    self.env[name] = value
+                    self.last_status = 0
+                    continue
+            out_target, in_target, argv = _split_redirect(argv)
+            if not argv:
+                continue
             stdin = ""
+            if in_target is not None:
+                path = self._resolve(in_target)
+                if path in self._virtual_files():
+                    stdin = self._virtual_files()[path]
+                else:
+                    outputs.append(f"bash: {in_target}: No such file or directory")
+                    self.last_status = 1
+                    continue
             stages = _split_pipe(argv)
             for index, stage in enumerate(stages):
                 last = index == len(stages) - 1
@@ -1273,18 +1412,314 @@ class VirtualHost:
                 # stage is left alone, because the transport terminates the reply itself.
                 out = self._answer(stage[0], stage[1:], stdin, piped=not last)
                 stdin = out if last else _stream(out)
-            if redirect is not None:
-                path, append = redirect
-                if append and self.files.get(path):
+            self.last_status = self._status_of(argv[0], stdin)
+            if out_target is not None:
+                # Resolved against the working directory, like the shell does. Writing to the
+                # RAW token meant `echo hi > f` in /tmp stored a file named "f" that
+                # `/tmp/f` could not then read — a self-contradiction in two commands.
+                path = self._resolve(out_target[0])
+                if out_target[1] and self.files.get(path):
                     self.files[path] = self.files[path] + stdin + "\n"
                 else:
                     self.files[path] = stdin + "\n"
+                self.removed.discard(path)
+                self.dirs.discard(path)
                 stdin = ""
             if stdin:
                 outputs.append(stdin)
             if self.exit_requested:
                 break
         return "\n".join(outputs)
+
+    # -- expansion ----------------------------------------------------------
+    def _expand(self, text: str) -> str:
+        """Expand a command line the way bash does: `~`, `$VAR`, `${VAR}`, `$?`, `$(cmd)`.
+
+        Task 4.20. Before this, `echo $HOME` printed the literal `$HOME`. That is not a subtle
+        fidelity gap — it is a shell that is not a shell, and it is answerable in one command.
+        """
+        text = self._expand_substitution(text)
+        out: list[str] = []
+        i = 0
+        quote: str | None = None
+        while i < len(text):
+            ch = text[i]
+            if ch == "'" and quote != '"':
+                quote = None if quote == "'" else "'"
+                out.append(ch)
+                i += 1
+                continue
+            if ch == '"' and quote != "'":
+                quote = None if quote == '"' else '"'
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "~" and quote != "'" and (not out or out[-1].endswith((" ", "=", ":"))):
+                # `~` and `~user`, only at the start of a word — as bash expands it.
+                match = re.match(r"~([A-Za-z_][A-Za-z0-9_-]*)?", text[i:])
+                name = (match.group(1) or "") if match else ""
+                home = _HOME_DIRS.get(name, "") if name else "/root"
+                if home:
+                    out.append(home)
+                    i += len(match.group(0)) if match else 1
+                    continue
+            if ch == "$" and quote != "'":
+                name, consumed, value = self._expand_variable(text[i:])
+                if consumed:
+                    out.append(value)
+                    i += consumed
+                    continue
+            out.append(ch)
+            i += 1
+        expanded = "".join(out)
+        # Globs expand only OUTSIDE quotes, which is what bash does; the unquoted form is the
+        # one an attacker uses to enumerate, so it is the one that has to work.
+        return self._expand_globs(expanded)
+
+    def _expand_variable(self, text: str) -> tuple[str, int, str]:
+        """Resolve one `$…` reference. Returns (name, characters consumed, value)."""
+        if text.startswith("${"):
+            end = text.find("}")
+            if end == -1:
+                return "", 0, ""
+            name = text[2:end]
+            return name, end + 1, self._env_value(name)
+        match = re.match(r"\$(\?|\$|!|#|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
+        if not match:
+            return "", 0, ""
+        name = match.group(1)
+        return name, len(match.group(0)), self._env_value(name)
+
+    def _env_value(self, name: str) -> str:
+        if name == "?":
+            return str(self.last_status)
+        if name == "$":
+            return "1188"
+        if name == "#":
+            return "0"
+        if name == "!":
+            return ""
+        if name.isdigit():
+            return ""
+        if name in self.env:
+            return self.env[name]
+        return ""
+
+    def _expand_substitution(self, text: str) -> str:
+        """Replace `$((expr))` with an arithmetic result and `$(cmd)` with its output."""
+        out: list[str] = []
+        i = 0
+        while i < len(text):
+            # Arithmetic first: `$((2+2))` also starts with `$(`, and treating it as a
+            # command substitution answered `bash: (2+2): command not found`.
+            if text.startswith("$((", i):
+                end = text.find("))", i + 3)
+                if end != -1:
+                    out.append(self._arithmetic(text[i + 3:end]))
+                    i = end + 2
+                    continue
+                # Unclosed: a real shell reports a syntax error rather than running the
+                # fragment as a command, so it is emitted literally and the caller's parser
+                # decides.
+                out.append(text[i:])
+                break
+            if text.startswith("$(", i):
+                depth, j = 1, i + 2
+                while j < len(text) and depth:
+                    if text[j] == "(":
+                        depth += 1
+                    elif text[j] == ")":
+                        depth -= 1
+                    j += 1
+                inner = text[i + 2:j - 1]
+                out.append(self._execute(inner).strip())
+                i = j
+                continue
+            out.append(text[i])
+            i += 1
+        return "".join(out)
+
+    @staticmethod
+    def _arithmetic(expression: str) -> str:
+        """Integer arithmetic for `$((…))`, parsed by hand.
+
+        Deliberately NOT `eval`, even with a restricted character set and empty builtins:
+        this surface never executes anything, and `eval` on attacker-supplied text is exactly
+        the shape the safety posture exists to avoid. A 25-line recursive-descent parser over
+        `+ - * / %` and parentheses covers every form an attacker actually reaches for.
+        Falls back to the literal text on anything it cannot parse.
+        """
+        tokens = re.findall(r"\d+|[+\-*/%()]", expression)
+        if not tokens or "".join(tokens) != re.sub(r"\s+", "", expression):
+            return f"$(({expression}))"
+        position = 0
+
+        def peek() -> str | None:
+            return tokens[position] if position < len(tokens) else None
+
+        def take() -> str:
+            nonlocal position
+            token = tokens[position]
+            position += 1
+            return token
+
+        def factor() -> int:
+            token = peek()
+            if token == "(":
+                take()
+                value = expr()
+                if peek() == ")":
+                    take()
+                return value
+            if token == "-":
+                take()
+                return -factor()
+            return int(take())
+
+        def term() -> int:
+            value = factor()
+            while peek() in {"*", "/", "%"}:
+                op = take()
+                right = factor()
+                if op == "*":
+                    value *= right
+                elif right == 0:
+                    raise ZeroDivisionError
+                elif op == "/":
+                    value = int(value / right)
+                else:
+                    value %= right
+            return value
+
+        def expr() -> int:
+            value = term()
+            while peek() in {"+", "-"}:
+                op = take()
+                right = term()
+                value = value + right if op == "+" else value - right
+            return value
+
+        try:
+            result = expr()
+        except (ZeroDivisionError, ValueError, IndexError):
+            return f"$(({expression}))"
+        return str(result) if position == len(tokens) else f"$(({expression}))"
+
+    def _expand_globs(self, text: str) -> str:
+        """Expand an unquoted `*`/`?` pattern against the virtual tree."""
+        out: list[str] = []
+        for token in text.split(" "):
+            if not token or ("*" not in token and "?" not in token):
+                out.append(token)
+                continue
+            directory, _, pattern = token.rpartition("/")
+            base = self._resolve(directory or ".")
+            names = set()
+            if base == "/":
+                names |= set(_ROOT_ENTRIES)
+            names |= {posixpath.basename(p) for p in self._virtual_files()
+                      if posixpath.dirname(p) == base}
+            names |= {posixpath.basename(d) for d in self._known_dirs()
+                      if posixpath.dirname(d) == base}
+            names |= set(self._overlay_entries(base))
+            hits = sorted(n for n in names if _glob_match(n, pattern))
+            if not hits:
+                out.append(token)
+                continue
+            prefix = f"{directory}/" if directory else ""
+            out.extend(prefix + h for h in hits)
+        return " ".join(out)
+
+    def _seq(self, args: list[str]) -> str:
+        """`seq LAST`, `seq FIRST LAST`, `seq FIRST STEP LAST`."""
+        numbers: list[int] = []
+        for token in args:
+            if token.startswith("-") and token[1:].isdigit():
+                continue
+            try:
+                numbers.append(int(token))
+            except ValueError:
+                return f"seq: invalid floating point argument: {token}"
+        if not numbers:
+            return "seq: missing operand"
+        if len(numbers) == 1:
+            first, step, last = 1, 1, numbers[0]
+        elif len(numbers) == 2:
+            first, step, last = numbers[0], 1, numbers[1]
+        else:
+            first, step, last = numbers[0], numbers[1], numbers[2]
+        if step == 0:
+            return "seq: invalid Zero increment value: '0'"
+        out, value = [], first
+        while (step > 0 and value <= last) or (step < 0 and value >= last):
+            out.append(str(value))
+            value += step
+            if len(out) > 100000:
+                break
+        return "\n".join(out)
+
+    def _env_dump(self) -> str:
+        """`env` / `set` / `printenv`, rendered from the live environment.
+
+        Derived rather than hardcoded so `echo $PATH` and `env | grep PATH` cannot disagree —
+        the same one-source rule the dpkg listing follows.
+        """
+        return "\n".join(f"{name}={value}" for name, value in sorted(self.env.items()))
+
+    def _test(self, args: list[str]) -> str:
+        """`test` / `[`: silence is the answer, the status carries the result."""
+        tokens = [a for a in args if a != "]"]
+        if not tokens:
+            self.last_status = 1
+            return ""
+        if len(tokens) >= 2 and tokens[0] in {"-e", "-f", "-d", "-r", "-w", "-x", "-s"}:
+            path = self._resolve(tokens[1])
+            files, dirs = self._virtual_files(), self._known_dirs()
+            exists = path in files or path in dirs
+            if tokens[0] == "-d":
+                ok = path in dirs
+            elif tokens[0] == "-f":
+                ok = path in files and path not in dirs
+            elif tokens[0] == "-s":
+                ok = bool(files.get(path))
+            else:
+                ok = exists
+            self.last_status = 0 if ok else 1
+            return ""
+        if len(tokens) == 3 and tokens[1] in {"=", "==", "!="}:
+            equal = tokens[0] == tokens[2]
+            self.last_status = 0 if equal == (tokens[1] != "!=") else 1
+            return ""
+        if len(tokens) in {1, 2} and tokens[0] in {"-z", "-n"}:
+            empty = not tokens[1] if len(tokens) > 1 else True
+            self.last_status = 0 if (empty if tokens[0] == "-z" else not empty) else 1
+            return ""
+        self.last_status = 0 if tokens[0] else 1
+        return ""
+
+    def _status_of(self, executable: str, reply: str) -> int:
+        """The exit status of the command that just ran.
+
+        Explicit where the tool's contract is well known (`true`, `false`, `test`, `grep`
+        with no match, `which` with no answer), and otherwise a documented heuristic over the
+        reply text. A heuristic is a compromise — but a shell where `echo $?` is always empty
+        is a bigger tell than a shell whose status is occasionally imprecise, and the cases an
+        attacker actually checks are the explicit ones.
+        """
+        name = posixpath.basename(executable).lower()
+        if name in _EXPLICIT_STATUS:
+            # These handlers set the status themselves — their contract is silence plus an
+            # exit code, so the reply text carries no information to infer from.
+            return self.last_status
+        low = reply.lower()
+        if "command not found" in low:
+            return 127
+        for marker in ("no such file or directory", "permission denied", "cannot access",
+                       "cannot remove", "cannot open", "is a directory", "not found",
+                       "invalid mode", "missing operand", "not a directory", "no match"):
+            if marker in low:
+                return 1
+        return 0
 
     def _answer(self, raw_executable: str, args: list[str], stdin: str = "",
                 *, piped: bool = False) -> str:
@@ -1308,12 +1743,14 @@ class VirtualHost:
         if executable == "pwd":
             return self.cwd
         if executable == "cd":
-            target = operands[0] if operands else "/root"
+            target = operands[0] if operands else self.env.get("HOME", "/root")
             if target in {"-", "~"}:
-                target = "/root"
+                target = self.env.get("OLDPWD", "/root")
             resolved = self._resolve(target)
             if resolved in self._known_dirs():
+                self.env["OLDPWD"] = self.cwd
                 self.cwd = resolved
+                self.env["PWD"] = resolved
                 return ""
             return f"bash: cd: {target}: No such file or directory"
         if executable == "history":
@@ -1350,8 +1787,32 @@ class VirtualHost:
             return "\033[H\033[2J"
         if executable in {"help", "?"}:
             return _BASH_HELP
-        if executable == "env" or (executable == "set" and not args):
-            return _ENV_DUMP
+        if executable == "export":
+            for token in args:
+                name, sep, value = token.partition("=")
+                if sep and name.isidentifier():
+                    self.env[name] = value
+            return ""
+        if executable == "unset":
+            for name in args:
+                self.env.pop(name, None)
+            return ""
+        if executable == "printenv":
+            if operands:
+                return "\n".join(self.env.get(n, "") for n in operands)
+            return self._env_dump()
+        if executable in {"env", "set"} and not operands:
+            return self._env_dump()
+        if executable in {"true", ":"}:
+            self.last_status = 0
+            return ""
+        if executable == "false":
+            self.last_status = 1
+            return ""
+        if executable in {"test", "["}:
+            return self._test(args)
+        if executable == "locale":
+            return _LOCALE
         if executable in {"export", "set", "unset", "alias", "unalias", "umask", "read",
                           "true", "false", ":", "test", "["}:
             return ""
@@ -1360,7 +1821,24 @@ class VirtualHost:
         if executable == "whoami":
             return self.user
         if executable == "id":
+            if "-u" in args:
+                return "0"
+            if "-g" in args:
+                return "0"
+            if "-un" in args or ("-u" in args and "-n" in args):
+                return "root"
+            if "-gn" in args or ("-g" in args and "-n" in args):
+                return "root"
+            if "-G" in args:
+                return "0"
+            if "-Gn" in args:
+                return "root"
             return "uid=0(root) gid=0(root) groups=0(root)"
+        if executable == "groups":
+            target = operands[0] if operands else "root"
+            if target not in {"root", "deploy", "honeypot"}:
+                return f"groups: '{target}': no such user"
+            return "root" if target == "root" else f"{target} : {target}"
         if executable == "hostname":
             return self.hostname
         if executable == "uname":
@@ -1370,6 +1848,24 @@ class VirtualHost:
         if executable in {"ls", "dir", "vdir"}:
             long_format = executable == "vdir" or any(
                 a.startswith("-") and "l" in a[1:] for a in args)
+            # Multiple operands list EACH path, and a path that does not exist is an error
+            # alongside the ones that do — `ls /etc /nonexistent` printing only the error and
+            # silently dropping /etc is not what ls does.
+            targets = [a for a in args if not a.startswith("-")]
+            if len(targets) > 1:
+                chunks: list[str] = []
+                for target in targets:
+                    path = self._resolve(target)
+                    if path in self._virtual_files():
+                        chunks.append(self._list_dir([target], long_format=long_format,
+                                                     piped=piped))
+                    elif path in self._known_dirs():
+                        body = self._list_dir([target], long_format=long_format, piped=piped)
+                        chunks.append(f"{target}:\n{body}" if body else f"{target}:")
+                    else:
+                        chunks.append(f"ls: cannot access '{target}': "
+                                      "No such file or directory")
+                return "\n\n".join(chunks)
             return self._list_dir(args, long_format=long_format, piped=piped)
         if executable == "cat":
             return self._cat(args, stdin)
@@ -1411,6 +1907,8 @@ class VirtualHost:
             return self._systemctl(args)
         if executable == "crontab":
             return self._crontab(args)
+        if executable == "seq":
+            return self._seq(args)
         if executable in {"curl", "wget", "ssh", "scp", "nc", "ncat", "netcat", "socat"}:
             return self._network(executable, args)
         if executable in {"touch", "mkdir", "rm", "cp", "mv", "chmod", "chown", "ln",
@@ -1787,6 +2285,7 @@ class VirtualHost:
             # host was claiming a distro whose defining metadata it did not have — the
             # cleanest single contradiction a live AI attacker reported.
             "/etc/debian_version": "bookworm/sid",
+            "/etc/shells": _SHELLS,
             "/etc/apt/sources.list": (
                 "deb http://archive.ubuntu.com/ubuntu jammy main restricted\n"
                 "deb http://archive.ubuntu.com/ubuntu jammy-updates main restricted\n"
@@ -1953,10 +2452,18 @@ class VirtualHost:
             return "\n".join(hits)
         if targets:
             files = self._virtual_files()
+            missing = [t for t in targets if self._resolve(t) not in files]
             text = "\n".join(files.get(self._resolve(t), "") for t in targets)
         else:
-            text = stdin
-        return "\n".join(ln for ln in text.splitlines() if pattern in ln)
+            missing, text = [], stdin
+        hits = "\n".join(ln for ln in text.splitlines() if pattern in ln)
+        # `grep` exits 1 when it matched nothing, and 2 when a file was unreadable. Scripts
+        # branch on that (`grep -q x f || echo absent`), so it has to be right.
+        self.last_status = 2 if missing else (0 if hits else 1)
+        if missing:
+            errors = "\n".join(f"grep: {t}: No such file or directory" for t in missing)
+            return f"{hits}\n{errors}" if hits else errors
+        return hits
 
     # -- the remaining command groups ---------------------------------------
     def _uname(self, args: list[str]) -> str:
@@ -2004,7 +2511,11 @@ class VirtualHost:
                 if base in _SHELL_BUILTINS:
                     found.append(f"/usr/bin/{base}")
         if not names:
+            self.last_status = 1
             return "which: missing argument"
+        # `which` exits non-zero when it resolves nothing — that is how a script tests for a
+        # tool's presence, and `which foo || echo absent` is a shape an attacker uses.
+        self.last_status = 0 if found else 1
         return "\n".join(found)
 
     def _ip(self, args: list[str]) -> str:

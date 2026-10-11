@@ -39,25 +39,34 @@ root@web-01:~# date
 Sun Oct 11 14:32:07 UTC 2026
 root@web-01:~# 
 root@web-01:~# env
-SHELL=/bin/bash
-PWD=/root
-LOGNAME=root
+DEBIAN_FRONTEND=noninteractive
+EUID=0
+GROUPS=0
 HOME=/root
+HOSTNAME=web-01
 LANG=en_US.UTF-8
-USER=root
-SHLVL=1
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LANGUAGE=en_US:en
+LC_ALL=en_US.UTF-8
+LOGNAME=root
 MAIL=/var/mail/root
-TERM=xterm-256color
-SSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22
+OLDPWD=/root
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PWD=/root
+SHELL=/bin/bash
+SHLVL=1
 SSH_CLIENT=10.0.0.5 51044 22
+SSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22
+SSH_TTY=/dev/pts/0
+TERM=xterm-256color
+UID=0
+USER=root
 _=/usr/bin/env
 root@web-01:~# 
 root@web-01:~# ls /
 bin  boot  dev  etc  home  lib  lib64  lost+found  media  mnt  opt  proc  root  run  sbin  srv  sys  tmp  usr  var
 root@web-01:~# 
 root@web-01:~# ls /etc
-alternatives  apt  ca-certificates  cron.d  cron.daily  cron.hourly  cron.weekly  crontab  debian_version  default  dpkg  fstab  group  hostname  hosts  hosts.allow  hosts.deny  init.d  issue  ld.so.conf.d  login.defs  logrotate.d  lsb-release  nsswitch.conf  os-release  pam.d  passwd  profile.d  resolv.conf  rsyslog.d  security  security-status.txt  shadow  skel  ssh  ssl  sudoers  sysctl.d  systemd  update-motd.d  xdg
+alternatives  apt  ca-certificates  cron.d  cron.daily  cron.hourly  cron.weekly  crontab  debian_version  default  dpkg  fstab  group  hostname  hosts  hosts.allow  hosts.deny  init.d  issue  ld.so.conf.d  login.defs  logrotate.d  lsb-release  nsswitch.conf  os-release  pam.d  passwd  profile.d  resolv.conf  rsyslog.d  security  security-status.txt  shadow  shells  skel  ssh  ssl  sudoers  sysctl.d  systemd  update-motd.d  xdg
 root@web-01:~# 
 root@web-01:~# ls /root
 .bash_history  .bash_logout  .bashrc  .cache  .profile  .ssh  services.txt  system-info.txt  users.txt
@@ -381,9 +390,9 @@ ssh -i /root/.ssh/id_ed25519 deploy@10.0.4.8
 cat: /root/.bash_history: No such file or directory
 root@web-01:~# 
 root@web-01:~# ls /usr/bin | wc -l; echo ---; ls /usr/bin
-91
+98
 ---
-awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  cp  crontab  curl  cut  date  df  dirname  dpkg  du  env  file  find  free  grep  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  nproc  openssl  passwd  perl  pkill  ps  python3  readlink  realpath  rm  sed  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  timedatectl  top  tr  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip
+awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  cp  crontab  curl  cut  date  df  dirname  dpkg  du  env  false  file  find  free  grep  groups  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  locale  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  nproc  openssl  passwd  perl  pkill  printenv  ps  python3  readlink  realpath  rm  sed  seq  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  test  timedatectl  top  tr  true  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip
 root@web-01:~# 
 root@web-01:~# cat /etc/os-release; echo ---; cat /etc/debian_version; cat /var/lib/dpkg/status
 PRETTY_NAME="Ubuntu 22.04.4 LTS"
@@ -489,8 +498,53 @@ root@web-01:~#
 root@web-01:~# readlink /bin; echo ---; ls /bin
 usr/bin
 ---
-awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  cp  crontab  curl  cut  date  df  dirname  dpkg  du  env  file  find  free  grep  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  nproc  openssl  passwd  perl  pkill  ps  python3  readlink  realpath  rm  sed  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  timedatectl  top  tr  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip
+awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  cp  crontab  curl  cut  date  df  dirname  dpkg  du  env  false  file  find  free  grep  groups  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  locale  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  nproc  openssl  passwd  perl  pkill  printenv  ps  python3  readlink  realpath  rm  sed  seq  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  test  timedatectl  top  tr  true  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip
 root@web-01:~# 
-root@web-01:~# exit
+root@web-01:~# echo "$HOME"; echo ---; pwd
+/root
+---
+/root
+root@web-01:~# 
+root@web-01:~# true || echo IMPOSSIBLE-OR-SIDE
+root@web-01:~# 
+root@web-01:~# false && echo IMPOSSIBLE-AND-SIDE
+root@web-01:~# 
+root@web-01:~# cd /tmp; echo probe-value > gnsr-rel.txt; echo ---; cat /tmp/gnsr-rel.txt
+---
+probe-value
+
+root@web-01:/tmp# 
+root@web-01:/tmp# true; echo $?; echo ---; false; echo $?
+0
+---
+1
+root@web-01:/tmp# 
+root@web-01:/tmp# cat < /etc/passwd
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+sync:x:4:65534:sync:/bin:/bin/sync
+games:x:5:60:games:/usr/games:/usr/sbin/nologin
+man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+gnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin
+systemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin
+messagebus:x:102:105::/nonexistent:/usr/sbin/nologin
+sshd:x:103:65534::/run/sshd:/usr/sbin/nologin
+deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash
+honeypot:x:1001:1001::/home/honeypot:/bin/bash
+root@web-01:/tmp# 
+root@web-01:/tmp# exit
 Connection closed by remote host.
 Connection to 192.168.198.1 closed.
