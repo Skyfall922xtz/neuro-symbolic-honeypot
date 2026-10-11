@@ -44,6 +44,8 @@ from gnsr.eval.detectability import (  # noqa: E402
     run_probes,
 )
 from gnsr.eval.replay import load_sessions  # noqa: E402
+from gnsr.eval.timing import MEMORY_ONLY, measure  # noqa: E402
+from gnsr.eval.timing import summarize as summarize_timing  # noqa: E402
 from gnsr.granular.behavior_table import to_decision_row  # noqa: E402
 from gnsr.honeypot.live_session import LiveSessionEngine, VirtualHost  # noqa: E402
 from gnsr.honeypot.ssh_server import (  # noqa: E402
@@ -110,6 +112,28 @@ def probe_adaptive() -> tuple:
     report = run_probes(responder, name="live engine (adaptive, granular+KG)",
                         preamble=transport_preamble())
     return report, latencies
+
+
+def timing_reports() -> dict:
+    """Task 4.19. Profile responder latency, with a control that actually pays for I/O.
+
+    The control is the point: a metric that reports "no disk penalty" for everything is not a
+    measurement. `honest()` sleeps for the disk-touching commands, so the instrument has to
+    report a large penalty and NO tells for it — otherwise the number means nothing.
+    """
+    static = VirtualHost()
+
+    def control(command: str) -> str:
+        time.sleep(0.02 if command not in MEMORY_ONLY else 0.0005)
+        return static.run(command)
+
+    adaptive = LiveSessionEngine.from_artifacts(PROCESSED_DIR, semantic=False)
+    reports = [
+        measure(static.run, name="VirtualHost (static, no inference)"),
+        measure(control, name="CONTROL (pays for I/O)"),
+        measure(adaptive.process, name="live engine (adaptive, granular+KG)"),
+    ]
+    return summarize_timing(reports)
 
 
 def deception_by_controller(train_rows, kg, profiles, sessions) -> dict:
@@ -214,7 +238,29 @@ def write_report(payload: dict) -> None:
         f"- attacker cost model: **{cost['attacker_cost_model']}** — the attacker side needs "
         "an LLM attacker, which is Project 3's deliverable, so no ratio is reported",
         "",
-        "## 4. Reading",
+        "## 4. Timing (Task 4.19)",
+        "",
+        "Timing is the one fingerprinting channel the probe suite cannot cover: a probe "
+        "inspects a REPLY, and latency is not in the reply. `disk_penalty_ms` is the cost of "
+        "a disk-touching command over a memory-only one — a *difference*, so a constant "
+        "transport cost common to both cancels.",
+        "",
+        "| responder | disk penalty (ms) | fastest disk cmd (ms) | CV | tells |",
+        "|---|---|---|---|---|",
+    ]
+    for name, t in payload["timing"].items():
+        tells = ", ".join(t["tells"]) or "none"
+        lines.append(
+            f"| {name} | {t['disk_penalty_ms']:.3f} | {t['floor_ms']:.4f} | "
+            f"{t['cv']:.3f} | {tells} |"
+        )
+    lines += [
+        "",
+        "The control is the instrument's own check: it sleeps for the disk-touching commands, "
+        "so it must show a large penalty and **no** tells. If it did not, the metric would be "
+        "reporting \"no disk penalty\" for everything and measuring nothing.",
+        "",
+        "## 5. Reading",
         "",
     ]
 
@@ -309,6 +355,7 @@ def main() -> int:
     adaptive_report, latencies = probe_adaptive()
 
     deception = deception_by_controller(train_rows, kg, profiles, sessions)
+    timing = timing_reports()
 
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -316,6 +363,7 @@ def main() -> int:
         "preamble_probe_count": len(PREAMBLE_PROBES),
         "detectability": compare_reports([static_report, adaptive_report]),
         "deception": deception,
+        "timing": timing,
         "cost_asymmetry": {
             "samples": len(latencies),
             "defender_per_command_ms": (
@@ -335,6 +383,9 @@ def main() -> int:
               f"detection_conf {r['detection_confidence']:.3f} "
               f"resistance {r['fingerprinting_resistance']:.3f}")
     print(f"[4.13] defender per command: {payload['cost_asymmetry']['defender_per_command_ms']} ms")
+    for name, t in timing.items():
+        print(f"[4.19] {name:44s} disk_penalty {t['disk_penalty_ms']:8.3f} ms "
+              f"floor {t['floor_ms']:8.4f} ms cv {t['cv']:.3f} tells {t['tells']}")
     print(f"[4.13] wrote {OUT.name}, {REPORT.name}")
     return 0
 
