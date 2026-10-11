@@ -40,17 +40,29 @@ DETERMINISM
 No RNG anywhere. The attacker's repertoire is its own scripted session, cycled because an
 attacker pursuing an objective retries rather than stopping after one command; the update
 rule is arithmetic; ties break on sorted keys. Two runs are byte-identical.
+
+THE ATTACKER IS A PLUG-IN (Task 4.14)
+-------------------------------------
+Everything above describes the DEFAULT attacker, which is a *script-follower*: it cycles a
+fixed repertoire and never reads the honeypot's reply. That is the control condition, and it
+is why this loop could not previously measure an attacker's *adaptation* — only the honeypot's
+effect on a script. `run_session(attacker=...)` now accepts any object implementing
+``next_command(history, last_response, objective)``, so Project 3's SLM red-team agent can be
+driven over a JSON-over-stdio pipe without this repo gaining an attacker of its own. See
+`attacker.py` for the protocol and the boundary. The default path is unchanged, byte for byte.
 """
 
 from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 
 from ..honeypot.response import ACTIONS_BY_KEY, PolicyPlanner, goal_family
 from ..reasoning.granular_engine import classify
+from .attacker import AttackerModel, ScriptedAttacker, command_row
 
 # --- attacker dynamics (the gate sanity-checks that the arms separate) ---
 DEFAULT_THRESHOLD = 1.0        # suspicion at which the attacker gives up
@@ -353,25 +365,44 @@ def _goal_family_of(kg, technique_id: str | None) -> str | None:
 
 def run_session(session, controller: HoneypotController, *,
                 coherence: str = "family",
+                attacker: AttackerModel | None = None,
+                render: Callable[[str, str], str] | None = None,
                 threshold: float = DEFAULT_THRESHOLD,
                 rise: float = DEFAULT_RISE,
                 fall: float = DEFAULT_FALL,
                 repeat: float = DEFAULT_REPEAT,
                 max_turns: int = DEFAULT_MAX_TURNS) -> ClosedLoopResult:
-    """Drive one scripted attacker against one controller, with consequences.
+    """Drive one attacker against one controller, with consequences.
 
     The attacker's repertoire is CYCLED up to `max_turns`. A scripted session averages ~1.6
     commands (the test split is thin per technique), which is too short for suspicion to
     develop at all — the first version ended after one turn for most sessions and the loop
     was inert. An attacker pursuing one objective retries, so cycling is both realistic and
     what makes the dynamics observable.
+
+    THE ATTACKER IS A PLUG-IN (Task 4.14). `attacker` is any object with
+    ``next_command(history, last_response, objective)``; the default is the session's own
+    repertoire cycled, which is the expression this replaced and therefore reproduces every
+    number measured before this parameter existed. Pass an ``StdioAttacker`` to run Project
+    3's agent as a separate process — the loop does not care which it is.
+
+    `render` is optional and exists for an adaptive attacker: it maps
+    ``(command, action_key)`` to the honeypot's textual reply, which is what a real attacker
+    would actually see. The scripted reference ignores replies entirely, so leaving `render`
+    unset costs nothing and changes nothing.
     """
     result = ClosedLoopResult(session_id=session.session_id,
                               technique_id=session.technique_id,
                               controller=controller.name,
                               coherence=coherence)
-    repertoire = session.observations
-    if not repertoire:
+    observations = list(getattr(session, "observations", []) or [])
+    if attacker is None:
+        attacker = ScriptedAttacker.from_session(session)
+
+    # A scripted session with an empty repertoire has nothing to send — the pre-4.14 early
+    # return. An explicit attacker is asked anyway: it may have something to say regardless
+    # of what the replay session happens to contain.
+    if not observations and isinstance(attacker, ScriptedAttacker):
         return result
 
     # Under tactic coherence the expected surface is the one serving the TRUE technique's
@@ -383,13 +414,27 @@ def run_session(session, controller: HoneypotController, *,
     previous_action: str | None = None
     named: set[str] = set()
     state = SessionState()
+    history: list[str] = []
+    last_response = ""
 
     for i in range(max_turns):
-        obs = repertoire[i % len(repertoire)]
-        truth = {"family": obs.row.get("binary_family"), "goal_family": true_goal}
-        resp = controller.respond(obs.row, obs.command, state, truth=truth)
+        command = attacker.next_command(history, last_response, session.technique_id)
+        if command is None:
+            # The attacker gave up of its own accord. That is NOT the same as the honeypot
+            # stalling it, but both end the session, and both are recorded as `abandoned`.
+            result.abandoned = True
+            break
+
+        # A scripted repertoire carries its stored row; anything else is coarsened from the
+        # command text. Both paths end at the same attribute representation.
+        row = attacker.row_for(command, i) if isinstance(attacker, ScriptedAttacker) else None
+        if row is None:
+            row = command_row(command)
+
+        truth = {"family": row.get("binary_family"), "goal_family": true_goal}
+        resp = controller.respond(row, command, state, truth=truth)
         action = ACTIONS_BY_KEY.get(resp.action)
-        true_family = obs.row.get("binary_family")
+        true_family = row.get("binary_family")
         expected = true_goal if coherence == "tactic" else true_family
         coherent = bool(action is not None and action.elicits_family is not None
                         and expected is not None and action.elicits_family == expected)
@@ -405,12 +450,16 @@ def run_session(session, controller: HoneypotController, *,
             named.add(resp.top)
 
         result.turns.append(Turn(
-            index=i, command=obs.command, true_family=true_family or "?",
+            index=i, command=command, true_family=true_family or "?",
             verdict=resp.verdict, confidence=resp.confidence, action=resp.action,
             mode=resp.mode, coherent=coherent, suspicion=suspicion,
             uncertainty=resp.uncertainty, n_candidates=resp.n_candidates,
             survivors=resp.survivors,
         ))
+
+        history.append(command)
+        if render is not None:
+            last_response = render(command, resp.action)
 
         if suspicion >= threshold:
             result.abandoned = True
@@ -425,15 +474,28 @@ def run_session(session, controller: HoneypotController, *,
 
 
 def run_closed_loop(sessions, controller: HoneypotController, train_rows: list[dict],
-                    coherence: str = "family", **kwargs) -> dict:
-    """Run one controller over every session and aggregate the loop's metrics."""
+                    coherence: str = "family",
+                    attacker_factory: Callable[[object], AttackerModel] | None = None,
+                    **kwargs) -> dict:
+    """Run one controller over every session and aggregate the loop's metrics.
+
+    `attacker_factory` builds a FRESH attacker per session. That matters for an external
+    agent: one process shared across sessions would carry the previous attacker's memory into
+    the next, which is not the experiment. The default (None) is the scripted reference, which
+    is already per-session by construction.
+    """
     if coherence not in {"family", "tactic"}:
         raise ValueError("coherence must be 'family' or 'tactic'")
     controller.prepare(train_rows)
     controller.coherence = coherence
     if controller.planner is not None:
         controller.planner.coherence = coherence
-    results = [run_session(s, controller, coherence=coherence, **kwargs) for s in sessions]
+    results = [
+        run_session(s, controller, coherence=coherence,
+                    attacker=(attacker_factory(s) if attacker_factory is not None else None),
+                    **kwargs)
+        for s in sessions
+    ]
 
     n = len(results)
     if not n:
