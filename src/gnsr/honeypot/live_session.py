@@ -3029,9 +3029,14 @@ class LiveSessionEngine:
         self.rendered_turns = 0
         self.generated_turns = 0
         self._advertised: set[str] | None = None
-        # Task 5.2. Generative mode is opt-in because its measured residual error is
-        # a class this project does not ship (scripts/74). See renderer.GENERATIVE_ENABLED.
+        # Task 5.2. Generative mode fills the coverage gap the canned surface leaves:
+        # the host advertises 98 binaries and answers 44 bare, and the 43 silent ones
+        # are a 55%-of-listed fingerprint that violates the Task 4.18 invariant
+        # `LISTED => ANSWERABLE`. DEFAULT ON (see renderer.GENERATIVE_ENABLED for why
+        # the earlier default-OFF was wrong), with a per-tool cache so the one model
+        # call per distinct tool is the only model call a session ever pays.
         self.generative = GENERATIVE_ENABLED if generative is None else generative
+        self._generated_cache: dict[str, str | None] = {}
         self.observations: list[Observation] = []
         self.state = SessionState()
         self.closed = False
@@ -3368,7 +3373,21 @@ class LiveSessionEngine:
         # passes, the model composes one instead of transcribing one. The guard is
         # bare-invocation-only and advertised-only, so no attacker argument reaches
         # the prompt and the reply can never name a tool the host does not have.
+        # The guard also routes stdin readers AWAY from the model: their correct
+        # bare reply in a non-interactive shell is nothing, and the canned silence is
+        # already that, so asking the model would replace a true reply with an
+        # invented usage error (is_generative_gap -> _STDIN_READERS).
+        #
+        # The result is cached per command. Generation runs at temperature 0, so the
+        # same tool always composes the same reply, which makes the cache
+        # fidelity-neutral — and it is what keeps generative mode affordable: the
+        # Denial-of-Wallet cap is 40 model calls per session, and an attacker who
+        # runs `tar` forty times would otherwise spend the whole budget re-composing
+        # one reply. A cached None is stored too, so a rejected composition is not
+        # re-attempted (and re-charged) on every repeat of the same command.
+        cache_key = normalized_command
         if (self.renderer is not None and self.generative and not llm_used
+                and cache_key not in self._generated_cache
                 and is_generative_safe(normalized_command, response,
                                        advertised=self.advertised_binaries())):
             try:
@@ -3376,13 +3395,18 @@ class LiveSessionEngine:
                     normalized_command, self._host_facts(),
                     session_id=self.session_id,
                     advertised=self.advertised_binaries())
-            except Exception:                              # noqa: BLE001 - never stall SSH
+            except Exception:                          # noqa: BLE001 - never stall SSH
                 generated = None
-            if generated:
-                response = generated
-                llm_used = True
-                llm_generated = True
-                self.generated_turns += 1
+            self._generated_cache[cache_key] = generated
+        elif cache_key in self._generated_cache:
+            generated = self._generated_cache[cache_key]
+        else:
+            generated = None
+        if generated:
+            response = generated
+            llm_used = True
+            llm_generated = True
+            self.generated_turns += 1
 
         closed = normalized_command.split(maxsplit=1)[0].lower() in {"exit", "logout"}
         self.closed = closed or policy.action.key == "terminate"

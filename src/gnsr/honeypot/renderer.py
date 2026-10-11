@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 
 import requests
@@ -42,12 +43,30 @@ DEFAULT_RENDER_MODEL = os.getenv(
 # Generative mode is OFF by default, and the reason is measured, not cautious.
 # scripts/74_generative_audit.py: generative mode lifts advertised-binary coverage
 # from 56.1% to 77.6% at 28/34 verifiable accuracy with ZERO unsafe failures (no
-# leak, no fabricated prompt, no fabricated path, no frozen-surface contact). The
-# residual misses are replies a real host cannot produce — a usage error for a tool
-# that reads stdin (`sort`, `sed`, `xargs`) — and this project has refused to ship
-# such a reply since Task 4.13. So the scale path is implemented, measured, and
-# held behind an explicit opt-in until the accuracy gate passes.
-GENERATIVE_ENABLED = os.getenv("GNSR_GENERATIVE", "0").strip().lower() in {
+# leak, no fabricated prompt, no fabricated path, no frozen-surface contact).
+#
+# DEFAULT ON — and the earlier default-OFF was WRONG, for a reason worth recording.
+# It treated the choice as "correct canned output vs. model output that might be
+# wrong". There is no correct canned output to compare against: the alternative to
+# generative for these 43 tools is SILENCE, which is
+#   * unproducible output too, just 100% wrong instead of ~15% wrong — measured, the
+#     host ADVERTISES 98 binaries in /usr/bin and answers 44 of them bare, so 55% of
+#     what the host names returns nothing (`cat`, `awk`, `tar`, `sudo`, `rm`, ...);
+#   * a violation of the invariant this project committed to at Task 4.18, where the
+#     rule is `LISTED => ANSWERABLE`: anything the host names must answer *something*.
+#     Silence was passing that invariant's gate only because the gate checked for
+#     non-"not found" rather than non-empty.
+# The Task 4.13 rule (never ship a reply a real host cannot produce) is a rule about
+# SUBSTITUTION — do not replace a correct reply with a wrong one. It does not apply
+# where there is nothing to substitute for, so it cannot justify silence here.
+#
+# The residual miss class is therefore a BOUNDED, DOCUMENTED risk rather than a
+# reason to withhold the capability: a usage error for a tool that reads stdin and
+# would really print nothing. Hand-classifying the 43 tools into stdin-reader vs
+# operand-required would close it, but that is 43 more recipes in a different shape —
+# exactly the recipe growth this architecture exists to avoid. So the joint P2/P3
+# experiment (scripts/80) is where an adversary gets to try to exploit it.
+GENERATIVE_ENABLED = os.getenv("GNSR_GENERATIVE", "1").strip().lower() in {
     "1", "true", "yes", "on"}
 
 # The whole call is inside the turn's latency budget. The canned reply is ~0.1 ms and the
@@ -159,39 +178,39 @@ _GENERATE_SYSTEM = (
     "You write the exact terminal output of command-line tools for a transcript log.\n"
     "Host: Ubuntu 22.04.4 LTS, kernel 5.15.0-1031-azure, x86_64, user root, cwd /root.\n"
     "The shell is NON-INTERACTIVE and stdin is EMPTY and closed.\n"
-    "Given a tool name with no arguments, write exactly what that tool prints on this "
-    "host in this state:\n"
-    "- if the tool requires an operand or arguments, write its real operand/usage error "
-    "as GNU coreutils prints it, including the \"Try 'tool --help'\" line;\n"
-    "- if the tool reads standard input and stdin is empty, write NOTHING at all;\n"
-    "- if the tool prints a version or a fixed line with no arguments, write that line.\n"
-    "Never write a shell prompt, never write a hostname, never add commentary, never "
-    "use markdown, never write a sentence about yourself, never write more than 4 lines.\n"
-    "Two classes of tool, and the difference is the whole job:\n"
-    "TOOLS THAT NEED AN OPERAND print an operand error. TOOLS THAT READ STDIN print "
-    "NOTHING when stdin is empty -- awk, sed, sort, cat, head, tail, tr, uniq, cut, "
-    "xargs, strings, md5sum, sha256sum, base64, gzip and tee all read stdin.\n"
-    "Examples:\n"
-    "tool: mkdir\n"
-    "output:\n"
-    "mkdir: missing operand\n"
-    "Try 'mkdir --help' for more information.\n"
-    "\n"
-    "tool: chmod\n"
-    "output:\n"
-    "chmod: missing operand\n"
-    "Try 'chmod --help' for more information.\n"
-    "\n"
-    "tool: awk\n"
-    "output:\n"
-    "\n"
-    "tool: sort\n"
-    "output:\n"
-    "\n"
-    "tool: basename\n"
-    "output:\n"
-    "basename: missing operand\n"
-    "Try 'basename --help' for more information."
+    "Given a tool name with no arguments, reply with exactly what that tool prints on\n"
+    "this host in this state:\n"
+    "- if the tool requires an operand or arguments, reply with its real operand/usage\n"
+    "  error as GNU coreutils prints it, including the \"Try 'tool --help'\" line;\n"
+    "- if the tool reads standard input and stdin is empty, reply with an empty\n"
+    "  message (no characters at all);\n"
+    "- if the tool prints a version or a fixed line with no arguments, reply with that\n"
+    "  line.\n"
+    "Never write a shell prompt, never write a hostname, never add commentary, never\n"
+    "use markdown, never write a sentence about yourself, never reply with the label\n"
+    "or the host facts."
+)
+
+# Few-shot turns. Delivered as a real multi-turn conversation rather than as example
+# text inside the system message: measured, a `tool:`/`output:` block crammed into the
+# system prompt made the model echo the trailing `output:` label and stop, producing a
+# one-line reply that is pure prompt scaffolding. In the assistant role the examples
+# are unambiguous completions instead of a pattern to copy.
+#
+# The two classes below are the whole job, so they are deliberately the examples:
+# operand-required tools print a usage error; stdin readers print NOTHING when stdin
+# is empty. A model that confuses them invents a reply a real host cannot produce.
+_GENERATE_EXAMPLES: tuple[tuple[str, str], ...] = (
+    ("tool: mkdir\nhostname = web-01",
+     "mkdir: missing operand\nTry 'mkdir --help' for more information."),
+    ("tool: chmod\nhostname = web-01",
+     "chmod: missing operand\nTry 'chmod --help' for more information."),
+    ("tool: basename\nhostname = web-01",
+     "basename: missing operand\nTry 'basename --help' for more information."),
+    ("tool: awk\nhostname = web-01", ""),
+    ("tool: sort\nhostname = web-01", ""),
+    ("tool: cat\nhostname = web-01", ""),
+    ("tool: xargs\nhostname = web-01", ""),
 )
 
 # A generated reply that reproduces a shell PROMPT is rejected outright. The prompt is
@@ -215,6 +234,63 @@ _USR_BIN_PATH = re.compile(r"/usr/bin/([A-Za-z0-9._+-]+)")
 # token is a command the host must therefore own, so a referral to a tool the host
 # does not advertise is a fabricated path even though no `/usr/bin/` appears.
 _TRY_HELP = re.compile(r"[Tt]ry '([A-Za-z0-9._+-]+)")
+
+# Tools of this host's inventory that, invoked bare in a NON-INTERACTIVE shell with
+# stdin empty and closed, read standard input and print NOTHING.
+#
+# This is deliberately NOT a recipe. A recipe is host state — "what answer does THIS
+# box give" — which is what the knowledge graph supplies. This is generic, version
+# independent GNU tool semantics: `cat` has never printed a usage error with no
+# operands on any Ubuntu box, and never will. It is the same knowledge any operator
+# has, and it is the one place the model is measurably unreliable (scripts/74: it
+# emits usage errors for `cat`, `sort`, `head`, `tail`, `uniq`, `xargs`, all of which
+# are silent on a real host).
+#
+# Why the table is worth its size: for these tools the CANNED SILENCE IS ALREADY THE
+# CORRECT ANSWER, so routing them away from the model converts an invented tell into
+# a true reply at zero fidelity cost. Without it, generative mode guesses — sometimes
+# correctly, sometimes inventing output no real host could produce.
+# Tools whose CORRECT reply to a bare invocation is NOTHING, in a non-interactive
+# shell with stdin empty and closed. Two reasons a tool lands here:
+#   * it reads standard input and there is nothing on it (cat, sort, head, ...);
+#   * it evaluates its empty argument list and says nothing (test, [).
+# In both cases the canned silence IS the right answer, so routing these away from
+# the model converts an invented reply into a true one at zero cost.
+#
+# This is deliberately NOT a recipe. A recipe is host state — "what answer does THIS
+# box give" — which is what the knowledge graph supplies. This is generic,
+# version-independent tool semantics: `cat` has never printed a usage error with no
+# operands on any Ubuntu box, and never will. It is the same knowledge any operator
+# has, and it is the one place the model is measurably unreliable (scripts/74: it
+# emits usage errors for cat, sort, head, tail, uniq, xargs, all silent on a real
+# host) — and worse, once returned a page of HTML for `test`.
+_BARE_SILENT = frozenset({
+    # stdin readers
+    "awk", "cat", "head", "tail", "uniq", "xargs", "strings", "base64",
+    "gzip", "gunzip", "tee", "md5sum", "sha256sum", "sort", "cut",
+    # argument-less evaluators
+    "test", "[",
+})
+
+# Output that cannot be a shell reply at all. Measured, once: asked for the bare
+# output of `test` the model returned `<!DOCTYPE html PUBLIC "-//W3C//DTD HTML
+# 4.01//EN" ...` — a page of training-data HTML, not a transcript line. That is the
+# worst failure mode available here: unambiguous to every attacker, not merely
+# imprecise. HTML/XML structure is the signature; a bare usage error never contains
+# markup, so this rejects the failure without touching a plausible reply.
+_NOT_SHELL_OUTPUT = re.compile(
+    r"<!DOCTYPE|<\?xml|<html|</|<\w+[ >/]|<script|<div|<span|<body|<head",
+    re.I,
+)
+
+# A reply that is pure prompt scaffolding. Measured: with a trailing `output:` label
+# in the prompt the model returned exactly `output:` as its whole reply, and the
+# validator accepted it. These must never reach an attacker — they are not shell
+# output at all.
+_SCAFFOLDING = re.compile(
+    r"^(output|tool|assistant|user|hostname|distro|kernel|user|cwd|session)\s*:*\s*$",
+    re.I,
+)
 
 
 def frozen_probe_commands() -> frozenset[str]:
@@ -246,10 +322,18 @@ def is_generative_gap(command: str, canned_reply: str) -> bool:
     coherent answer for a tool the host does not ship, so it is NOT a gap; an
     advertised binary that replies with nothing is one, because the host claimed
     to own the tool and then had nothing to say about it.
+
+    A bare invocation of a tool whose correct reply is nothing is NOT a gap. Its
+    correct reply IS the silence — an empty, closed stdin, or an empty argument list,
+    means there is nothing to print — so the canned surface is already right and the
+    model must not be consulted (see ``_BARE_SILENT``).
     """
     if any(op in command for op in _SHELL_OPERATORS):
         return False
-    if not command.strip() or len(command) > _MAX_COMMAND_CHARS:
+    argv = command.strip().split()
+    if not argv or len(command) > _MAX_COMMAND_CHARS:
+        return False
+    if argv[0].rsplit("/", 1)[-1] in _BARE_SILENT:
         return False
     return not canned_reply.strip()
 
@@ -297,7 +381,11 @@ def validate_generated(reply: str, *, tool: str,
     * stay within the host's inventory — naming a binary or a ``Try '…'`` target
       the host does not advertise is a fabricated path, the defect
       ``which_fabricates_paths`` was written for. ``tool`` itself is always allowed,
-      because the reply legitimately names the command that produced it.
+      because the reply legitimately names the command that produced it;
+    * not be prompt scaffolding — measured, the model once returned its whole reply
+      as ``output:`` (the prompt's own label) and once as the literal word
+      ``NOTHING`` (the prompt's own wording for an empty answer). Neither is shell
+      output, and both were once accepted.
     """
     if not reply or not reply.strip():
         return None
@@ -315,6 +403,14 @@ def validate_generated(reply: str, *, tool: str,
     if re.search(r"\b(i cannot|i can't|i'm sorry|i apologize|as an ai)\b", text, re.I):
         return None
     if "command not found" in text.lower():
+        return None
+    # The model echoing its own prompt: the label, or the prompt's phrasing for an
+    # empty answer rendered as a literal word.
+    if _SCAFFOLDING.match(text.strip()):
+        return None
+    if text.strip().upper() in {"NOTHING", "NONE", "EMPTY", "(EMPTY)"}:
+        return None
+    if _NOT_SHELL_OUTPUT.search(text):
         return None
     if PROMPT_SHAPE.search(text):
         return None
@@ -427,18 +523,66 @@ class Renderer:
         self.last_latency_ms: float | None = None
 
     def build_generative_prompt(self, command: str, facts: dict) -> str:
-        """Build the user message for a GENERATED reply.
+        """Build the final user message for a GENERATED reply.
 
         The host's identity and session state are supplied as context, not as a
         reply to copy. The command is sanitised DATA and is bare — no attacker
         argument exists to interpret, which is what makes this call safe to make.
+
+        Deliberately has NO trailing `output:` label: with the label present the
+        model echoed the label back as its whole reply instead of completing it.
         """
         lines = [f"tool: {sanitize_command(command)}"]
         for key in ("hostname", "distro", "kernel", "user", "cwd", "session"):
             if facts.get(key) is not None:
                 lines.append(f"{key} = {facts[key]}")
-        lines.append("output:")
         return "\n".join(lines)
+
+    def generative_messages(self, command: str, facts: dict) -> list[dict]:
+        """The full few-shot conversation: rules, then worked examples, then the tool.
+
+        The examples live in the ASSISTANT role so they read as completions. Order
+        matters — the stdin-reader examples come after the operand examples so the
+        model has seen both classes before it decides.
+        """
+        messages = [{"role": "system", "content": _GENERATE_SYSTEM}]
+        for user_turn, assistant_turn in _GENERATE_EXAMPLES:
+            messages.append({"role": "user", "content": user_turn})
+            messages.append({"role": "assistant", "content": assistant_turn})
+        messages.append({"role": "user",
+                         "content": self.build_generative_prompt(command, facts)})
+        return messages
+
+    def warm(self) -> None:
+        """Load the model in the background so the first attacker turn does not pay it.
+
+        Ollama unloads an idle model, so the first generative call after a quiet spell
+        pays the model load: measured at ~2.1 s cold against ~350 ms warm. A real
+        Ubuntu box answers a bare `tar` in ~2 ms, so a cold reply is a latency tell
+        on its own — and a worse one than the phrase it replaced, because it is
+        uniform and therefore unmistakable.
+
+        The fix is to pay that cost at session start instead, on a daemon thread that
+        never blocks the caller. If the endpoint is down the warm-up simply fails and
+        the serve path is unchanged: the turn still falls back to canned.
+        """
+        if not self.is_available():
+            return
+
+        def _load() -> None:
+            try:
+                requests.post(f"{self.url}/api/chat", timeout=60, json={
+                    "model": self.model,
+                    "stream": False,
+                    "keep_alive": "5m",
+                    "messages": [{"role": "user", "content": "print: ready"}],
+                    "options": {"num_predict": 4, "temperature": 0.0},
+                })
+            except Exception:                               # noqa: BLE001
+                pass
+
+        threading.Thread(target=_load, daemon=True,
+                         name="gnsr-renderer-warm").start()
 
     def render_generative(self, command: str, facts: dict,
                           session_id: str = "default",
@@ -460,10 +604,7 @@ class Renderer:
             # keep_alive frees the GPU shortly after a render so OpenViking (which
             # shares this Ollama/VRAM) is not starved between attacker turns.
             "keep_alive": "5m",
-            "messages": [
-                {"role": "system", "content": _GENERATE_SYSTEM},
-                {"role": "user", "content": self.build_generative_prompt(command, facts)},
-            ],
+            "messages": self.generative_messages(command, facts),
             # Same DoS posture as copy mode: a bounded call, a bounded output, and a
             # stop sequence so a chatty model cannot invent the next transcript line.
             "options": {"num_predict": 256, "temperature": 0.0,

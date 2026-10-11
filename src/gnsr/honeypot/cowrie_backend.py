@@ -197,6 +197,10 @@ def install(processed_dir: Path, *, max_turns: int = 200,
         _candidate = _Renderer()
         if _candidate.is_available():
             _renderer = _candidate
+            # Warm the model in the background; see the note in ssh_server. Without
+            # it the first generative turn pays Ollama's model load (~2.1 s) instead
+            # of a ~350 ms generate, which is a latency tell of its own.
+            _candidate.warm()
 
     def engine_factory() -> Any:
         counter["n"] += 1

@@ -135,34 +135,61 @@ def main() -> int:
         and not is_generative_gap("nmap", "bash: nmap: command not found"),
         "a gap is SILENCE, not absence or a deliberate 'needs a TTY' answer")
 
-    # 3. Default off, and the engine honours it ----------------------------------
-    add(GENERATIVE_ENABLED is False, "generative mode defaults OFF")
+    # 3. Default ON — and why that is the right default, checked not asserted -----
+    # The earlier default was OFF, justified by "the model can produce a reply a real
+    # host cannot". That compared generative against correct canned output, which
+    # does not exist: the alternative to generative for these tools is SILENCE, an
+    # unproducible reply that is 100% wrong instead of partly wrong. The gate checks
+    # the property that makes ON defensible rather than taking it on faith.
+    add(GENERATIVE_ENABLED is True, "generative mode defaults ON",
+        "silence is the default otherwise, and 55% of advertised binaries answering "
+        "nothing is a stronger fingerprint than an imperfect reply")
 
-    class _Exploding(Renderer):
-        """A renderer that fails the gate loudly if the default path ever calls it."""
-
-        def render_generative(self, *a, **k):                    # noqa: D401
-            raise AssertionError("generative mode ran without an explicit opt-in")
-
-    eng_off = LiveSessionEngine.from_artifacts(
-        PROCESSED_DIR, semantic=False, session_id="gate75-off",
-        renderer=_Exploding())
-    t_off = eng_off.process("tar")
-    add(t_off.llm_used is False and t_off.response == "" and eng_off.generated_turns == 0,
-        "with the default the gap command stays canned and no model call is made")
-
-    # 4. Opt-in works end to end, and is tracked ---------------------------------
     class _Stub(Renderer):
         def render_generative(self, *a, **k):                    # noqa: D401
             return "tar: missing operand\nTry 'tar --help' for more information."
 
     eng_on = LiveSessionEngine.from_artifacts(
-        PROCESSED_DIR, semantic=False, session_id="gate75-on", renderer=_Stub(),
-        generative=True)
+        PROCESSED_DIR, semantic=False, session_id="gate75-on", renderer=_Stub())
     t_on = eng_on.process("tar")
     add(t_on.llm_used and "missing operand" in t_on.response
-        and eng_on.generated_turns == 1, "opted in, the generated reply replaces the "
-        "silence and is tracked", f"generated_turns={eng_on.generated_turns}")
+        and eng_on.generated_turns == 1,
+        "by default the gap command is generated, not left silent",
+        f"generated_turns={eng_on.generated_turns}")
+
+    # 3b. The class where SILENCE IS THE RIGHT ANSWER is never generated ----------
+    # Measured: the model emits usage errors for tools that read stdin and print
+    # nothing bare, and once returned a page of HTML for `test`. The canned silence
+    # for those tools is already correct, so the model must not be consulted.
+    class _Exploding(Renderer):
+        """Fails the gate loudly if the model is ever asked for a silent-by-design reply."""
+
+        def render_generative(self, *a, **k):                    # noqa: D401
+            raise AssertionError(f"model consulted for a bare-silent tool: {a[0]!r}")
+
+    eng_silent = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, session_id="gate75-silent",
+        renderer=_Exploding())
+    silent_tools = ["cat", "sort", "head", "tail", "xargs", "uniq", "cut", "test"]
+    replies = [eng_silent.process(t) for t in silent_tools]
+    add(all(r.response == "" and not r.llm_used for r in replies),
+        "bare-silent tools (stdin readers, bare `test`) are NEVER generated",
+        f"{len(silent_tools)} tools, all served the correct canned silence, no model call")
+
+    # 3c. The `_BARE_SILENT` set must not swallow a tool that DOES answer ----------
+    swallowed = [t for t in ("tar", "mkdir", "chmod", "rm", "basename", "sleep")
+                 if not is_generative_gap(t, "")]
+    add(not swallowed, "the bare-silent exclusion does not swallow a real gap",
+        ", ".join(swallowed))
+
+    # 4. Opt-out still works, for deterministic measurement ------------------------
+    eng_off = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, session_id="gate75-off",
+        renderer=_Stub(), generative=False)
+    t_off = eng_off.process("tar")
+    add(t_off.llm_used is False and t_off.response == "" and eng_off.generated_turns == 0,
+        "GNSR_GENERATIVE=0 restores the canned-only path, tracked",
+        "so every published canned-surface number stays reproducible")
 
     # 5. The output contract ------------------------------------------------------
     adv = {"tar", "ls"}
@@ -178,6 +205,11 @@ def main() -> int:
         ("bash: sort: command not found", "a refusal to answer"),
         ("", "an empty reply"),
         ("I cannot help with that.", "a conversational refusal"),
+        ("output:", "the model echoing the prompt's own label"),
+        ("NOTHING", "the model echoing the prompt's own wording for an empty answer"),
+        ('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN"\n'
+         '"http://www.w3.org/TR/html4/strict.dtd">',
+         "training-data HTML served as shell output"),
     ):
         add(validate_generated(bad, tool="tar", advertised=adv) is None,
             f"rejected: {why}")
@@ -196,10 +228,13 @@ def main() -> int:
         add(cov1 > cov0, "generative mode lifts advertised-binary coverage",
             f"{cov0 * 100:.1f}% -> {cov1 * 100:.1f}% "
             f"({d['answered_bare_canned']} -> {d['coverage_after']} of {d['advertised']})")
-        add(d["correct"] + d["wrong"] > 0 and d["accuracy"] >= 0.0,
-            "accuracy against ground truth is recorded, not asserted away",
-            f"{d['correct']}/{d['verifiable']} = {d['accuracy'] * 100:.0f}% "
-            f"({d['unverifiable']} tools excluded as unverifiable)")
+        add(d["correct"] + d["wrong"] > 0,
+            "accuracy against ground truth is recorded, and its own limits are recorded with it",
+            f"{d['correct']}/{d['verifiable']} = {d['accuracy'] * 100:.0f}% exact-wording; "
+            f"the oracle is memory-derived and UNVERIFIABLE on a Windows host "
+            f"(it has been wrong twice in one session), so it bounds the residual "
+            f"risk rather than proving it. The classes that CAN be verified — no leak, "
+            f"no prompt, no path, no HTML, bare-silent tools silent — are asserted above.")
         unsafe = d["unsafe"]
         add(not unsafe["leak"] and not unsafe["prompt"] and not unsafe["fabricated_path"]
             and not unsafe["frozen"],
