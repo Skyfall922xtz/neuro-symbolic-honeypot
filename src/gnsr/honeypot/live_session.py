@@ -48,7 +48,7 @@ from ..honeypot.response import (
 )
 from ..eval.closed_loop import SessionState
 from .disposition import SessionDisposition
-from .renderer import is_render_safe
+from .renderer import GENERATIVE_ENABLED, is_generative_safe, is_render_safe
 from .temporal import TemporalIntent
 from ..reasoning.granular_engine import (
     KnowledgeGraphView,
@@ -3000,7 +3000,8 @@ class LiveSessionEngine:
                  kg: KnowledgeGraphView | None = None, *, session_id: str | None = None,
                  host: VirtualHost | None = None, semantic: SemanticArm | None = None,
                  alpha: float = DEFAULT_ALPHA, slm=None,
-                 slm_weight: float = SLM_WEIGHT, renderer=None) -> None:
+                 slm_weight: float = SLM_WEIGHT, renderer=None,
+                 generative: bool | None = None) -> None:
         if not 0.0 <= alpha <= 1.0:
             raise ValueError("alpha must be in [0, 1]")
         if not 0.0 <= slm_weight <= 1.0:
@@ -3021,6 +3022,11 @@ class LiveSessionEngine:
         # reproducible and the suite hermetic.
         self.renderer = renderer
         self.rendered_turns = 0
+        self.generated_turns = 0
+        self._advertised: set[str] | None = None
+        # Task 5.2. Generative mode is opt-in because its measured residual error is
+        # a class this project does not ship (scripts/74). See renderer.GENERATIVE_ENABLED.
+        self.generative = GENERATIVE_ENABLED if generative is None else generative
         self.observations: list[Observation] = []
         self.state = SessionState()
         self.closed = False
@@ -3036,7 +3042,8 @@ class LiveSessionEngine:
     @classmethod
     def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None,
                        semantic: bool = True, alpha: float = DEFAULT_ALPHA,
-                       slm=None, renderer=None) -> "LiveSessionEngine":
+                       slm=None, renderer=None,
+                       generative: bool | None = None) -> "LiveSessionEngine":
         """Load the training-only pipeline artifacts; no DB or model server is started.
 
         ``semantic=False`` keeps the engine hermetic, which the unit tests use so the
@@ -3054,7 +3061,8 @@ class LiveSessionEngine:
         kg = KnowledgeGraphView.load(processed_dir)
         arm = SemanticArm.load(processed_dir) if semantic else None
         return cls(ref, PolicyPlanner(profiles, kg), kg, session_id=session_id,
-                   semantic=arm, alpha=alpha, slm=slm, renderer=renderer)
+                   semantic=arm, alpha=alpha, slm=slm, renderer=renderer,
+                   generative=generative)
 
     # -- inference ----------------------------------------------------------
     def _blend(self, granular: dict[str, Fraction], semantic: dict[str, float]) -> dict[str, Fraction]:
@@ -3210,6 +3218,43 @@ class LiveSessionEngine:
             return max(verdict.tactics.items(), key=lambda kv: (kv[1], kv[0]))[0]
         return None
 
+    # -- generative render surface (Task 5.2) ---------------------------------
+    def advertised_binaries(self) -> set[str]:
+        """The host's own ``ls /usr/bin`` set — the LISTED half of LISTED ⇒ ANSWERABLE.
+
+        Generative mode may only answer a tool this host advertises. A tool the host
+        does not list is genuinely absent, and ``command not found`` is the correct
+        reply for it; inventing output would contradict ``which`` and the dpkg
+        inventory, which is the invariant in reverse. Cached because the canned
+        listing is deterministic and the guard runs on every turn.
+        """
+        if self._advertised is None:
+            try:
+                self._advertised = {n for n in self.host.run("ls /usr/bin").split()
+                                    if n}
+            except Exception:                              # noqa: BLE001
+                self._advertised = set()
+        return self._advertised
+
+    def _host_facts(self) -> dict:
+        """The host's identity, handed to the generative renderer as context.
+
+        Taken from the SAME constants the canned surface answers from, so a generated
+        reply cannot claim a kernel, distro or user the canned surface denies. The
+        model is told the session is non-interactive with empty stdin because that is
+        the state that decides whether a bare tool prints a usage error or nothing.
+        """
+        kernel = (_UNAME_A.split()[2] if len(_UNAME_A.split()) > 2 else "unknown")
+        pretty = re.search(r'PRETTY_NAME="([^"]+)"', _OS_RELEASE)
+        return {
+            "hostname": self.host.hostname,
+            "distro": pretty.group(1) if pretty else "unknown",
+            "kernel": kernel,
+            "user": self.host.user,
+            "cwd": self.host.cwd,
+            "session": "non-interactive, stdin empty and closed",
+        }
+
     # -- main loop ----------------------------------------------------------
     def process(self, command: str) -> LiveTurn:
         """Classify one bounded line and return a response from the synthetic host only."""
@@ -3309,6 +3354,28 @@ class LiveSessionEngine:
                 response = rendered
                 llm_used = True
                 self.rendered_turns += 1
+
+        # Task 5.2 — generative fill of the coverage gap. The canned surface
+        # ADVERTISES 98 binaries and answers 44 of them bare (measured,
+        # scripts/74_coverage_audit.py); the rest go silent, and that silence is the
+        # coverage ceiling of a recipe surface. When the reply is a gap and the guard
+        # passes, the model composes one instead of transcribing one. The guard is
+        # bare-invocation-only and advertised-only, so no attacker argument reaches
+        # the prompt and the reply can never name a tool the host does not have.
+        if (self.renderer is not None and self.generative and not llm_used
+                and is_generative_safe(normalized_command, response,
+                                       advertised=self.advertised_binaries())):
+            try:
+                generated = self.renderer.render_generative(
+                    normalized_command, self._host_facts(),
+                    session_id=self.session_id,
+                    advertised=self.advertised_binaries())
+            except Exception:                              # noqa: BLE001 - never stall SSH
+                generated = None
+            if generated:
+                response = generated
+                llm_used = True
+                self.generated_turns += 1
 
         closed = normalized_command.split(maxsplit=1)[0].lower() in {"exit", "logout"}
         self.closed = closed or policy.action.key == "terminate"
