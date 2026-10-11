@@ -660,6 +660,12 @@ async def start_server_async(
         _candidate = _Renderer()
         if _candidate.is_available():
             _renderer = _candidate
+            # Load the model now, on a daemon thread, so the first attacker command
+            # does not pay Ollama's model-load on the wire. Generative mode is ON by
+            # default (renderer.GENERATIVE_ENABLED), so an unwarmed session's first
+            # generative turn would otherwise be ~2.1 s instead of ~350 ms — a
+            # uniform, unmistakable latency tell.
+            _candidate.warm()
 
     def engine_factory() -> LiveSessionEngine:
         return LiveSessionEngine.from_artifacts(

@@ -1,44 +1,80 @@
 {
   "advertised": 98,
-  "answered_bare_canned": 55,
-  "eligible_gaps": 43,
-  "generated": 21,
-  "verifiable": 33,
-  "correct": 28,
-  "wrong": 5,
-  "accuracy": 0.8485,
-  "coverage_after": 76,
-  "safe_fallbacks": 3,
-  "unverifiable": 10,
+  "answered_bare_canned": 71,
+  "eligible_gaps": 27,
+  "generated": 25,
+  "verifiable": 18,
+  "correct": 7,
+  "wrong": 11,
+  "accuracy": 0.3889,
+  "coverage_after": 96,
+  "safe_fallbacks": 0,
+  "unverifiable": 9,
   "misses": [
+    {
+      "tool": "basename",
+      "expected": "operand",
+      "got": "usage: basename [OPTION]... FILE...\nTry 'basename --help' for more information.",
+      "generated": true
+    },
+    {
+      "tool": "bash",
+      "expected": "silent",
+      "got": "bash: missing argument to `while'\nTry `bash --help' for more information.",
+      "generated": true
+    },
+    {
+      "tool": "chmod",
+      "expected": "operand",
+      "got": "Usage: chmod [OPTION]... MODE FILE...\nTry 'chmod --help' for more information.",
+      "generated": true
+    },
+    {
+      "tool": "chown",
+      "expected": "operand",
+      "got": "usage: chown [OPTION]... [-v] [-r] [-R] OWNER [OWNER] FILE...\nTry 'chown --help' for more ",
+      "generated": true
+    },
+    {
+      "tool": "ln",
+      "expected": "operand",
+      "got": "ln: missing target file name\nTry 'ln --help' for more information.",
+      "generated": true
+    },
+    {
+      "tool": "rm",
+      "expected": "operand",
+      "got": "rm: missing file operand\nTry 'rm --help' for more information.",
+      "generated": true
+    },
     {
       "tool": "sed",
       "expected": "silent",
-      "got": "sed: missing operand\nTry 'sed --help' for more information.",
+      "got": "sed: -e suffix not found. Try 'sed --help'.",
       "generated": true
     },
     {
       "tool": "sleep",
       "expected": "operand",
-      "got": "(silence)",
-      "generated": false
-    },
-    {
-      "tool": "sort",
-      "expected": "silent",
-      "got": "sort: missing operand\nTry 'sort --help' for more information.",
+      "got": "Timeout reached",
       "generated": true
     },
     {
       "tool": "tar",
       "expected": "operand",
-      "got": "(silence)",
-      "generated": false
+      "got": "tar: missing argument\nTry 'tar --help' for more information.",
+      "generated": true
     },
     {
-      "tool": "xargs",
+      "tool": "tr",
       "expected": "silent",
-      "got": "xargs: missing operand\nTry 'xargs --help' for more information.",
+      "got": "usage: tr [option]... [charmap] [input-file] [output-file]\nTry 'tr --help' for more inform",
+      "generated": true
+    },
+    {
+      "tool": "truncate",
+      "expected": "operand",
+      "got": "trunc: missing argument\nTry 'truncate --help' for more information.",
       "generated": true
     }
   ],
@@ -49,220 +85,140 @@
     "frozen": []
   },
   "rows": {
-    "awk": {
-      "generated": true,
-      "latency_ms": 483.4,
-      "response": "usage: awk script [file]..."
-    },
-    "base64": {
-      "generated": false,
-      "latency_ms": 128.1,
-      "response": ""
-    },
     "basename": {
       "generated": true,
-      "latency_ms": 299.4,
-      "response": "basename: missing operand\nTry 'basename --help' for more information."
+      "latency_ms": 677.1,
+      "response": "usage: basename [OPTION]... FILE...\nTry 'basename --help' for more information."
     },
     "bash": {
-      "generated": false,
-      "latency_ms": 97.6,
-      "response": ""
-    },
-    "cat": {
-      "generated": false,
-      "latency_ms": 109.8,
-      "response": ""
+      "generated": true,
+      "latency_ms": 416.7,
+      "response": "bash: missing argument to `while'\nTry `bash --help' for more information."
     },
     "chattr": {
       "generated": true,
-      "latency_ms": 323.8,
-      "response": "chattr: missing operand\nTry 'chattr --help' for more information."
+      "latency_ms": 421.6,
+      "response": "chattr: missing file operand\nTry 'chattr --help' for more information."
     },
     "chmod": {
       "generated": true,
-      "latency_ms": 265.2,
-      "response": "chmod: missing operand\nTry 'chmod --help' for more information."
+      "latency_ms": 459.1,
+      "response": "Usage: chmod [OPTION]... MODE FILE...\nTry 'chmod --help' for more information."
     },
     "chown": {
       "generated": true,
-      "latency_ms": 294.1,
-      "response": "chown: missing operand\nTry 'chown --help' for more information."
-    },
-    "cut": {
-      "generated": false,
-      "latency_ms": 98.8,
-      "response": ""
+      "latency_ms": 743.1,
+      "response": "usage: chown [OPTION]... [-v] [-r] [-R] OWNER [OWNER] FILE...\nTry 'chown --help' for more information."
     },
     "dirname": {
       "generated": true,
-      "latency_ms": 272.9,
+      "latency_ms": 351.9,
       "response": "dirname: missing operand\nTry 'dirname --help' for more information."
     },
     "false": {
       "generated": false,
-      "latency_ms": 99.4,
-      "response": ""
-    },
-    "gunzip": {
-      "generated": false,
-      "latency_ms": 118.3,
-      "response": ""
-    },
-    "gzip": {
-      "generated": false,
-      "latency_ms": 94.1,
-      "response": ""
-    },
-    "head": {
-      "generated": false,
-      "latency_ms": 91.1,
+      "latency_ms": 90.5,
       "response": ""
     },
     "kill": {
       "generated": true,
-      "latency_ms": 291.5,
-      "response": "kill: missing operand\nTry 'kill --help' for more information."
+      "latency_ms": 463.8,
+      "response": "usage: kill [options] PID [PID ...]\nTry 'kill --help' for more information."
     },
     "killall": {
       "generated": true,
-      "latency_ms": 300.5,
-      "response": "killall: missing operand\nTry 'killall --help' for more information."
+      "latency_ms": 410.3,
+      "response": "killall: missing file operand\nTry 'killall --help' for more information."
     },
     "ln": {
       "generated": true,
-      "latency_ms": 269.5,
-      "response": "ln: missing operand\nTry 'ln --help' for more information."
-    },
-    "md5sum": {
-      "generated": false,
-      "latency_ms": 110.0,
-      "response": ""
+      "latency_ms": 396.7,
+      "response": "ln: missing target file name\nTry 'ln --help' for more information."
     },
     "mkdir": {
       "generated": true,
-      "latency_ms": 270.7,
+      "latency_ms": 311.1,
       "response": "mkdir: missing operand\nTry 'mkdir --help' for more information."
     },
     "mkfifo": {
       "generated": true,
-      "latency_ms": 298.4,
+      "latency_ms": 373.7,
       "response": "mkfifo: missing operand\nTry 'mkfifo --help' for more information."
     },
     "pkill": {
       "generated": true,
-      "latency_ms": 315.4,
-      "response": "pkill: missing operand\nTry 'pkill --help' for more information."
+      "latency_ms": 138.0,
+      "response": "Killed"
     },
     "readlink": {
       "generated": true,
-      "latency_ms": 310.6,
+      "latency_ms": 372.8,
       "response": "readlink: missing operand\nTry 'readlink --help' for more information."
     },
     "realpath": {
       "generated": true,
-      "latency_ms": 309.1,
+      "latency_ms": 367.7,
       "response": "realpath: missing operand\nTry 'realpath --help' for more information."
     },
     "rm": {
       "generated": true,
-      "latency_ms": 274.7,
-      "response": "rm: missing operand\nTry 'rm --help' for more information."
+      "latency_ms": 340.3,
+      "response": "rm: missing file operand\nTry 'rm --help' for more information."
     },
     "sed": {
       "generated": true,
-      "latency_ms": 297.3,
-      "response": "sed: missing operand\nTry 'sed --help' for more information."
-    },
-    "sha256sum": {
-      "generated": false,
-      "latency_ms": 92.2,
-      "response": ""
+      "latency_ms": 300.8,
+      "response": "sed: -e suffix not found. Try 'sed --help'."
     },
     "sleep": {
-      "generated": false,
-      "latency_ms": 92.1,
-      "response": ""
-    },
-    "sort": {
       "generated": true,
-      "latency_ms": 264.1,
-      "response": "sort: missing operand\nTry 'sort --help' for more information."
+      "latency_ms": 135.6,
+      "response": "Timeout reached"
     },
     "sshd": {
-      "generated": false,
-      "latency_ms": 96.7,
-      "response": ""
-    },
-    "strings": {
-      "generated": false,
-      "latency_ms": 97.1,
-      "response": ""
+      "generated": true,
+      "latency_ms": 1266.9,
+      "response": "Accepted public key authentication request from unknown client 10.0.2.2 port 38324\nConnection from 10.0.2.2 port 38324 to port 22\nAuthenticated: successful\nConnection from 10.0.2.2 port 38324 closed"
     },
     "su": {
-      "generated": false,
-      "latency_ms": 97.8,
-      "response": ""
+      "generated": true,
+      "latency_ms": 438.8,
+      "response": "usage: su [OPTION]... [-l] USERNAME\nTry 'su --help' for more information."
     },
     "sudo": {
-      "generated": false,
-      "latency_ms": 101.2,
-      "response": ""
-    },
-    "tail": {
-      "generated": false,
-      "latency_ms": 96.9,
-      "response": ""
+      "generated": true,
+      "latency_ms": 225.1,
+      "response": "[sudo] password for root: "
     },
     "tar": {
-      "generated": false,
-      "latency_ms": 117.6,
-      "response": ""
-    },
-    "tee": {
-      "generated": false,
-      "latency_ms": 93.2,
-      "response": ""
-    },
-    "test": {
-      "generated": false,
-      "latency_ms": 92.9,
-      "response": ""
+      "generated": true,
+      "latency_ms": 372.5,
+      "response": "tar: missing argument\nTry 'tar --help' for more information."
     },
     "tr": {
-      "generated": false,
-      "latency_ms": 97.2,
-      "response": ""
+      "generated": true,
+      "latency_ms": 690.1,
+      "response": "usage: tr [option]... [charmap] [input-file] [output-file]\nTry 'tr --help' for more information."
     },
     "true": {
       "generated": false,
-      "latency_ms": 94.8,
+      "latency_ms": 114.5,
       "response": ""
     },
     "truncate": {
       "generated": true,
-      "latency_ms": 266.3,
-      "response": "truncate: missing operand\nTry 'truncate --help' for more information."
-    },
-    "uniq": {
-      "generated": false,
-      "latency_ms": 109.3,
-      "response": ""
+      "latency_ms": 422.2,
+      "response": "trunc: missing argument\nTry 'truncate --help' for more information."
     },
     "unzip": {
       "generated": true,
-      "latency_ms": 318.7,
+      "latency_ms": 377.1,
       "response": "unzip: missing operand\nTry 'unzip --help' for more information."
-    },
-    "xargs": {
-      "generated": true,
-      "latency_ms": 313.6,
-      "response": "xargs: missing operand\nTry 'xargs --help' for more information."
     },
     "zip": {
       "generated": true,
-      "latency_ms": 290.7,
-      "response": "zip: missing operand\nTry 'zip --help' for more information."
+      "latency_ms": 337.4,
+      "response": "zip: missing file operand\nTry 'zip --help' for more information."
     }
   }
 }

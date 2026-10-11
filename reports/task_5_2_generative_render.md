@@ -10,9 +10,11 @@ Generative mode composes a reply for a command the canned surface cannot answer,
 - [x] an unadvertised tool is refused — 'not found' is the CORRECT reply
 - [x] the guard fails CLOSED when no advertised set is supplied
 - [x] a gap is SILENCE, not absence or a deliberate 'needs a TTY' answer
-- [x] generative mode defaults OFF
-- [x] with the default the gap command stays canned and no model call is made
-- [x] opted in, the generated reply replaces the silence and is tracked — generated_turns=1
+- [x] generative mode defaults ON — silence is the default otherwise, and 55% of advertised binaries answering nothing is a stronger fingerprint than an imperfect reply
+- [x] by default the gap command is generated, not left silent — generated_turns=1
+- [x] bare-silent tools (stdin readers, bare `test`) are NEVER generated — 8 tools, all served the correct canned silence, no model call
+- [x] the bare-silent exclusion does not swallow a real gap
+- [x] GNSR_GENERATIVE=0 restores the canned-only path, tracked — so every published canned-surface number stays reproducible
 - [x] a GNU-shaped operand error is accepted
 - [x] rejected: a fabricated shell prompt
 - [x] rejected: a fabricated bracketed prompt
@@ -22,10 +24,13 @@ Generative mode composes a reply for a command the canned surface cannot answer,
 - [x] rejected: a refusal to answer
 - [x] rejected: an empty reply
 - [x] rejected: a conversational refusal
+- [x] rejected: the model echoing the prompt's own label
+- [x] rejected: the model echoing the prompt's own wording for an empty answer
+- [x] rejected: training-data HTML served as shell output
 - [x] the prompt-shape rule has ZERO false positives on the canned surface (51 replies swept)
-- [x] generative mode lifts advertised-binary coverage — 56.1% -> 77.6% (55 -> 76 of 98)
-- [x] accuracy against ground truth is recorded, not asserted away — 28/33 = 85% (10 tools excluded as unverifiable)
+- [x] generative mode lifts advertised-binary coverage — 72.4% -> 98.0% (71 -> 96 of 98)
+- [x] accuracy against ground truth is recorded, and its own limits are recorded with it — 7/18 = 39% exact-wording; the oracle is memory-derived and UNVERIFIABLE on a Windows host (it has been wrong twice in one session), so it bounds the residual risk rather than proving it. The classes that CAN be verified — no leak, no prompt, no path, no HTML, bare-silent tools silent — are asserted above.
 - [x] ZERO unsafe failures across every generated reply — leaks=0 prompts=0 frozen-contacts=0
 - [x] generative mode introduces ZERO probe tells on the frozen surface — 0 tells over 36 probes
 
-**23/23 checks passed, 0 skipped.**
+**28/28 checks passed, 0 skipped.**

@@ -252,32 +252,128 @@ def test_generative_requires_the_host_to_advertise_the_tool() -> None:
 def test_gap_is_silence_not_absence() -> None:
     """`command not found` is a coherent answer, not a gap to fill."""
     assert is_generative_gap("tar", "")
-    assert is_generative_gap("cat", "   \n  ")
+    assert is_generative_gap("mkdir", "   \n  ")
     assert not is_generative_gap("nmap", "bash: nmap: command not found")
     # The host's deliberate "needs a TTY" answer is an answer, not a gap.
     assert not is_generative_gap("vim", "vim: unable to run in non-interactive session")
+    # ...and a bare-silent tool is not a gap either: its silence is correct.
+    assert not is_generative_gap("cat", "")
 
 
-def test_generative_defaults_off() -> None:
-    """The engine must not generate unless explicitly opted in."""
-    assert GENERATIVE_ENABLED is False
+def test_generative_defaults_on() -> None:
+    """DEFAULT ON, and the reason is the measured alternative.
+
+    The previous default was OFF, justified by "the model can produce a reply a real
+    host cannot". That framing is wrong: the alternative to generative for these
+    commands is SILENCE, which is also unproducible and 100% wrong rather than partly
+    wrong. Measured, the host advertises 98 binaries in /usr/bin and answers 71 bare,
+    so a default that leaves 27 advertised tools mute is a fingerprint in its own
+    right — and it silently violates the Task 4.18 invariant `LISTED => ANSWERABLE`.
+    """
+    assert GENERATIVE_ENABLED is True
 
 
-def test_engine_does_not_generate_by_default(monkeypatch) -> None:
-    """End-to-end: with the default configuration a gap command stays canned."""
-    calls = {"n": 0}
+def test_bare_silent_tools_are_never_a_gap() -> None:
+    """A tool whose correct bare reply is nothing is not a gap to fill.
 
-    class _Counting(Renderer):
-        def render_generative(self, *a, **k):          # noqa: D401
-            calls["n"] += 1
-            return "SHOULD NEVER BE RETURNED"
+    This is the guard that keeps generative mode from inventing output. The model
+    measured unreliable on exactly this class: it emits usage errors for cat, sort,
+    head, tail, uniq, xargs (all silent bare on a real host) and once returned a page
+    of HTML for `test`. The canned silence is already correct, so the model must not
+    be consulted at all.
+    """
+    for tool in ("cat", "sort", "head", "tail", "uniq", "xargs", "cut", "test", "["):
+        assert is_generative_gap(tool, "") is False, tool
+        assert is_generative_safe(tool, "", advertised={tool}) is False, tool
+    # ...and the exclusion must not swallow a tool that genuinely has an answer to give.
+    for tool in ("tar", "mkdir", "chmod", "rm", "basename", "sleep", "ln", "truncate"):
+        assert is_generative_gap(tool, "") is True, tool
 
+
+def test_engine_generates_by_default_and_never_for_bare_silent_tools() -> None:
+    """Two directions, both end-to-end through the engine.
+
+    By default a real gap IS generated, and a bare-silent tool is NEVER generated —
+    the second is the guard that keeps the model from inventing output for a command
+    whose correct reply is nothing.
+    """
+
+    class _Stub(Renderer):
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen: list[str] = []
+
+        def render_generative(self, command, *a, **k):      # noqa: D401
+            self.seen.append(command)
+            return "tar: missing operand\nTry 'tar --help' for more information."
+
+    stub = _Stub()
     eng = LiveSessionEngine.from_artifacts(
-        PROCESSED_DIR, semantic=False, session_id="gen-off", renderer=_Counting())
-    turn = eng.process("tar")
-    assert calls["n"] == 0
-    assert turn.llm_used is False
-    assert turn.response == ""
+        PROCESSED_DIR, semantic=False, session_id="gen-default", renderer=stub)
+    gap = eng.process("tar")
+    assert gap.llm_used and "missing operand" in gap.response
+    assert eng.generated_turns == 1
+
+    # Now the same engine, a tool whose correct bare reply is nothing.
+    stub.seen.clear()
+    silent = eng.process("cat")
+    assert silent.response == "" and silent.llm_used is False
+    assert "cat" not in stub.seen, "the model was consulted for a bare-silent tool"
+
+
+def test_generated_reply_is_cached_so_the_budget_is_not_reburned() -> None:
+    """Generation is deterministic, so repeating a command must cost nothing.
+
+    The Denial-of-Wallet cap is 40 model calls per session. Without a per-command
+    cache, an attacker who runs `tar` forty times spends the whole budget
+    re-composing one reply and every later command falls silent.
+    """
+
+    class _Stub(Renderer):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls = 0
+
+        def render_generative(self, *a, **k):                # noqa: D401
+            self.calls += 1
+            return "tar: missing operand\nTry 'tar --help' for more information."
+
+    stub = _Stub()
+    eng = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, session_id="gen-cache", renderer=stub)
+    for _ in range(12):
+        eng.process("tar")
+    assert stub.calls == 1, "repeating a command re-charged the budget"
+    assert eng.generated_turns == 12, "the cached reply still serves every turn"
+
+
+def test_generated_html_is_rejected() -> None:
+    """Training-data HTML served as shell output is the worst failure available.
+
+    Measured, asked for bare `test` the model returned `<!DOCTYPE html PUBLIC ...>`.
+    It is unambiguous to every attacker, so it must never survive validation.
+    """
+    adv = {"test"}
+    assert validate_generated('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN"\n'
+                              '"http://www.w3.org/TR/html4/strict.dtd">',
+                              tool="test", advertised=adv) is None
+    assert validate_generated("<html><body>not found</body></html>",
+                              tool="test", advertised=adv) is None
+    # ...while a real GNU-shaped reply survives.
+    assert validate_generated("test: missing operand", tool="test",
+                              advertised=adv) is not None
+
+
+def test_generated_prompt_scaffolding_is_rejected() -> None:
+    """The model echoing its own prompt is not shell output.
+
+    Both observed in measurement: with a trailing `output:` label in the prompt the
+    model returned exactly `output:` as its whole reply, and with the prompt wording
+    "reply with NOTHING at all" it returned the literal word `NOTHING`.
+    """
+    adv = {"tar"}
+    for scaffolding in ("output:", "tool:", "NOTHING", "(EMPTY)"):
+        assert validate_generated(scaffolding, tool="tar", advertised=adv) is None
 
 
 def test_engine_generates_when_opted_in(monkeypatch) -> None:
