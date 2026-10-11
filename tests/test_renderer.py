@@ -110,6 +110,48 @@ def test_router_rate_limits_per_session() -> None:
     assert r.allow("other") is True      # independent session
 
 
+class _StubRenderer:
+    """A renderer with the real FilterRouter's rate cap but no network.
+
+    Mirrors Renderer.render's contract (allow-gated, None on cap) so we can drive the
+    ENGINE's rate-cap wiring without 40 real model calls.
+    """
+
+    def __init__(self) -> None:
+        self.router = FilterRouter(budget_ms=5000)
+        self.calls = 0
+
+    def render(self, command: str, facts: dict, session_id: str = "default"):
+        if not self.router.allow(session_id):
+            return None
+        self.calls += 1
+        return "R:" + str(facts.get("summary", ""))
+
+
+def test_engine_rate_caps_renders_per_session_and_resets_per_session() -> None:
+    """Denial-of-Wallet wired into the ENGINE/live path: after MAX_CALLS_PER_SESSION
+    renders in one session the engine falls back to canned, and a fresh session (its own
+    unique session_id, as every live SSH connection gets) renders again."""
+    cap = FilterRouter.MAX_CALLS_PER_SESSION
+    stub = _StubRenderer()
+
+    # session_id=None, exactly as the live ssh_server/cowrie factories call it
+    eng = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, renderer=stub)
+    cmds = ["id", "whoami", "uname -a", "ls /", "pwd", "hostname", "date", "uptime"]
+    used = [eng.process(c).llm_used for c in (cmds * ((cap // len(cmds)) + 2))][: cap + 4]
+
+    assert all(used[:cap]), "the first MAX_CALLS_PER_SESSION turns render"
+    assert not any(used[cap:]), "beyond the cap the engine falls back to the canned reply"
+    assert stub.calls == cap, f"exactly {cap} model calls issued for the session"
+
+    eng2 = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, renderer=stub)
+    assert eng.session_id != eng2.session_id, "each live connection gets a unique session_id"
+    assert eng2.process("id").llm_used is True, "the cap is per-session, so a new one renders"
+    assert stub.calls == cap + 1
+
+
 def test_router_http_call_raises_on_unreachable_endpoint() -> None:
     r = FilterRouter(budget_ms=5000)
     with pytest.raises((RendererUnavailable, BudgetExceeded)):
