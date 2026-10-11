@@ -360,9 +360,9 @@ def _publish_dashboard_event(event_hub, event_type: str, data: dict[str, Any]) -
         LOG.warning("Dashboard event dropped (%s)", type(exc).__name__)
 
 
-def _command_event(turn, remote_ip: str) -> dict:
+def _command_event(turn, remote_ip: str, engine=None) -> dict:
     """The dashboard payload for one processed command. One definition, two callers."""
-    return {
+    payload = {
         "session_id": turn.session_id,
         "turn": turn.index + 1,
         "remote_ip": remote_ip,
@@ -384,6 +384,7 @@ def _command_event(turn, remote_ip: str) -> dict:
         "deception_applied": turn.deception_applied,
         "semantic_used": turn.semantic_used,
         "slm_used": turn.slm_used,
+        "llm_used": turn.llm_used,
         # Task 4.17. The session-level judgement travels with every event, because the
         # dashboard's job is to answer "is this hostile?" and the per-command tactic cannot.
         "posture": turn.posture,
@@ -393,6 +394,19 @@ def _command_event(turn, remote_ip: str) -> dict:
         "disposition_reasons": turn.disposition_reasons,
         "indicators": turn.indicators,
     }
+    # Task 5.1 / P1 renderer telemetry (optional): model, per-session Denial-of-Wallet
+    # budget usage, and running rendered-turn count, so the operator can see the LLM
+    # rendering layer live. Absent when no renderer is wired.
+    if engine is not None and getattr(engine, "renderer", None) is not None:
+        r = engine.renderer
+        sid = engine.session_id
+        payload["renderer"] = {
+            "model": r.model,
+            "cap": r.router.MAX_CALLS_PER_SESSION,
+            "calls_used": r.router.calls.get(sid, 0),
+            "rendered_turns": engine.rendered_turns,
+        }
+    return payload
 
 
 def _write_operator_telemetry(process, turn) -> None:
@@ -454,7 +468,7 @@ async def _exec_once(process, engine_factory, command: str, event_hub) -> None:
         process.stderr.write(f"Input rejected: {exc}\r\n")
         process.exit(1)
         return
-    _publish_dashboard_event(event_hub, "command_observed", _command_event(turn, remote_ip))
+    _publish_dashboard_event(event_hub, "command_observed", _command_event(turn, remote_ip, engine))
     if turn.response:
         process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
     _publish_dashboard_event(event_hub, "session_ended",
@@ -553,7 +567,7 @@ async def _interactive_process(
                 continue
 
             _publish_dashboard_event(event_hub, "command_observed",
-                                     _command_event(turn, remote_ip))
+                                     _command_event(turn, remote_ip, engine))
             if turn.response:
                 process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
             if operator_telemetry:
