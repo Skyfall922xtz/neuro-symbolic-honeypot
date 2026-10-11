@@ -48,6 +48,7 @@ from ..honeypot.response import (
 )
 from ..eval.closed_loop import SessionState
 from .disposition import SessionDisposition
+from .renderer import is_render_safe
 from .temporal import TemporalIntent
 from ..reasoning.granular_engine import (
     KnowledgeGraphView,
@@ -3296,7 +3297,7 @@ class LiveSessionEngine:
         # rate limited, output rejected by the Filter/Router's validator. The attacker
         # never sees the difference; the turn records whether rendering happened.
         llm_used = False
-        if self.renderer is not None:
+        if self.renderer is not None and is_render_safe(normalized_command, response):
             facts = {"action": policy.action.key, "tactic": intent,
                      "summary": response[:400]}
             try:
