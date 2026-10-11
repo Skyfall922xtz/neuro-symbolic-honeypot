@@ -81,6 +81,50 @@ until an accuracy gate passes — a decision from evidence, not caution.
 
 Full measurement: `scripts/74_generative_audit.py`, gate `scripts/75_verify_generative_render.py`.
 
+## 5. A reply-reading adversary: the null has a second, independent cause (Task 5.3)
+
+The Δ = 0 above had **two candidate causes** and this harness could not separate them:
+(a) rendering changes nothing, or (b) nothing in the loop would notice. The second was
+live, because the default attacker is a script-follower that never reads the reply.
+
+`scripts/77` settles it by driving the same sessions with a deterministic adversary that
+**does** read the reply (`agents/reply_reader.py`), run as a separate process over the
+JSON pipe Task 4.14 built for Project 3's agent. 253 sessions, four arms:
+
+| arm | mean dwell | intel. yield | TTP entropy | distinct TTPs |
+|---|---|---|---|---|
+| A scripted + canned | 5.565 turns | 1.411 | 5.380 bits | 60 |
+| B **reply-reader** + canned | **3.419 turns** | **2.783** | 2.575 bits | 8 |
+| C reply-reader + **rendered** | 3.435 turns | 2.824 | 2.598 bits | 8 |
+| D scripted + rendered | 5.588 turns | 1.471 | 5.101 bits | 47 |
+
+**1 — the adversary model moves every published number.** Dwell −39%, yield +97%,
+entropy −2.8 bits, and **253/253 (100%) of the reader's transcripts are ones the
+script-follower never produces**. The closed-loop figures are adversary-model dependent,
+and the scripted default overstates dwell.
+
+**2 — rendering is inert even for an adversary that reads.** B′ vs C on the same 85
+sessions: **max |Δ| = 0.0 across all 11 metrics.** Combined with (1), this removes cause
+(b): the reader demonstrably notices, and rendering still moves nothing, because
+copy-mode rendering preserves the reply's **content** and the reader reacts to content.
+The null is a property of *rendering*, not of the adversary's blindness.
+
+**Three caveats, stated because they bound the result:**
+
+- **`abandon_rate` is 1.000 for the reader, and that is not a honeypot failure.**
+  `run_session` records an attacker-side give-up as `abandoned` too (the code says so
+  explicitly). The reader exhausts its short plan and leaves of its own accord; the
+  script-follower instead cycles its repertoire to `max_turns`. So part of the dwell gap
+  is the reader *finishing*, not the honeypot holding it less well.
+- **The reader is a lower bound on adversarial adaptation, not a model of one.** It is
+  deterministic and plan-driven, and across 253 sessions it names only **8** distinct
+  techniques where the script-follower names 60 — it explores far less than a real
+  attacker would. Its value is that it READS, not that it is clever.
+- **What this licenses is narrow, and worth saying plainly:** a fidelity gain from
+  rendering cannot show up in this harness at all, because the harness's adversary
+  neither reads for meaning nor reacts to phrasing. The joint Project 2 / Project 3
+  experiment — a reply-reading *learning* adversary — is where that would be tested.
+
 ## Reading
 
 Rendering is decision-preserving (\u0394 = 0 on every closed-loop metric) and the

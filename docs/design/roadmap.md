@@ -818,3 +818,30 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 - `ssh_server.py` emits `session_started`, `command_observed`, and `session_ended` telemetry directly from real live SSH process handling; telemetry is best-effort and cannot interrupt the synthetic shell. `scripts/48_live_dashboard_demo.py` explicitly starts both dashboard and SSH, displaying dashboard URL and transport state; import does not launch either service.
 - Only actual session input is displayed as honeypot activity. The dashboard idle state clearly says it has no live attacker data until the SSH runner is intentionally started. No mock attack data is generated.
 - Verification: dashboard unit/API/SSE tests and real loopback HTTP fetch test pass; frontend JavaScript syntax check, Python compileall, `git diff --check`, and full `pytest tests -q` pass (**355 tests**). No service/listener was left running. Production internet hosting remains a separate, not-yet-approved step requiring stronger deployment isolation, persistence/auth/operator access policy, and telemetry data-handling review. Do not expose this research process directly to the public internet.
+
+- [x] **5.3** **The reply-reading reference adversary — the null has a second cause** *(2026-10-12)* —
+      `agents/reply_reader.py` + `agents/README.md`, `scripts/77_reactive_ablation.py`,
+      `scripts/78_verify_reactive_adversary.py` *(gate 14/14)*, `tests/test_reactive_adversary.py`,
+      `reports/task_5_3_reactive_adversary.md`.
+      The 5.1 ablation's Δ = 0 had **two candidate causes** the harness could not separate:
+      (a) rendering changes nothing, or (b) nothing in the loop would notice. (b) was live,
+      because the default attacker is a script-follower that never reads the reply. Task 4.14
+      built the seam (`StdioAttacker`, JSON over a pipe) but it had only ever been exercised
+      against two-line stubs, so "Project 3's agent can drop in" was a claim about plumbing.
+      **Result: (a) holds.** A deterministic adversary that DOES read the reply, run as a
+      separate process over the real pipe, moves every published number — dwell 5.565 → 3.419
+      turns (−39%), yield 1.411 → 2.783 TTPs/session (+97%), and **253/253 (100%) of its
+      transcripts are ones the script-follower never produces** — and rendering STILL changes
+      nothing: **max |Δ| = 0.0 across 11 metrics** on the same 85 sessions. So the null is a
+      property of *rendering* (copy-mode preserves reply CONTENT, and the reader reacts to
+      content), not of the adversary's blindness. **The wire now carries a real adversary,
+      which is the precondition the joint Project 2 / Project 3 experiment depends on.**
+      **Three bounding caveats, recorded with the result:** (1) `abandon_rate` is 1.000 for the
+      reader and that is NOT a honeypot failure — `run_session` records an attacker-side
+      give-up as `abandoned` too, and the reader exhausts its plan and leaves while the
+      script-follower cycles to `max_turns`, so part of the dwell gap is the reader *finishing*.
+      (2) The reader is a **lower bound** on adaptation: deterministic and plan-driven, it names
+      only 8 distinct techniques across 253 sessions where the script-follower names 60.
+      (3) Therefore **a fidelity gain from rendering cannot show up in this harness at all** —
+      the harness's adversary neither reads for meaning nor reacts to phrasing. That is a
+      Project 3 question, and this experiment says so rather than implying otherwise.
