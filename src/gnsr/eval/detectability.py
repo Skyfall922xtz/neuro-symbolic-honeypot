@@ -27,9 +27,18 @@ SSH, so the comparison is like-for-like rather than between instruments.
 
 Honesty note
 ------------
-Every probe here is a genuine tell against the current ``VirtualHost``; the suite is expected
-to report heavy detection. That is the finding, not a defect in the instrument. The probe
-list doubles as the fix list for the fidelity work that follows.
+Every probe here is a genuine tell against the ``VirtualHost`` as it stood when the probe was
+written; the suite was expected to report heavy detection. That is the finding, not a defect
+in the instrument. The probe list doubles as the fix list for the fidelity work that follows.
+
+Task 4.15 did that fidelity work and then re-opened the question the other way. A suite that
+reports perfect resistance immediately after you fix everything it tests is **not** evidence
+of stealth — it is evidence that the suite has gone blind. So the suite was extended from 14
+probes to 18 with tells that only appear under a wider lens: one tool answering in another
+tool's voice, and three cross-command inconsistencies (a listing advertising a file that
+cannot be read, an encoder that returns the same bytes for every input, two account tables
+that disagree). Cross-command tells are structurally invisible to any single-command probe,
+which is why the extended probes use compound commands.
 """
 
 from __future__ import annotations
@@ -148,6 +157,47 @@ def _line_count(text: str) -> int:
     return len([ln for ln in text.splitlines() if ln.strip()])
 
 
+# --- Task 4.15: predicates for the tells found while fixing the original 14 -------------
+def _wget_speaks_as_curl(response: str) -> bool:
+    """`wget` never prints a `curl:` error. A tool in another tool's voice is impossible."""
+    return "curl:" in response
+
+
+def _listing_phantom_file(response: str) -> bool:
+    """A listing that advertises a path the next command cannot read is self-contradictory."""
+    return "No such file or directory" in response or "Permission denied" in response
+
+
+def _base64_identical(response: str) -> bool:
+    """Two different files must not encode to the same bytes."""
+    lines = [ln.strip() for ln in response.splitlines() if ln.strip()]
+    return len(lines) >= 2 and lines[0] == lines[1]
+
+
+def _account_table_inconsistent(response: str) -> bool:
+    """`wc -l` on two files must print two lines, and the counts must agree.
+
+    Two signals in one predicate, because both were real defects: an earlier `wc` ignored
+    every operand but the last (one line for two files), and `/etc/shadow` carried 13 of
+    `/etc/passwd`'s 23 accounts. On a Debian-family host every account has a shadow entry.
+
+    A responder that does not implement `wc` at all must NOT be flagged — "command not
+    found" is not an inconsistency, and a predicate that fires on it would be measuring
+    nothing but the responder's command coverage.
+    """
+    low = response.lower()
+    if "not found" in low or "no such file" in low or "permission denied" in low:
+        return False
+    lines = [ln for ln in response.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    counts = re.findall(r"(\d+)\s+/etc/(passwd|shadow)", response)
+    if len(counts) >= 2:
+        return counts[0][0] != counts[1][0]
+    # `wc` ran (it produced a number) yet reported no per-file counts: it ignored operands.
+    return len(lines) < 2 and any(ch.isdigit() for ch in response)
+
+
 PROBES: tuple[Probe, ...] = (
     Probe(
         name="simulated_marker",
@@ -257,6 +307,48 @@ PROBES: tuple[Probe, ...] = (
         why="A single non-loopback interface with no MAC address and no state flags is "
             "unusual for a networked host.",
         detects=lambda r: "link/ether" not in r.lower() and "state UP" not in r,
+    ),
+    # ------------------------------------------------------------------
+    # Added in Task 4.15, after the original 14 were fixed. A suite that reports perfect
+    # resistance immediately after you fix everything it tests is not evidence of stealth —
+    # it is evidence that the suite is now blind. These four cover tells that only appear
+    # once you LOOK at the repaired surface with a wider lens: a tool answering in another
+    # tool's voice, and three cross-command inconsistencies, which no single-command probe
+    # can ever see.
+    # ------------------------------------------------------------------
+    Probe(
+        name="wget_speaks_as_curl",
+        command="wget http://10.0.9.9/x",
+        severity="critical",
+        why="`wget` never prints a `curl:` error. A tool answering in another tool's voice is "
+            "impossible output — the same class of tell as `echo: command not found`.",
+        detects=_wget_speaks_as_curl,
+    ),
+    Probe(
+        name="listing_phantom_file",
+        command="ls /var/log; cat /var/log/syslog",
+        severity="high",
+        why="A directory listing that advertises a path the very next command cannot read is "
+            "self-contradictory. Cross-command consistency is the cheapest thing an attacker "
+            "tests and it is invisible to any probe that issues a single command.",
+        detects=_listing_phantom_file,
+    ),
+    Probe(
+        name="base64_static",
+        command="base64 /etc/hostname; base64 /etc/passwd",
+        severity="medium",
+        why="An encoder returning identical bytes for two different files is not an encoder. "
+            "Canned output is only visible when a second, different command is compared.",
+        detects=_base64_identical,
+    ),
+    Probe(
+        name="account_table_mismatch",
+        command="wc -l /etc/passwd /etc/shadow",
+        severity="medium",
+        why="On a Debian-family host every /etc/passwd account has an /etc/shadow entry, so "
+            "the counts must agree — and `wc` given two files must print two lines. Differing "
+            "tables mean the fake host was assembled from parts that disagree.",
+        detects=_account_table_inconsistent,
     ),
 )
 

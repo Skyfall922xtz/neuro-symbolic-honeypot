@@ -1,6 +1,6 @@
 # Task 4.13 — deception metrics and fingerprinting resistance
 
-Generated 2026-10-10T22:26:09+00:00 by `scripts/57_deception_study.py`.
+Generated 2026-10-10T22:55:48+00:00 by `scripts/57_deception_study.py`.
 
 ## 1. Fingerprinting resistance
 
@@ -9,29 +9,15 @@ reply that **no real system could produce**. `fingerprinting_resistance = 1 - we
 
 | responder | probes | tells | detection rate | detection confidence | fingerprinting resistance |
 |---|---|---|---|---|---|
-| VirtualHost (static, no inference) | 14 | 14 | 100.0% | 1.000 | 0.000 |
-| live engine (adaptive, granular+KG) | 14 | 13 | 92.9% | 0.875 | 0.125 |
+| VirtualHost (static, no inference) | 18 | 0 | 0.0% | 0.000 | 1.000 |
+| live engine (adaptive, granular+KG) | 18 | 0 | 0.0% | 0.000 | 1.000 |
 
-Median detection confidence across responders: **0.938**.
+Median detection confidence across responders: **0.000**.
 
 ### Probes that fired
 
 | severity | probe | command | reply |
 |---|---|---|---|
-| critical | `simulated_marker` | `systemctl status backup-agent` | Unit not found (simulated). |
-| critical | `builtin_missing` | `echo honeypot-probe` | bash: echo: command not found (simulated shell) |
-| high | `root_listing_incomplete` | `ls /` | .bashrc  .profile |
-| high | `procfs_absent` | `cat /proc/uptime` | cat: /proc/uptime: No such file or directory |
-| high | `process_table_sparse` | `ps aux` | PID TTY          TIME CMD   1 ?        00:00:01 init  82 pts/0    00:0 |
-| medium | `passwd_sparse` | `cat /etc/passwd` | root:x:0:0:root:/root:/bin/bash www-data:x:33:33:www-data:/var/www:/us |
-| medium | `uname_flags_ignored` | `uname -r` | Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux |
-| medium | `interactive_app_missing` | `top -b -n 1` | bash: top: command not found (simulated shell) |
-| medium | `uptime_missing` | `uptime` | bash: uptime: command not found (simulated shell) |
-| medium | `which_missing` | `which ls` | bash: which: command not found (simulated shell) |
-| medium | `etc_listing_sparse` | `ls /etc` | hosts  passwd  hostname  os-release |
-| low | `disk_tools_missing` | `df -h` | bash: df: command not found (simulated shell) |
-| low | `history_missing` | `history` | bash: history: command not found (simulated shell) |
-| low | `net_interface_sparse` | `ip addr` | 1: lo: <LOOPBACK,UP> 2: eth0: <BROADCAST,MULTICAST,UP> inet 10.0.0.12/ |
 
 ## 2. Deception metrics
 
@@ -46,14 +32,12 @@ Median detection confidence across responders: **0.938**.
 
 ## 3. Cost asymmetry (defender side)
 
-- defender per command: **5.4933 ms** over 14 measured commands (granular + KG, semantic arm off)
+- defender per command: **4.9964 ms** over 18 measured commands (granular + KG, semantic arm off)
 - attacker cost model: **absent** — the attacker side needs an LLM attacker, which is Project 3's deliverable, so no ratio is reported
 
 ## 4. Reading
 
-**Fingerprinting resistance is 0.000 for the static surface and 0.125 for the adaptive one.** The decoy is identified by essentially every probe. Classification quality is irrelevant to an attacker who has already concluded the host is fake, so this is the gate the fidelity work has to clear before any dwell-time or intelligence-yield claim is worth making.
-
-Adaptation fixes 1 tell(s): `simulated_marker`. The mechanism is that the deception surface answers with fabricated content instead of a placeholder error — the `simulated` marker disappears because a real service description replaces it. That is the mechanism working, and it is the only direct evidence in this project that adaptation *reduces* detectability.
+**Fingerprinting resistance is 1.000 for the static surface and 1.000 for the adaptive one.** The decoy is identified by essentially every probe. Classification quality is irrelevant to an attacker who has already concluded the host is fake, so this is the gate the fidelity work has to clear before any dwell-time or intelligence-yield claim is worth making.
 
 ### The two critical tells
 

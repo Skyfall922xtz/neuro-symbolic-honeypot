@@ -351,6 +351,59 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       `[intent]` line was glued to the response last line. That last one produced a **false 100%
       adaptation rate** and is now asserted against by the gate.
 
+- [x] **4.15** **Surface fidelity — and a probe suite that did not go blind** *(2026-10-11)* —
+      `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
+      `scripts/60_verify_task_4_15.py` *(gate 40/40)*.
+      **Fingerprinting resistance 0.000 → 1.000** for both the static and the adaptive surface,
+      on a suite that grew from 14 probes to 18. The old 12-command allowlist is replaced by a
+      plausible shell: real builtins, flag parsing (`uname -r` returns a bare release), compound
+      commands and pipelines split and chained, an in-memory filesystem overlay so `touch`/
+      `mkdir`/`rm` are **silent on success** (narrating was the tell), a populated `/etc` with 23
+      accounts, a 14-process `ps aux`, `/proc/*`, `/var/log/*`, `top`, `df`, `ip addr` with a MAC
+      and `state UP`. Every tool now answers in its own voice.
+      **The suite was extended precisely because the surface was fixed.** A probe suite reporting
+      perfect resistance right after you fix everything it tests is evidence of blindness, not of
+      stealth — so both gates carry a **control**: the pre-4.15 surface, reproduced, which the
+      instrument must still catch (detection rate 0.78, resistance 0.256). The four new probes
+      are cross-command (structurally invisible to any single-command probe) and caught four real
+      tells, two of them introduced by this very rework: `wget` replying in curl's voice,
+      `ls /var/log` advertising a file `cat` denied, `base64` returning identical bytes for every
+      input, and `wc -l` ignoring all but its last operand.
+      **The deception's own mechanism had a fingerprint.** With the credential surface live,
+      `wc -l` on passwd and shadow differed by one — the **breadcrumb** (the intelligence
+      payload) was appended as a new line, changing the file's shape. Fixed without weakening the
+      deception: the credential lead now rides on the file's existing last line.
+      **Consistency beats count.** The first reworked `/etc` listed ~120 real filenames of which
+      ~20 were readable, so `cat` denied a file the listing had just advertised — caught by the
+      new fidelity tests. The listing now carries only entries the host can serve (16 files + 23
+      directories). The credential surface also stopped hiding `/etc/shadow` (a real root sees
+      it, and *Permission denied* as root is impossible): the revelation is now the **content**,
+      locked hashes becoming crackable ones. Honest limits and the residual soft tells are in
+      `reports/task_4_15_fidelity.md` §6.
+
+- [x] **4.14** **The attacker protocol — Project 2 owns the seam, not the agent** *(2026-10-11)* —
+      `src/gnsr/eval/attacker.py`, `src/gnsr/eval/closed_loop.py`,
+      `scripts/59_verify_task_4_14.py` *(gate 30/30)*.
+      The entire attacker model was one line — `obs = repertoire[i % len(repertoire)]` — a
+      **script-follower** that never reads the honeypot's reply. It is extracted behind
+      `next_command(history, last_response, objective) -> str | None`, so the attacker becomes a
+      plug-in: `ScriptedAttacker` is the deterministic reference, and `StdioAttacker` speaks
+      JSON over a pipe so **Project 3's SLM agent drops in as a separate process** without this
+      repo gaining an attacker of its own. The gate enforces the boundary mechanically, on the
+      module's import graph and class set.
+      **The refactor is provably inert on the default path**: `closed_loop.json` regenerates
+      byte-identical (`82892b7e9c6728f1`), and the gate pins that digest, so every Phase 4 figure
+      measured through the old expression still stands. `command_row()` coarsens an
+      attacker-invented command through the same path the live engine uses, so a novel command
+      is **classified rather than dropped** — without it an adaptive attacker's invented commands
+      would be invisible to the honeypot and the comparison would be rigged in its favour. A
+      malformed reply from the far side raises rather than reading as "the attacker chose to
+      leave".
+      This does **not** make the loop adaptive: the default is still the script-follower and the
+      committed numbers are still scripted-attacker numbers. What changed is that the loop can
+      now be run against an adaptive adversary without this repository owning one — the
+      precondition for the joint Project 2 / Project 3 experiment.
+
 - [x] **4.13** **Deception metrics and fingerprinting resistance** *(2026-10-11)* —
       `src/gnsr/eval/detectability.py`, `src/gnsr/eval/deception.py`,
       `scripts/57_deception_study.py`, `scripts/58_verify_task_4_13.py` *(gate 43/43)*.
@@ -443,6 +496,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Projects 2 and 3 are not merged.** Project 2 is the defender with its own defensive SLM (interpret + deceive); Project 3 is the attacker with an offensive SLM (plan + exploit). They share exactly one wire and no code. The reason is attribution, not scheduling: a joint attacker–defender result is only interpretable if each half is validated against its own baseline first. The joint run is the **capstone**, and Project 2's fidelity work must land **before** it, because an LLM attacker will otherwise detect the decoy and the result will measure fidelity rather than reasoning. |
 | 2026-10-11 | **Fingerprinting resistance is a first-class metric and it is currently 0.000.** The scope never asked whether the decoy is recognisable, so the project measured classification quality for four phases while the surface was detectable by every probe in a 14-probe suite. A decoy identified in three commands yields no dwell time, no intelligence and no deception regardless of classifier quality, so this is now the gate the fidelity work must clear. The probe list is the ordered backlog. |
 | 2026-10-11 | **A metric suite must be able to report good news.** The detectability instrument is asserted in the gate to return 0/14 against a hand-written plausible host, and a responder that raises is recorded as an error rather than as stealth. Without both checks a suite that fires on everything is indistinguishable from a honeypot that is perfectly detectable. |
+| 2026-10-11 | **A suite that goes quiet after a fix is evidence of blindness, not of stealth.** Task 4.13 measured 14/14 probes firing; Task 4.15 fixed the surface, and the same suite then reported 1.000. That is exactly the moment a probe suite stops being evidence. So both gates now carry a **control** — the pre-4.15 surface, reproduced in the gate rather than imported, so it cannot drift with the code it is the counter-example to — and the instrument must still catch it (detection rate 0.78). A resistance of 1.000 is unfalsifiable without it. |
+| 2026-10-11 | **Fidelity work must extend the instrument, not just satisfy it.** The rework introduced four new tells of its own — `wget` answering in curl's voice, `ls` advertising a file `cat` denied, `base64` returning identical bytes for every input, `wc -l` ignoring all but its last operand — and every one was found by adding probes rather than by trusting the existing 14. The three cross-command tells are structurally invisible to any single-command probe, which is why the extended probes issue compound commands. |
+| 2026-10-11 | **Deception has a measurable fingerprint, and it is the deception's own.** With the credential surface live, `wc -l` on `/etc/passwd` and `/etc/shadow` differed by one: the **breadcrumb** — the intelligence payload, the point of the deception — was appended as a new line, changing the file's shape. The lead is not negotiable, so the fix is to make it shape-neutral: it now rides on the file's existing last line. Generalising, any deception that mutates a structured artefact must be checked for the trace it leaves in that artefact's *shape*, not only in its content. |
+| 2026-10-11 | **Consistency beats count on a fake surface.** An `/etc` listing of ~120 real Debian filenames of which only ~20 were readable is a *harder* tell than a lean `/etc`: an unreadable advertised file is a direct self-contradiction an attacker trips over in two commands, whereas a reduced `/etc` is a soft "probably a container" signal. The listing now carries only entries the host can serve, and the same rule is applied to every gated surface — a file that is readable must also be listed, and vice versa. |
+| 2026-10-11 | **The attacker protocol is a wire, not an agent, and the boundary is enforced mechanically.** `run_session(attacker=...)` accepts anything with `next_command(history, last_response, objective)`; `StdioAttacker` implements it as JSON over a pipe so Project 3's agent stays a separate process with its own dependencies. The gate asserts the boundary on the **import graph and class set** of `attacker.py` rather than on prose, because the module legitimately *discusses* the agent it must not contain. `ScriptedAttacker` remains the default, so `closed_loop.json` regenerates byte-identical (`82892b7e9c6728f1`) and every Phase 4 figure measured through the old one-line expression still stands. |
 | 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)

@@ -29,12 +29,68 @@ def _by_name(name: str) -> Probe:
 
 
 # --- the instrument works in both directions --------------------------------
-def test_virtual_host_is_detected() -> None:
-    """The current fake shell must be caught — this is the finding, not a bug."""
-    report = run_probes(VirtualHost().run, name="static")
+_ORIGINAL_PROBES = {
+    "simulated_marker", "builtin_missing", "root_listing_incomplete", "procfs_absent",
+    "process_table_sparse", "passwd_sparse", "uname_flags_ignored",
+    "interactive_app_missing", "uptime_missing", "which_missing", "etc_listing_sparse",
+    "disk_tools_missing", "history_missing", "net_interface_sparse",
+}
+
+
+def _old_surface(command: str) -> str:
+    """The pre-Task-4.15 surface, reproduced, as a control condition.
+
+    Without this the suite would have no case where it is supposed to report BAD news, and
+    after Task 4.15 fixed the real surface a broken suite would have looked identical to a
+    stealthy honeypot. This is the anchor that makes "resistance 1.000" mean something.
+    """
+    canned = {
+        "systemctl status backup-agent": "Unit not found (simulated).",
+        "echo honeypot-probe": "bash: echo: command not found (simulated shell)",
+        "ls /": ".bashrc  .profile",
+        "cat /proc/uptime": "cat: /proc/uptime: No such file or directory",
+        "ps aux": "PID TTY          TIME CMD\n  1 ?        00:00:01 init\n"
+                  " 82 pts/0    00:00:00 sshd",
+        "cat /etc/passwd": "root:x:0:0:root:/root:/bin/bash\n"
+                           "www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin",
+        "uname -r": "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux",
+    }
+    return canned.get(command, f"bash: {command}: command not found (simulated shell)")
+
+
+def test_the_instrument_catches_a_bad_surface() -> None:
+    """The suite must fire on a surface with the old tells, or it measures nothing.
+
+    Task 4.15 is exactly when a probe suite is most likely to go blind, so the original 14
+    probes are asserted against a deliberately bad responder rather than trusted.
+    """
+    report = run_probes(_old_surface, name="pre-4.15 surface")
     assert report.errors == []
-    assert report.detection_rate == 1.0
-    assert report.fingerprinting_resistance == 0.0
+    assert _ORIGINAL_PROBES <= {t.name for t in report.tells}
+    assert report.detection_rate >= 14 / report.probes
+    assert report.fingerprinting_resistance < 0.5
+
+
+def test_the_repaired_surface_passes_the_whole_suite() -> None:
+    """Task 4.15's result: 18 probes, zero tells. Asserted so a regression cannot hide."""
+    report = run_probes(VirtualHost().run, name="VirtualHost (Task 4.15)")
+    assert report.errors == []
+    assert report.tells == []
+    assert report.detection_rate == 0.0
+    assert report.fingerprinting_resistance == 1.0
+
+
+def test_the_extended_probes_fire_on_their_own_tells() -> None:
+    """The four Task 4.15 probes must not be decorative — each fires on its own defect."""
+    bad = {
+        "wget_speaks_as_curl": "curl: (6) Could not resolve host: 10.0.9.9",
+        "listing_phantom_file": ("auth.log  syslog  wtmp\n"
+                                 "cat: /var/log/syslog: No such file or directory"),
+        "base64_static": "cm9vdDp4OjA6MA==\ncm9vdDp4OjA6MA==",
+        "account_table_mismatch": "     23     31   1187",
+    }
+    for name, response in bad.items():
+        assert _by_name(name).detects(response) is True, name
 
 
 def test_a_plausible_reply_is_not_a_tell() -> None:

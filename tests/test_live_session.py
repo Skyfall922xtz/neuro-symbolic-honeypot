@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -35,24 +36,47 @@ def test_pipeline_classifies_and_returns_fake_terminal_response(engine) -> None:
 
 
 def test_response_action_changes_only_virtual_host_state() -> None:
+    """An action changes the VIRTUAL surface, and only the virtual surface.
+
+    Task 4.15 changed what the credential surface reveals. `/etc/shadow` is now always
+    present, because a real root sees it and hiding it was itself a tell. The revelation is
+    the CONTENT: every account ships locked, and the credential surface is what turns the
+    root and deploy hashes into crackable ones.
+    """
     host = VirtualHost()
-    assert "shadow" not in host.run("ls /etc")
+    assert "shadow" in host.run("ls /etc")              # a real host has one
+    assert "root:*:" in host.run("cat /etc/shadow")     # ...but every account is locked
     host.apply_action("expose_credential_store")
-    assert "shadow" in host.run("ls /etc")
-    assert "synthetic-hash-not-usable" in host.run("cat /etc/shadow")
+    assert "root:$6$" in host.run("cat /etc/shadow")    # now the hashes are worth stealing
 
 
 def test_commands_are_data_not_shell_execution() -> None:
+    """A compound command is SPLIT and each stage answered from the fake tables.
+
+    It is never handed to an interpreter. Task 4.15 added the splitting because answering
+    `command not found` for `whoami; id` is the compound-command simulation failure the 2026
+    SoK (arXiv:2510.25939) names as unsolved. What this test pins is that the effect stays
+    virtual: the marker is created in the fake filesystem and NOWHERE else.
+    """
+    target = Path(tempfile.gettempdir()) / "gnsr-real-marker-must-not-exist"
+    target.unlink(missing_ok=True)
     host = VirtualHost()
-    result = host.run("whoami; touch /tmp/gnsr-live-marker")
-    assert result.startswith("bash: whoami;: command not found")
-    assert host.run("cat /tmp/gnsr-live-marker").endswith("No such file or directory")
+    result = host.run(f"whoami; touch {target.as_posix()}")
+    assert result.splitlines()[0] == "root"      # both stages ran, in order
+    assert not target.exists(), "the honeypot must never touch the real filesystem"
 
 
 def test_fake_file_operations_do_not_modify_any_files() -> None:
+    """A real shell is SILENT on success, so `touch` must print nothing.
+
+    The old surface narrated ("no filesystem was changed"), and narrating was the tell. The
+    effect is real but virtual: the file appears in a later listing and nowhere else.
+    """
     host = VirtualHost()
-    assert "no filesystem was changed" in host.run("touch /tmp/marker")
-    assert "/tmp/marker" not in host.run("ls /tmp")
+    assert host.run("touch /tmp/marker") == ""
+    assert "/tmp/marker" in host.files
+    assert "marker" in host.run("ls /tmp")
+    assert host.run("cat /tmp/marker") == ""
 
 
 def test_input_is_bounded_to_one_line(engine) -> None:
@@ -98,11 +122,11 @@ def test_render_applies_the_surface_before_answering() -> None:
     ever change FUTURE listings — the honeypot read as inert and produced no visible
     deception. `render` applies the action first.
     """
-    assert "Permission denied" in VirtualHost().run("cat /etc/shadow")
+    assert "root:*:" in VirtualHost().run("cat /etc/shadow")     # locked by default
     host = VirtualHost()
     rendered = host.render("cat /etc/shadow", action="expose_credential_store",
                            family="file_ops", tactic="credential-access")
-    assert "synthetic-hash-not-usable" in rendered
+    assert "root:$6$" in rendered
     assert "expose_credential_store" in host.revealed
 
 
@@ -110,7 +134,8 @@ def test_render_withholds_an_incoherent_deception() -> None:
     host = VirtualHost()
     rendered = host.render("cat /etc/shadow", action="present_persistence_hook",
                            family="file_ops")
-    assert "Permission denied" in rendered
+    assert "root:*:" in rendered            # still locked: the wrong surface was offered
+    assert "root:$6$" not in rendered
     assert host.revealed == []
 
 
