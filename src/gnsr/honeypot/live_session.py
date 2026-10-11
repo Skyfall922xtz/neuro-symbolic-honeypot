@@ -2944,6 +2944,11 @@ class LiveTurn:
     semantic_used: bool = False
     slm_used: bool = False
     llm_used: bool = False
+    # Task 5.2. Copy mode (the default) rephrases a reply the host already computed;
+    # generative mode composes one for a command the canned surface cannot answer.
+    # `llm_generated` is True only for the latter, because that is the only case where
+    # the model invented the text rather than phrasing it.
+    llm_generated: bool = False
     closed: bool = False
     # Task 4.17: the session-level judgement. `posture` is benign / suspicious / malicious,
     # `malice` is a 0..1 gauge, and `disposition_summary` is the one line an operator reads.
@@ -3342,6 +3347,7 @@ class LiveSessionEngine:
         # rate limited, output rejected by the Filter/Router's validator. The attacker
         # never sees the difference; the turn records whether rendering happened.
         llm_used = False
+        llm_generated = False
         if self.renderer is not None and is_render_safe(normalized_command, response):
             facts = {"action": policy.action.key, "tactic": intent,
                      "summary": response[:400]}
@@ -3375,6 +3381,7 @@ class LiveSessionEngine:
             if generated:
                 response = generated
                 llm_used = True
+                llm_generated = True
                 self.generated_turns += 1
 
         closed = normalized_command.split(maxsplit=1)[0].lower() in {"exit", "logout"}
@@ -3426,6 +3433,7 @@ class LiveSessionEngine:
             semantic_used=semantic_used,
             slm_used=slm_used,
             llm_used=llm_used,
+            llm_generated=llm_generated,
             closed=self.closed,
             posture=disposition.posture,
             posture_confidence=disposition.confidence,
