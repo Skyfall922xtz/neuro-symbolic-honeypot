@@ -1,18 +1,18 @@
 # Task 4.13 — deception metrics and fingerprinting resistance
 
-Generated 2026-10-11T10:06:54+00:00 by `scripts/57_deception_study.py`.
+Generated 2026-10-11T10:55:29+00:00 by `scripts/57_deception_study.py`.
 
 ## 1. Fingerprinting resistance
 
 A probe is a command a competent attacker issues early, paired with a predicate for a
 reply that **no real system could produce**. `fingerprinting_resistance = 1 - weighted detection confidence` (IJNSA 18(1), 2026).
 
-Two probe families are run. **18 command probes** inspect the reply to a command. **5 transport probes** inspect the text the transport emits *before the first command* — the login banner and the shell prompt. The second family exists because the first is structurally blind to them: a banner is not a command reply, and the old banner announced the honeypot in the very first bytes an attacker saw.
+Two probe families are run. **22 command probes** inspect the reply to a command. **5 transport probes** inspect the text the transport emits *before the first command* — the login banner and the shell prompt. The second family exists because the first is structurally blind to them: a banner is not a command reply, and the old banner announced the honeypot in the very first bytes an attacker saw.
 
 | responder | probes | tells | detection rate | detection confidence | fingerprinting resistance |
 |---|---|---|---|---|---|
-| VirtualHost (static, no inference) | 23 | 0 | 0.0% | 0.000 | 1.000 |
-| live engine (adaptive, granular+KG) | 23 | 0 | 0.0% | 0.000 | 1.000 |
+| VirtualHost (static, no inference) | 27 | 0 | 0.0% | 0.000 | 1.000 |
+| live engine (adaptive, granular+KG) | 27 | 0 | 0.0% | 0.000 | 1.000 |
 
 Median detection confidence across responders: **0.000**.
 
@@ -34,7 +34,7 @@ Median detection confidence across responders: **0.000**.
 
 ## 3. Cost asymmetry (defender side)
 
-- defender per command: **4.6853 ms** over 18 measured commands (granular + KG, semantic arm off)
+- defender per command: **4.6612 ms** over 22 measured commands (granular + KG, semantic arm off)
 - attacker cost model: **absent** — the attacker side needs an LLM attacker, which is Project 3's deliverable, so no ratio is reported
 
 ## 4. Reading

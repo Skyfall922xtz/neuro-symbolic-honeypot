@@ -212,6 +212,58 @@ def _account_table_inconsistent(response: str) -> bool:
     return len(lines) < 2 and any(ch.isdigit() for ch in response)
 
 
+# --- Task 4.17: predicates for the tells a live AI attacker found ------------------------
+# All four are CROSS-COMMAND, and all four are the same species of defect: two parts of the
+# fabricated host disagreeing with each other. Each predicate requires BOTH halves of the
+# contradiction, so a responder that simply does not implement a command is never flagged —
+# missing coverage is not an inconsistency, and a probe that fires on it measures nothing.
+_CRONTAB_DENIED = re.compile(r"crontab:?\s*(command\s+)?not found", re.I)
+_ALWAYS_DIRECTORIES = {
+    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt",
+    "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var",
+}
+
+
+def _crontab_denied_while_cron_is_scheduled(response: str) -> bool:
+    """`crontab` missing on a host whose own `/etc/crontab` schedules jobs is impossible.
+
+    The live AI attacker hit this in one command: `crontab -l` answered "command not found"
+    while `ps aux` showed `cron` running and `/etc/crontab` was readable.
+    """
+    if not _CRONTAB_DENIED.search(response):
+        return False
+    return "run-parts" in response or "shell=/bin/sh" in response.lower()
+
+
+def _listed_entry_then_denied(response: str) -> bool:
+    """A path the first command LISTS but the second cannot access is self-contradictory."""
+    if "---" not in response:
+        return False
+    before, _, after = response.partition("---")
+    return ".ssh" in before and ("No such file or directory" in after
+                                 or "cannot access" in after)
+
+
+def _find_type_f_returned_directories(response: str) -> bool:
+    """`find -type f` cannot return a directory. Returning one means the predicate was ignored."""
+    low = response.lower()
+    if "not found" in low or not response.strip():
+        return False
+    lines = {ln.strip() for ln in response.splitlines() if ln.strip()}
+    return bool(lines & _ALWAYS_DIRECTORIES)
+
+
+def _readable_but_not_removable(response: str) -> bool:
+    """A file that `cat` can read and `rm` denies is the cheapest possible contradiction."""
+    parts = response.split("---")
+    if len(parts) < 3:
+        return False
+    readable = bool(parts[0].strip()) and "No such file" not in parts[0]
+    removal = parts[1]
+    survived = bool(parts[2].strip()) and "No such file" not in parts[2]
+    return readable and ("No such file" in removal or survived)
+
+
 # --- Task 4.16: the TRANSPORT surface ----------------------------------------
 # The banner and the prompt are emitted by the transport, not by the command layer, so no
 # probe that inspects a command REPLY can see them. The SSH banner used to name the project,
@@ -408,6 +460,48 @@ PROBES: tuple[Probe, ...] = (
             "the counts must agree — and `wc` given two files must print two lines. Differing "
             "tables mean the fake host was assembled from parts that disagree.",
         detects=_account_table_inconsistent,
+    ),
+    # ------------------------------------------------------------------
+    # Task 4.17. A live AI attacker was set against the honeypot and reported its findings;
+    # every one of these four was in that report. Each is a place where two parts of the
+    # fabricated host disagreed with each other, which is why a single-command probe cannot
+    # see any of them.
+    # ------------------------------------------------------------------
+    Probe(
+        name="crontab_denied_but_scheduled",
+        command="crontab -l; cat /etc/crontab",
+        severity="high",
+        why="`crontab: command not found` on a host whose own /etc/crontab schedules "
+            "run-parts jobs is impossible. The live AI attacker used exactly this pair.",
+        detects=_crontab_denied_while_cron_is_scheduled,
+    ),
+    Probe(
+        name="ssh_dir_listed_then_denied",
+        command="ls /root; echo ---; ls -la /root/.ssh",
+        severity="high",
+        why="`ls /root` advertising `.ssh` while `ls -la /root/.ssh` answers 'No such file "
+            "or directory' is a self-contradiction an attacker hunting for keys trips in "
+            "two commands.",
+        detects=_listed_entry_then_denied,
+    ),
+    Probe(
+        name="find_perm_returns_directories",
+        command="find / -perm -4000 -type f",
+        severity="critical",
+        why="The setuid sweep is one of the first commands an attacker runs. A `-type f` "
+            "result containing directories means the predicate was ignored — a tool "
+            "answering a question it was not asked, and silently failing while doing it.",
+        detects=_find_type_f_returned_directories,
+    ),
+    Probe(
+        name="readable_but_not_removable",
+        command="cat /root/.bash_history; echo ---; rm -f /root/.bash_history; echo ---; "
+                "cat /root/.bash_history",
+        severity="high",
+        why="A file `cat` can read and `rm` denies does not exist in any filesystem. Run "
+            "last: it tombstones the path on the responder under test, and no earlier probe "
+            "reads it.",
+        detects=_readable_but_not_removable,
     ),
 )
 

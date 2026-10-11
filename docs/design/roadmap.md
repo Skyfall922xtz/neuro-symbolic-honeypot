@@ -389,6 +389,54 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       Still unmeasured: timing (a real host is not a consistent 5 ms), concurrency
       (`MAX_SESSIONS = 2`), and long engagements.
 
+- [x] **4.17** **Cross-command contradictions, and a session-level judgement** *(2026-10-11)*
+      — `src/gnsr/honeypot/{live_session,disposition,ssh_server,dashboard}.py`,
+      `src/gnsr/eval/detectability.py`, `scripts/64_verify_task_4_17.py` *(gate 104/104)*.
+      **Source: a live AI attacker was set against the honeypot over the real SSH transport
+      and produced its own report.** Every defect it found has one shape — two parts of the
+      fabricated host disagreeing with each other — which is why the 27-probe suite was
+      structurally blind to all of them and only a multi-step chain surfaced them.
+      * **`crontab` missing** while `ps aux` showed `cron` running and `/etc/crontab` was
+        readable. `crontab -l/-e/-r/<file>` are now served and agree with both.
+      * **`ls /root` advertised `.ssh`; `ls -la /root/.ssh` denied it.** The key directory
+        now exists and serves `authorized_keys`, `id_ed25519`, `known_hosts`.
+      * **`find / -perm -4000 -type f` returned DIRECTORIES** — a tool answering a question it
+        was not asked, on the first command an attacker runs. `find` now honours
+        `-type/-perm/-name/-iname`, and the setuid set is the real Ubuntu 22.04 one.
+      * **`cat` could read `/root/.bash_history` and `rm` denied it existed.** Removal is now
+        a **tombstone over the whole surface**, not just the session overlay, so
+        `readable ⇔ removable ⇔ listed` holds — and it is *reversible*, because the overlay is
+        applied after the tombstone filter (`rm f; touch f` restores `f`).
+      Three further contradictions fixed in the same pass: `/root/.bash_history` did not exist
+      at all (the deception now adds the *lead* to an ordinary file rather than deciding
+      whether the file exists); `curl localhost` failed name resolution on a host whose own
+      `/etc/hosts` resolves it and whose `ss` shows nginx on `:80`; and an **IP literal** was
+      reported as `Could not resolve host`. `history -w`/`-c` now behave as bash's do, with
+      `-c` hiding the record from the attacker only.
+      **The instrument: 22 → 27 probes.** Four cross-command probes, each requiring BOTH
+      halves of the contradiction so a responder that merely lacks the command is never
+      flagged. Both responders: 0/27, resistance 1.000. Live re-validation from the guest:
+      **22/22 probe coverage, 0 of 27 fired**, identification clean. The live battery is now
+      *generated from the probe set*, because maintaining it by hand is exactly how it fell
+      behind (18 commands while the suite had 22).
+      **Second half — the operator complaint that the per-command intent "is so random" is
+      correct, and it was a modelling error.** A single short command genuinely does not
+      determine a technique; reporting the per-command tactic as "intent" put the noisiest
+      possible quantity in the most prominent place. `src/gnsr/honeypot/disposition.py` adds
+      the question that IS answerable — `benign` / `suspicious` / `malicious`, a malice score,
+      the named indicators and a one-line rationale. It is deliberately **cumulative, not
+      recency-weighted**: the tactic decays because the phase changes, the disposition must
+      not because an attacker cannot un-read `/etc/shadow`. On the demo chain the per-command
+      tactic reads `stealth → credential-access → stealth → discovery → …` while the posture
+      goes `benign → benign → benign → benign → suspicious → MALICIOUS` and stays there. The
+      gate asserts the two DISAGREE, because that disagreement is the justification for
+      reporting both. The distinction that makes it work is **reads are not writes**
+      (`crontab -l` is reconnaissance, `crontab -e` is persistence; `sudo -l` enumerates,
+      `su -` escalates) — and the first implementation got it wrong by matching
+      `crontab \S+`, which swallowed `-l` and would have made every curious admin look like
+      an intruder. Shown on the dashboard as a `SESSION POSTURE` card with a malice gauge;
+      the old card is relabelled `PER-COMMAND TACTIC` so the two claims are not confused.
+
 - [x] **4.15** **Surface fidelity — and a probe suite that did not go blind** *(2026-10-11)* —
       `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
       `scripts/60_verify_task_4_15.py` *(gate 40/40)*.
@@ -545,6 +593,10 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **A metric's denominator must come from the set actually run.** Adding a second probe family (the transport preamble) would have silently mis-scaled every resistance figure if `detection_confidence` kept dividing by the module-level command-probe total. `DetectabilityReport.weight_total` is now carried on the report and set by `run_probes`, defaulting to the command-probe total so a hand-built report cannot score as perfectly stealthy by omission. |
 | 2026-10-11 | **Live validation is not a formality, and it found two defects no offline probe could reach.** (1) `ssh -vv` reported `AsyncSSH_2.24.1` as the remote software version — sent before authentication, and emitted by the LIBRARY rather than by this code, so no probe written here could see it; a real Ubuntu host reports `OpenSSH_8.9p1`, and the string now says so. (2) An offline-written "no PTY requested" check produced `PTY allocation request failed on channel 0` for `ssh -tt ... < file`, which sends an empty `TERM` because there is no local terminal — real sshd serves the shell regardless, so the *fix itself* was a tell. Both were invisible to a test double. **Rule: for any claim about a transport, capture the bytes a real client received and parse them back; a function-level assertion is necessary but not sufficient.** The capture is committed (`data/processed/live_transport_transcript.txt`), and `scripts/62_validate_live_transport.py` re-derives the figure from it. |
 | 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
+| 2026-10-11 | **The per-command tactic was never "intent", and reporting it as such was a modelling error rather than a classifier error.** A single short command genuinely does not determine a technique — there are fourteen tactics and the evidence is not in one line — so `cat /etc/shadow` reading as *discovery* while `whoami` reads as *stealth* is the estimator behaving correctly on the wrong question. The operator question is three-way and session-level: *is this hostile?* `disposition.py` answers that separately, and the two quantities need **opposite** statistics — the tactic posterior decays because the attacker's phase changes, the disposition is cumulative because "he read `/etc/shadow`" is a fact that does not un-happen. Both are now reported, and the gate asserts they disagree on at least one command, because that disagreement is the justification for having two. |
+| 2026-10-11 | **Reads are not writes, and this is the rule the disposition lives or dies on.** `crontab -l` is reconnaissance, `crontab -e` is persistence; `sudo -l` enumerates rights, `su -` attempts escalation; `systemctl status` reads, `systemctl enable` writes. The first implementation matched `crontab \S+`, which swallowed `-l` and labelled every listing as a persistence write — that would have made a curious administrator indistinguishable from an intruder, which is worse than no metric at all. The patterns are matched against a lowercased string, so they must all be compiled `re.I`: without it `-T`, `-O` and `HISTFILE` silently never match, and `curl -T` (exfiltration) is scored as a download. |
+| 2026-10-11 | **A metric whose denominator changes when the suite grows must not be gated by a count or a fixed rate.** Task 4.17 took the probe set from 22 to 27; two older gates then failed on `len(PROBES) == 18` and on `control.detection_rate >= 0.75`, neither of which was about the thing they claimed to test. Gate 60 now asserts a lower bound on the suite size, and both controls assert a *fraction* plus the specific probes they were written to fail. A gate that breaks when the instrument improves is measuring the instrument, not the system. |
+| 2026-10-11 | **A test double that hand-builds a dataclass's fields will silently rot.** Seven transport tests broke when `LiveTurn` gained disposition fields, because the fake was a `SimpleNamespace` listing the fields by hand. Both the test and the gate now construct the real `LiveTurn`. **Rule: a fake for a dataclass constructs the dataclass; it does not imitate it.** |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 

@@ -107,6 +107,8 @@ class EventHub:
                 "last_tactic": None,
                 "last_ttp": None,
                 "last_ttp_name": None,
+                "last_posture": None,
+                "last_posture_confidence": 0.0,
             }
         elif event.type == "command_observed":
             self.command_count += 1
@@ -131,6 +133,10 @@ class EventHub:
                 session["last_tactic"] = tactic
                 session["last_ttp"] = data.get("ttp")
                 session["last_ttp_name"] = data.get("ttp_name")
+                # Task 4.17: the session-level judgement, so a snapshot restored after a
+                # dashboard reload shows the posture rather than falling back to "benign".
+                session["last_posture"] = data.get("posture")
+                session["last_posture_confidence"] = data.get("posture_confidence", 0.0)
         elif event.type == "session_ended" and isinstance(session_id, str):
             self.active_sessions.pop(session_id, None)
         elif event.type == "service_status":

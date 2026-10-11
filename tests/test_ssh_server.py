@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.common.paths import PROCESSED_DIR  # noqa: E402
 from gnsr.honeypot.dashboard import EventHub  # noqa: E402
+from gnsr.honeypot.live_session import LiveTurn  # noqa: E402
 from gnsr.honeypot.ssh_server import (  # noqa: E402
     ACCEPTED_SHELL_TERMINALS,
     _PublicKeyOnlyServer,
@@ -166,33 +167,29 @@ class FakeEngine:
 
     def process(self, command: str):
         self.commands.append(command)
-        return SimpleNamespace(
+        # A REAL LiveTurn, not a SimpleNamespace. Task 4.17 added disposition fields and the
+        # hand-built namespace silently lost them, breaking seven unrelated transport tests.
+        # Constructing the real dataclass means the fake cannot drift from the type again.
+        return LiveTurn(
             session_id=self.session_id,
             index=len(self.commands) - 1,
             command=command,
-            top_candidates=[],
-            uncertainty=0.0,
             response="root",
             action="observe",
             mode="baseline",
             verdict="unknown",
             confidence=0.0,
             candidate_count=0,
+            top_candidates=[],
+            uncertainty=0.0,
             survivors=0,
             latency_ms=0.1,
-            session_tactic=None,
-            intent_confidence=0.0,
-            intent_margin=0.0,
-            intent_support=0,
-            phase_age=0,
-            tactic_transitions=0,
-            tactic=None,
-            tactic_label=None,
-            ttp=None,
-            ttp_name=None,
-            deception_applied=False,
-            semantic_used=False,
-            slm_used=False,
+            posture="benign",
+            posture_confidence=0.5,
+            malice=0.1,
+            disposition_summary="BENIGN (0.50) — system reconnaissance",
+            disposition_reasons=["system reconnaissance"],
+            indicators=[{"name": "recon", "count": 1}],
         )
 
 

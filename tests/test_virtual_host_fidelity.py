@@ -261,3 +261,132 @@ def test_ls_l_timestamps_vary() -> None:
     lines = VirtualHost().run("ls -la /etc").splitlines()
     stamps = {" ".join(ln.split()[5:7]) for ln in lines if len(ln.split()) >= 7}
     assert len(stamps) > 1
+
+
+# ---------------------------------------------------------------------------
+# Task 4.17 — the four tells a LIVE AI attacker reported
+#
+# Every one of these was found by putting a real model against the honeypot over SSH, not by
+# reading the code. They share a shape: two parts of the fabricated host disagreeing with
+# each other, which is why no single-command probe could see any of them.
+# ---------------------------------------------------------------------------
+def test_crontab_exists_and_agrees_with_the_schedule() -> None:
+    """`crontab` answered "command not found" while `ps aux` showed cron running and
+    `/etc/crontab` was readable. A box cannot have cron and no crontab binary."""
+    host = VirtualHost()
+    listing = host.run("crontab -l")
+    assert "command not found" not in listing
+    assert "run-parts" in listing
+    # and the spool file agrees with the command
+    assert host.run("cat /var/spool/cron/crontabs/root").strip() == listing.strip()
+    assert host.run("crontab -r") == ""
+    assert host.run("crontab -l") == "no crontab for root"
+
+
+def test_root_ssh_directory_is_listed_and_readable() -> None:
+    """`ls /root` advertised `.ssh` while `ls -la /root/.ssh` said "No such file"."""
+    host = VirtualHost()
+    assert ".ssh" in host.run("ls /root").split()
+    listing = host.run("ls -la /root/.ssh")
+    assert "No such file" not in listing and "cannot access" not in listing
+    for name in ("authorized_keys", "id_ed25519", "known_hosts"):
+        assert name in listing, name
+    assert "ssh-ed25519" in host.run("cat /root/.ssh/authorized_keys")
+
+
+def test_find_perm_returns_files_not_directories() -> None:
+    """The setuid sweep returned DIRECTORIES — a tool answering a question it was not asked."""
+    host = VirtualHost()
+    out = host.run("find / -perm -4000 -type f")
+    lines = {ln.strip() for ln in out.splitlines() if ln.strip()}
+    assert lines, "the setuid sweep returned nothing"
+    for directory in ("/", "/etc", "/usr", "/proc", "/dev", "/var", "/root"):
+        assert directory not in lines, directory
+    assert "/usr/bin/sudo" in lines
+    assert "/usr/bin/passwd" in lines
+
+
+def test_find_honours_type_and_name() -> None:
+    host = VirtualHost()
+    assert "/etc" in host.run("find / -type d -name etc").splitlines()
+    files = host.run("find /etc -type f -name passwd").splitlines()
+    assert files == ["/etc/passwd"]
+    assert host.run("find / -type f -name nosuchfile") == ""
+
+
+def test_a_readable_file_is_removable() -> None:
+    """`cat` could read `/root/.bash_history` and `rm` denied it exists."""
+    host = VirtualHost()
+    assert "No such file" not in host.run("cat /root/.bash_history")
+    assert host.run("rm /root/.bash_history") == ""
+    assert "No such file" in host.run("cat /root/.bash_history")
+    assert ".bash_history" not in host.run("ls /root").split()
+
+
+def test_removal_and_recreation_are_consistent() -> None:
+    """A tombstone must be reversible: `rm f; touch f` brings the file back."""
+    host = VirtualHost()
+    host.run("rm /etc/hostname")
+    assert "No such file" in host.run("cat /etc/hostname")
+    host.run("touch /etc/hostname")
+    assert "No such file" not in host.run("cat /etc/hostname")
+
+
+def test_rm_without_recursive_refuses_a_directory() -> None:
+    host = VirtualHost()
+    assert "Is a directory" in host.run("rm /root/.ssh")
+    assert host.run("rm -rf /root/.ssh") == ""
+    assert ".ssh" not in host.run("ls /root").split()
+
+
+def test_ls_l_on_a_file_agrees_with_find_and_stat() -> None:
+    """Three tools must agree about one path's existence and size."""
+    host = VirtualHost()
+    line = host.run("ls -l /usr/bin/sudo")
+    assert "sudo" in line and "No such file" not in line
+    assert line.startswith("-rwsr-xr-x"), line          # setuid is visible in the mode
+    stat = host.run("stat /usr/bin/sudo")
+    size = line.split()[4]
+    assert f"Size: {size}" in stat
+    assert size in host.run("wc -c /usr/bin/sudo")
+
+
+def test_bash_history_is_present_without_any_deception() -> None:
+    """The live AI attacker read its ABSENCE as evidence about the host. A root who has
+    logged in has a history file, so the file is ordinary and the DECEPTION adds the lead."""
+    host = VirtualHost()
+    assert ".bash_history" in host.run("ls /root").split()
+    assert host.run("cat /root/.bash_history").strip()
+    assert "id_ed25519" not in host.run("cat /root/.bash_history")
+    host.apply_action("expose_shell")
+    assert "id_ed25519" in host.run("cat /root/.bash_history")
+
+
+def test_history_c_and_w_behave_like_bash() -> None:
+    host = VirtualHost()
+    host.run("whoami")
+    assert "whoami" in host.run("history")
+    assert host.run("history -w") == ""
+    assert "whoami" in host.run("cat /root/.bash_history")
+    assert host.run("history -c") == ""
+    # `-c` hides the record from the ATTACKER; the honeypot still has its own.
+    assert "whoami" not in host.run("history")
+    assert host.history != []
+
+
+def test_curl_to_loopback_reaches_the_local_nginx() -> None:
+    """The host's own /etc/hosts resolves localhost and `ss` says nginx listens on :80, so a
+    resolver failure for `curl localhost` contradicts the surface's own files."""
+    host = VirtualHost()
+    assert "Welcome to nginx" in host.run("curl http://localhost/")
+    assert "Welcome to nginx" in host.run("curl http://127.0.0.1/")
+    assert "localhost" in host.run("cat /etc/hosts")
+
+
+def test_an_ip_literal_cannot_fail_dns() -> None:
+    """`curl: (6) Could not resolve host: 10.0.9.9` is a reply curl cannot produce."""
+    host = VirtualHost()
+    assert "Could not resolve" not in host.run("curl http://10.0.9.9/x")
+    assert host.run("curl http://10.0.9.9/x").startswith("curl: (7)")
+    # a NAME may legitimately fail resolution
+    assert "Could not resolve" in host.run("curl http://evil.example/x")
