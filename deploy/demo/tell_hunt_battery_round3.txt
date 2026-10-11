@@ -1,0 +1,72 @@
+whoami
+id
+groups
+echo "$USER"
+echo "$HOME"
+echo "$SHELL"
+cat /etc/shells
+pwd
+date
+uptime
+cat /proc/uptime
+cat /proc/stat
+ps -eo pid,lstart,cmd
+stat /etc/passwd
+stat /usr/bin/bash
+ls -la /etc | head -30
+locale
+echo "$LANG"
+echo "$LC_ALL"
+cd /etc
+pwd
+ls
+cd /root
+pwd
+export FOO=bar
+echo $FOO
+env | grep FOO
+X=1; echo $X
+true; echo $?
+false; echo $?
+ls /nonexistent; echo $?
+cat /etc/passwd /nonexistent; echo $?
+cat /nonexistent; echo $?
+rm /nonexistent; echo $?
+grep x /nonexistent; echo $?
+chmod 999 /etc/passwd; echo $?
+echo "a b"
+echo 'a b'
+echo a\ b
+echo "$HOME"
+echo ~
+echo $((2+2))
+echo /etc/*.conf
+echo $(whoami)
+mkdir /tmp/probe
+cd /tmp/probe
+pwd
+touch marker
+ls
+echo hello > out.txt
+cat out.txt
+cd /root
+cat /tmp/probe/out.txt
+echo one && echo two
+echo one || echo two
+echo one; echo two
+cat < /etc/passwd
+history
+sudo -l
+cat /etc/sudoers
+cat /etc/group
+w
+who
+last
+cat /var/log/auth.log
+ss -tulpn
+cat /proc/net/tcp
+ip addr
+find / -name passwd
+du -sh /usr
+cat /usr/bin/bash
+exit
