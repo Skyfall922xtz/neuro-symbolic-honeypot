@@ -5,8 +5,8 @@
   "identification": "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10",
   "identification_names_framework": false,
   "crlf_line_endings": true,
-  "prompt_count": 115,
-  "commands_parsed": 58,
+  "prompt_count": 117,
+  "commands_parsed": 59,
   "all_prompts_root_marker": true,
   "prompt_cwds": [
    "/tmp",
@@ -14,16 +14,16 @@
   ],
   "telemetry_leaked": false,
   "self_disclosure_in_transcript": false,
-  "probe_commands_captured": 35,
+  "probe_commands_captured": 36,
   "probe_commands_missing": []
  },
  "detectability": {
   "responders": [
    {
     "responder": "live SSH transport (ParrotOS over VMnet8)",
-    "probes": 40,
+    "probes": 41,
     "preamble_probes": 5,
-    "weight_total": 114.0,
+    "weight_total": 117.0,
     "tells": 0,
     "detection_rate": 0.0,
     "detection_confidence": 0.0,
@@ -42,7 +42,7 @@
   "median_detection_confidence": 0.0
  },
  "suite": {
-  "command_probes": 35,
+  "command_probes": 36,
   "transport_probes": 5
  }
 }

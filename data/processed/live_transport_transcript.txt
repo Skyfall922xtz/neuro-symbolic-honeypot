@@ -545,6 +545,9 @@ sshd:x:103:65534::/run/sshd:/usr/sbin/nologin
 deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash
 honeypot:x:1001:1001::/home/honeypot:/bin/bash
 root@web-01:/tmp# 
+root@web-01:/tmp# chmod 999 /etc/passwd
+chmod: invalid mode: '999'
+root@web-01:/tmp# 
 root@web-01:/tmp# exit
 Connection closed by remote host.
 Connection to 192.168.198.1 closed.

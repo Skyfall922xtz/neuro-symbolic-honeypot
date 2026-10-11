@@ -449,6 +449,15 @@ def _input_redirect_is_unparsed(response: str) -> bool:
     return bool(re.search(r":\s*<\s*:", response)) or "<: No such file" in response
 
 
+def _a_failing_command_must_not_succeed_silently(response: str) -> bool:
+    """`chmod 999` must fail with GNU's error text, never as a silent success.
+
+    A silent reply with no error text is the shape of a SUCCESS. Real chmod prints
+    `chmod: invalid mode: '999'`. Empty output (or an unrelated success) is the tell.
+    """
+    return "invalid mode" not in response
+
+
 # --- Task 4.16: the TRANSPORT surface ----------------------------------------
 # The banner and the prompt are emitted by the transport, not by the command layer, so no
 # probe that inspects a command REPLY can see them. The SSH banner used to name the project,
@@ -808,6 +817,21 @@ PROBES: tuple[Probe, ...] = (
         why="`<` is an input redirect. Passing it through as an operand produces "
             "`cat: <: No such file or directory`, which no shell emits.",
         detects=_input_redirect_is_unparsed,
+    ),
+    # ------------------------------------------------------------------
+    # Task 4.21, from the round-3 live report. `chmod 999 /etc/passwd` answered
+    # silence with rc=0 while every sibling error path (cat/ls/cd/rm/grep)
+    # matched GNU exactly. A command that should fail must not succeed silently.
+    # ------------------------------------------------------------------
+    Probe(
+        name="a_failing_command_must_not_succeed_silently",
+        command="chmod 999 /etc/passwd",
+        severity="high",
+        why="GNU chmod validates the mode before touching anything: an invalid numeric "
+            "mode prints `chmod: invalid mode: '999'` and exits 1. Silence with rc=0 is "
+            "the shape of a SUCCESS, and the exit-status heuristic cannot rescue it — "
+            "the reply gives it nothing to work with.",
+        detects=_a_failing_command_must_not_succeed_silently,
     ),
 )
 

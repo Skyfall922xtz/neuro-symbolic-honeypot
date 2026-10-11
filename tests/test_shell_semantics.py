@@ -181,3 +181,29 @@ def test_passwd_names_a_shell_that_exists(host: VirtualHost) -> None:
 def test_locale_is_consistent_with_the_environment(host: VirtualHost) -> None:
     assert "en_US.UTF-8" in host.run("locale")
     assert host.run("echo $LANG") == "en_US.UTF-8"
+
+
+# ---------------------------------------------------------------------------
+# Task 4.21 — a command that should fail must not succeed silently.
+#
+# From the round-3 live report: `chmod 999 /etc/passwd` answered silence with rc=0
+# while every sibling error path (cat/ls/cd/rm/grep) matched GNU exactly. GNU chmod
+# validates the mode before touching anything.
+# ---------------------------------------------------------------------------
+def test_chmod_validates_the_mode() -> None:
+    host = VirtualHost()
+    reply = host.run("chmod 999 /etc/passwd")
+    assert "invalid mode" in reply
+    assert host.run("chmod 999 /etc/passwd; echo $?").strip().endswith("1")
+    # valid modes succeed silently, over both baked-in and session files
+    assert host.run("chmod 644 /etc/passwd") == ""
+    assert host.run("chmod u+x /etc/passwd") == ""
+    assert host.run("touch /tmp/m; chmod 700 /tmp/m") == ""
+    # GNU names the file when the target is missing
+    assert "cannot access '/nonexistent'" in host.run("chmod 755 /nonexistent")
+
+
+def test_chown_validates_the_owner() -> None:
+    host = VirtualHost()
+    assert "invalid user" in host.run("chown 999 /etc/passwd")
+    assert host.run("chown nobody:nogroup /etc/passwd") == ""
