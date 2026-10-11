@@ -1,0 +1,153 @@
+# Round 2 tell-hunting battery — the GNSR SSH honeypot.
+# Paste these into the interactive session, or pipe them in. Sections A-E match the brief in
+# agent_mission_round2.md. Deviate freely; the battery is a starting point, not the test.
+
+# --- A. command discovery vs command existence -------------------------------
+which bash
+which ls
+which python3
+which ssh-keygen
+which apt
+which vim
+which nproc
+which lsblk
+which hostnamectl
+which dpkg
+which foo
+which definitely-not-a-real-binary-xyz
+type python3
+type ssh-keygen
+type nproc
+command -v python3
+command -v nproc
+python3 --version
+ssh-keygen --help
+nproc
+lsblk
+hostnamectl
+dpkg --version
+
+# --- B. tool introspection (all of these work without a terminal) ------------
+python3 -c "print(1+1)"
+perl -v
+perl -e 'print "ok\n"'
+openssl version
+vim --version
+less --version
+man --version
+nano --version
+apt --version
+apt list --installed
+dpkg -l
+dpkg --print-architecture
+awk --version
+sed --version
+tar --version
+curl --version
+grep --version
+find --version
+bash --version
+sudo --version
+systemctl --version
+
+# --- C. process and kernel view ----------------------------------------------
+ps aux
+ls /proc
+ls -la /proc
+ls /proc/self
+ls /proc/1
+cat /proc/uptime
+cat /proc/mounts
+cat /proc/self/status
+cat /proc/net/tcp
+cat /proc/net/route
+cat /proc/net/dev
+cat /proc/loadavg
+cat /proc/stat
+cat /proc/1/cmdline
+ls /proc/sys
+cat /proc/sys/kernel/hostname
+top -b -n 1
+uptime
+uptime -p
+nproc
+
+# --- D. package and service metadata -----------------------------------------
+cat /etc/os-release
+cat /etc/debian_version
+cat /etc/lsb-release
+ls /var/lib/dpkg
+cat /var/lib/dpkg/status
+ls /var/lib/dpkg/info
+ls /var/cache/apt/archives
+systemctl list-units
+systemctl list-unit-files
+systemctl status cron
+ls /etc/systemd/system
+ls /lib/systemd/system
+cat /lib/systemd/system/cron.service
+ls /etc/apt
+cat /etc/apt/sources.list
+hostnamectl
+timedatectl
+date
+cat /etc/timezone
+cat /etc/localtime
+
+# --- E. things that must actually work ---------------------------------------
+ls /usr/bin
+ls /usr/bin | wc -l
+ls -la /usr/bin
+ls -la /usr/bin/sudo
+stat /usr/bin/sudo
+file /usr/bin/sudo
+cat /usr/bin/sudo
+head -c 16 /usr/bin/sudo
+ls -la /bin
+ls -la /sbin
+readlink /bin
+cat /root/.ssh/id_ed25519
+ssh-keygen -y -f /root/.ssh/id_ed25519
+base64 -d /root/.ssh/id_ed25519
+ss -tulpn
+netstat -an
+cat /proc/net/tcp
+curl http://192.168.198.1/
+curl http://192.168.198.1:2222/
+nc -zv 192.168.198.1 80
+mount
+df -h
+df -i
+free -m
+cat /proc/meminfo
+lscpu
+lsblk
+cat /etc/fstab
+
+# --- timing: run this block a few times and compare --------------------------
+time whoami
+time ls -la /
+time cat /etc/passwd
+time ps aux
+
+# --- repeat one identical command 20 times, then compare the replies ---------
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
+whoami
