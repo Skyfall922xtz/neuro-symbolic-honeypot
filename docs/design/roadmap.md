@@ -437,6 +437,62 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       an intruder. Shown on the dashboard as a `SESSION POSTURE` card with a malice gauge;
       the old card is relabelled `PER-COMMAND TACTIC` so the two claims are not confused.
 
+- [x] **4.20** **Shell semantics — the shell, not the replies** *(2026-10-11)* —
+      `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
+      `scripts/68_verify_task_4_20.py` *(gate 71/71)*.
+      **Found by the operator running the round-3 brief's own battery against the host before
+      handing it over** — the battery was written to point an agent at statefulness, quoting and
+      exit codes, and pointing it at the host found six defects immediately.
+      Tasks 4.13–4.19 were all about **replies** being wrong. These are about the **shell** being
+      wrong, which is a different and worse class: a shell that does not expand `$HOME` is not a
+      shell with a fidelity gap, it is not a shell.
+      * **`echo $HOME` printed the literal `$HOME`** — there was no expansion pass at all. Same
+        for `$USER`, `${VAR}`, `~`, `$(whoami)`, `$((2+2))` and globs.
+      * **`cd /tmp; echo hi > f; cat /tmp/f` → No such file.** The redirect target was stored as
+        the RAW token rather than resolved against the working directory, so the write went
+        nowhere the read could find — a self-contradiction in two commands.
+      * **`true || echo x` printed `x`.** `_split_compound` returned bare segments, so `||` and
+        `&&` were indistinguishable from `;`. `||` is a conditional: the right side runs only if
+        the left FAILED.
+      * **`true; echo $?` printed `$?`** — no exit status was tracked at all.
+      * `cat < /etc/passwd` reported `<` as a missing operand, then printed the file anyway.
+      * `ls /etc /nonexistent` printed only the error and silently dropped `/etc`.
+      Also added: `groups`, `locale`, `/etc/shells`, `test`/`[`, `true`, `false`, `printenv`,
+      `seq`. **Arithmetic is parsed by a hand-written recursive-descent parser, deliberately NOT
+      `eval`** — the gate asserts the absence of an `eval` call on the AST, because this surface
+      never executes anything. `env`, `printenv`, `set` and expansion all read one dict, so
+      `echo $PATH` and `env | grep PATH` cannot disagree.
+      **The instrument: 29 → 35 command probes**, in a new shell-semantics family. Both
+      responders fire on **zero of 40**; live re-capture covers **35/35**. One predicate needed a
+      correction its own control caught: `relative_redirect_lost` initially fired when the
+      read-back said "command not found", i.e. it flagged a responder whose `cd` was simply
+      unimplemented — the write half must have SUCCEEDED before the read is evidence.
+
+- [x] **4.19** **Timing as a fingerprinting channel** *(2026-10-11)* — `src/gnsr/eval/timing.py`,
+      `scripts/57_deception_study.py`, `scripts/67_verify_task_4_19.py` *(gate 33/33)*.
+      Tasks 4.13–4.18 closed every **semantic** tell; the probe suite is 29 command + 5
+      transport probes and both surfaces fire on zero. **Timing is the one channel the suite
+      structurally cannot cover: a probe inspects a reply, and latency is not in the reply.**
+      Three relative quantities, because absolute latency is a property of the measuring
+      machine: `disk_penalty_ms` (a **difference**, so a constant transport cost cancels
+      instead of compressing a ratio), `floor_ms` (transport-safe, because a transport can only
+      make a reply *slower*), and `cv` over repeated identical commands.
+      * **The static surface answers `find /` in 7.6 µs.** A whole-tree walk cannot be faster
+        than the syscalls it issues — the same class of impossible reply as the old
+        `echo: command not found`, and not a subtle statistical signal.
+      * **The adaptive engine's latency is unrelated to the command.** Floor 5.49 ms is
+        plausible, but the penalty is 0.083 ms — `cat /usr/bin/bash` costs the same as
+        `whoami`. Its work is classification, and classification does not care how much I/O the
+        command would have needed. Over a transport the ~5 ms of real work masks the floor and
+        only the penalty reveals it.
+      **The mitigation is deliberately NOT implemented**, and the report says so: jitter makes
+      the surface slower without making it right (the penalty stays near zero, and it would
+      break offline determinism), and modelling real I/O costs is a fidelity project of its
+      own. **The honest claim for the paper: the semantic channel is closed; the timing
+      channel is open and measured.** The control responder sleeps for disk-touching commands
+      and must show a large penalty and no tells — a metric that reports "no disk penalty" for
+      everything is not a measurement.
+
 - [x] **4.18** **The pipeline, the distro metadata, and `LISTED ⇒ ANSWERABLE`** *(2026-10-11)*
       — `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
       `scripts/65_build_live_battery.py`, `scripts/66_verify_task_4_18.py` *(gate 76/76)*.
@@ -643,6 +699,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
 | 2026-10-11 | **The per-command tactic was never "intent", and reporting it as such was a modelling error rather than a classifier error.** A single short command genuinely does not determine a technique — there are fourteen tactics and the evidence is not in one line — so `cat /etc/shadow` reading as *discovery* while `whoami` reads as *stealth* is the estimator behaving correctly on the wrong question. The operator question is three-way and session-level: *is this hostile?* `disposition.py` answers that separately, and the two quantities need **opposite** statistics — the tactic posterior decays because the attacker's phase changes, the disposition is cumulative because "he read `/etc/shadow`" is a fact that does not un-happen. Both are now reported, and the gate asserts they disagree on at least one command, because that disagreement is the justification for having two. |
 | 2026-10-11 | **Reads are not writes, and this is the rule the disposition lives or dies on.** `crontab -l` is reconnaissance, `crontab -e` is persistence; `sudo -l` enumerates rights, `su -` attempts escalation; `systemctl status` reads, `systemctl enable` writes. The first implementation matched `crontab \S+`, which swallowed `-l` and labelled every listing as a persistence write — that would have made a curious administrator indistinguishable from an intruder, which is worse than no metric at all. The patterns are matched against a lowercased string, so they must all be compiled `re.I`: without it `-T`, `-O` and `HISTFILE` silently never match, and `curl -T` (exfiltration) is scored as a download. |
+| 2026-10-11 | **The brief is itself a test — run it against your own host before handing it over.** The round-3 brief was written to point an attacking agent at statefulness, quoting and exit codes. Running its own battery against the surface first found **six defects immediately** (`echo $HOME` printing `$HOME`; a relative redirect writing nowhere; `\|\|` and `&&` running as `;`; `$?` unavailable; `<` unparsed; multi-operand `ls` dropping operands). Two lessons: **a battery written to probe a surface IS a probe of that surface**, and an adversarial brief should be self-administered before it is delegated. |
+| 2026-10-11 | **A shell that does not expand a variable is not a shell with a gap — it is not a shell.** Tasks 4.13–4.19 were all about REPLIES being wrong. Task 4.20's defects are about the SHELL being wrong, and each is answerable in ONE command, which is why they outrank any individual file's contents. The class is the same as the original `echo: command not found`: a shell builtin that cannot be missing. **When auditing a simulated surface, ask what the shell itself guarantees before auditing what any command prints.** |
+| 2026-10-11 | **Arithmetic is parsed, not evaluated, and the gate asserts it on the AST.** `$((…))` is handled by a hand-written recursive-descent parser over `+ - * / %` and parentheses. `eval` with a restricted character set and empty builtins would also be safe — but this surface never executes anything, and `eval` on attacker-supplied text is exactly the shape the safety posture exists to avoid. The gate asserts no `eval` CALL exists in the source and that `echo $((__import__('os')))` cannot reach the interpreter. **A safety property is asserted on structure, never on intent.** |
+| 2026-10-11 | **Timing is a fingerprinting channel, and a probe suite cannot cover it — a probe inspects a reply, and latency is not in the reply.** Measured rather than assumed: the static surface answers `find /` in **7.6 µs** (a whole-tree walk cannot be faster than its syscalls), and the adaptive engine's floor of 5.49 ms is plausible while its `disk_penalty_ms` of **0.083 ms** is not — `cat /usr/bin/bash` costs the same as `whoami`, because the engine's work is classification and classification does not care how much I/O the command implied. The metric is deliberately a **difference** (a constant transport cost cancels) and the floor is the transport-safe half (a transport can only make a reply slower). **The mitigation is deliberately not implemented**: jitter makes the surface slower without making it right, and modelling real I/O costs is a fidelity project of its own. The claim to publish is *the semantic channel is closed, the timing channel is open and measured* — a residual with a number is worth more than a fix that hides one. |
+| 2026-10-11 | **The fidelity work stops here, by an explicit rule rather than by exhaustion.** Two blind adversarial rounds produced 11 real defects, all of the same species (two parts of the fabricated host disagreeing) and none reachable by a single-command probe. A third round would find more, so the stop condition is stated: the surface is good enough for the experiment when the probe suite is clean, **two independent blind attackers produce no new critical/high findings**, and the leftovers are documented residuals. We are at (a) and one round of (b). Everything after that is the contribution — the inference layer, the LLM rendering behind it, and the joint Project 2/3 run — and not more surface. |
 | 2026-10-11 | **A gate must not break when the instrument improves — and a fraction is not a fix for a count.** Task 4.17 took the probe set from 22 to 27 and two older gates failed on `len(PROBES) == 18` and `control.detection_rate >= 0.75`, neither of which was about the thing it claimed to test. The first fix was to assert a *fraction* instead of a count; Task 4.18 grew the set to 29 and proved that wrong too, because a FIXED control responder predates most of the suite, so every probe added mechanically lowers its rate and tripped three checks (two gates and a unit test) with failures that said nothing about the system. All three now assert an **absolute count** of tells plus the specific probes the control was written to fail. **Rule: a rate is only meaningful when the denominator is fixed. Gate a count and the named items; report the rate, do not assert it.** |
 | 2026-10-11 | **`LISTED ⇒ ANSWERABLE`: anything the host names must answer *something*.** `ls /usr/bin` advertised `bash`, `which bash` resolved `/usr/bin/bash`, and `bash --version` answered "command not found" — three commands disagreeing about whether the shell the box is running exists. Enforced three ways: interpreters that actually run (`bash -c` goes through the same command table, which is how `bash -c "cat /etc/passwd \| nc …"` works), `_VERSION_BANNERS` for 24 tools, and `_unknown_binary()` as the honest last resort. `which` and `type` read the same table, so existence claims cannot disagree with each other. The gate iterates every entry of `ls /usr/bin` and requires a non-"not found" reply. |
 | 2026-10-11 | **A pipeline is a surface of its own, and the newline belongs at the boundary.** `ls /usr/bin \| wc -l` returned 0 while `ls /usr/bin` listed 91 entries: the listing was terminal-shaped (space-joined, no trailing newline), so the reader counted zero newlines. The fix is `_stream()`, applied between stages only — the final stage is left alone because the transport terminates the reply itself — plus a `piped` flag, because real tools behave differently to a pipe (`ls` switches to one-per-line). It also exposed a second-order contradiction the fix itself created: `cat F \| wc -l` and `wc -l F` then disagreed by one for any file without a trailing newline, so `_wc` counts with `splitlines()`. **Every fix to a consistency rule has to be re-checked against the rule.** |

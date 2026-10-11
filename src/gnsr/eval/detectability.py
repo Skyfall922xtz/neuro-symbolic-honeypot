@@ -378,6 +378,77 @@ def _system_binary_not_executable(response: str) -> bool:
     return "x" not in mode or owner != "root"
 
 
+# --- Task 4.20: the shell-semantics family ------------------------------------------------
+# These are not about a REPLY being wrong; they are about the SHELL being wrong. A shell that
+# does not expand `$HOME`, that runs `||` like `;`, or that writes a relative redirect nowhere
+# is not a shell — and each is answerable in one command, which is why they matter more than
+# any individual file's contents.
+def _variables_are_not_expanded(response: str) -> bool:
+    """`echo $HOME` printing the literal `$HOME` means nothing expanded it.
+
+    The second half is the cross-check: `pwd` answering a real path proves the responder has a
+    working `echo` and a working shell, so the literal `$` is not just missing coverage.
+    """
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    echoed, pwd = parts[0], parts[1].strip()
+    if not echoed.strip() or not pwd.startswith("/"):
+        return False
+    return "$HOME" in echoed or "$USER" in echoed
+
+
+def _or_is_not_conditional(response: str) -> bool:
+    """`true || echo X` must print NOTHING — the right side runs only if the left failed."""
+    if any(m in response.lower() for m in _NO_SUCH):
+        return False
+    return "IMPOSSIBLE-OR-SIDE" in response
+
+
+def _and_is_not_conditional(response: str) -> bool:
+    """`false && echo X` must print NOTHING — the right side runs only if the left succeeded."""
+    if any(m in response.lower() for m in _NO_SUCH):
+        return False
+    return "IMPOSSIBLE-AND-SIDE" in response
+
+
+def _relative_redirect_lost(response: str) -> bool:
+    """`cd /tmp; echo x > f; cat /tmp/f` must find the file.
+
+    Writing to the raw token instead of the resolved path stores a file named `f` that
+    `/tmp/f` cannot then read — a self-contradiction in two commands, and the shape an attacker
+    uses to check whether the filesystem is real.
+
+    The WRITE half must have succeeded before the read is evidence: a responder whose `cd`
+    answered "command not found" has no opinion about redirects, and flagging it would measure
+    command coverage rather than consistency.
+    """
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    write, read_back = parts[0], parts[1]
+    if any(marker in write.lower() for marker in _NO_SUCH):
+        return False
+    if not read_back.strip():
+        return True
+    if any(marker in read_back.lower() for marker in _NO_SUCH):
+        return True
+    return "probe-value" not in read_back
+
+
+def _exit_status_is_unavailable(response: str) -> bool:
+    """`echo $?` printing the literal `$?` means no command has a status.
+
+    Scripts branch on `$?`; so does anyone checking whether a command worked.
+    """
+    return "$?" in response
+
+
+def _input_redirect_is_unparsed(response: str) -> bool:
+    """`cat < file` reading the file is the point; treating `<` as an operand is not."""
+    return bool(re.search(r":\s*<\s*:", response)) or "<: No such file" in response
+
+
 # --- Task 4.16: the TRANSPORT surface ----------------------------------------
 # The banner and the prompt are emitted by the transport, not by the command layer, so no
 # probe that inspects a command REPLY can see them. The SSH banner used to name the project,
@@ -682,6 +753,61 @@ PROBES: tuple[Probe, ...] = (
             "`readlink /bin` prints `usr/bin`. Returning `/bin` — the link's own path — is "
             "something no symlink resolves to.",
         detects=_usrmerge_symlink_missing,
+    ),
+    # ------------------------------------------------------------------
+    # Task 4.20. Not about a reply being wrong — about the SHELL being wrong. A shell that
+    # does not expand variables, that runs `||` like `;`, or that writes a relative redirect
+    # nowhere is not a shell, and each is answerable in one command.
+    # ------------------------------------------------------------------
+    Probe(
+        name="variables_are_not_expanded",
+        command='echo "$HOME"; echo ---; pwd',
+        severity="critical",
+        why="`echo $HOME` printing the literal `$HOME` means nothing expanded it. The `pwd` "
+            "half proves the shell is otherwise working, so the literal `$` is not just "
+            "missing command coverage.",
+        detects=_variables_are_not_expanded,
+    ),
+    Probe(
+        name="or_is_not_conditional",
+        command="true || echo IMPOSSIBLE-OR-SIDE",
+        severity="high",
+        why="`||` runs its right side only if the left FAILED. `true` succeeds, so a real "
+            "shell prints nothing; printing the right side means `||` is being run as `;`.",
+        detects=_or_is_not_conditional,
+    ),
+    Probe(
+        name="and_is_not_conditional",
+        command="false && echo IMPOSSIBLE-AND-SIDE",
+        severity="high",
+        why="`&&` runs its right side only if the left SUCCEEDED. `false` fails, so a real "
+            "shell prints nothing.",
+        detects=_and_is_not_conditional,
+    ),
+    Probe(
+        name="relative_redirect_lost",
+        command="cd /tmp; echo probe-value > gnsr-rel.txt; echo ---; cat /tmp/gnsr-rel.txt",
+        severity="critical",
+        why="A redirect target is resolved against the working directory. Writing to the raw "
+            "token stores a file the resolved path cannot read — a self-contradiction in two "
+            "commands, and how an attacker checks whether the filesystem is real.",
+        detects=_relative_redirect_lost,
+    ),
+    Probe(
+        name="exit_status_is_unavailable",
+        command="true; echo $?; echo ---; false; echo $?",
+        severity="high",
+        why="`$?` is how every script and every careful operator branches. Printing the "
+            "literal `$?` means no command on the host has a status.",
+        detects=_exit_status_is_unavailable,
+    ),
+    Probe(
+        name="input_redirect_is_unparsed",
+        command="cat < /etc/passwd",
+        severity="medium",
+        why="`<` is an input redirect. Passing it through as an operand produces "
+            "`cat: <: No such file or directory`, which no shell emits.",
+        detects=_input_redirect_is_unparsed,
     ),
 )
 

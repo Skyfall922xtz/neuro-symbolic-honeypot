@@ -49,4 +49,10 @@ ls -l /usr/bin/sudo; echo ---; file /usr/bin/sudo
 which definitely-not-a-real-binary-xyz; echo ---; which ls
 ls -l /usr/bin/bash; echo ---; which bash
 readlink /bin; echo ---; ls /bin
+echo "$HOME"; echo ---; pwd
+true || echo IMPOSSIBLE-OR-SIDE
+false && echo IMPOSSIBLE-AND-SIDE
+cd /tmp; echo probe-value > gnsr-rel.txt; echo ---; cat /tmp/gnsr-rel.txt
+true; echo $?; echo ---; false; echo $?
+cat < /etc/passwd
 exit
