@@ -39,6 +39,17 @@ DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 DEFAULT_RENDER_MODEL = os.getenv(
     "OLLAMA_RENDER_MODEL", "richardyoung/qwen2.5-3b-instruct-abliterated:latest")
 
+# Generative mode is OFF by default, and the reason is measured, not cautious.
+# scripts/74_generative_audit.py: generative mode lifts advertised-binary coverage
+# from 56.1% to 77.6% at 28/34 verifiable accuracy with ZERO unsafe failures (no
+# leak, no fabricated prompt, no fabricated path, no frozen-surface contact). The
+# residual misses are replies a real host cannot produce — a usage error for a tool
+# that reads stdin (`sort`, `sed`, `xargs`) — and this project has refused to ship
+# such a reply since Task 4.13. So the scale path is implemented, measured, and
+# held behind an explicit opt-in until the accuracy gate passes.
+GENERATIVE_ENABLED = os.getenv("GNSR_GENERATIVE", "0").strip().lower() in {
+    "1", "true", "yes", "on"}
+
 # The whole call is inside the turn's latency budget. The canned reply is ~0.1 ms and the
 # renderer is ~400 ms warm; the budget is what stops a slow model from stalling an SSH
 # session rather than a rough target to hit.
@@ -109,12 +120,213 @@ def is_render_safe(command: str, canned_reply: str) -> bool:
     and are safe. Everything else stays canned byte-exact — the renderer is a fidelity
     ENHANCEMENT for the common case, never a rewrites-structure tool.
     """
-    if any(op in command for op in ("&&", "||", "|", ";", "`", "(", ")", "<", ">")):
+    if any(op in command for op in _SHELL_OPERATORS):
         return False
     stripped = canned_reply.strip("\n")
     if not stripped or "\n" in stripped:
         return False
     return len(stripped) <= _MAX_REPLY_CHARS
+
+
+# --------------------------------------------------------------------------
+# Generative mode (P1 chunk 2) — the scale path.
+#
+# Copy mode transcribes a reply the host already computed; it can only ever be as
+# wide as the canned surface. Measured (scripts/74_coverage_audit.py): the host
+# ADVERTISES 98 binaries in /usr/bin and answers 44 of them bare — the other 54
+# return SILENCE. That silence is the surface's coverage ceiling showing, and it
+# is the reason a bounded recipe surface "does not resemble a real Ubuntu".
+#
+# Generative mode asks the model to produce the reply instead of transcribing one,
+# which is how the surface scales WITHOUT growing recipes. It is gated far harder
+# than copy mode because the model now invents text:
+#
+#   1. bare invocation only — `cmd` with no arguments. An argument is
+#      attacker-controlled content the model would have to interpret, so the
+#      generative surface has NO injection channel by construction;
+#   2. the binary must be one the host ADVERTISES (`ls /usr/bin`). A tool the host
+#      does not list is genuinely absent, and "command not found" is the CORRECT
+#      reply — generating output for it would contradict `which` and the dpkg
+#      inventory, which is the LISTED => ANSWERABLE invariant in reverse;
+#   3. the frozen probe surface is excluded STRUCTURALLY: the guard reads the probe
+#      set out of gnsr.eval.detectability, so a frozen probe can never be generated
+#      over even by accident, and the set cannot drift from the gate that checks it;
+#   4. the reply must be one the host cannot already answer (a gap), so generative
+#      mode never overrides a deterministic reply.
+_SHELL_OPERATORS = ("&&", "||", "|", ";", "`", "(", ")", "<", ">")
+
+_GENERATE_SYSTEM = (
+    "You write the exact terminal output of command-line tools for a transcript log.\n"
+    "Host: Ubuntu 22.04.4 LTS, kernel 5.15.0-1031-azure, x86_64, user root, cwd /root.\n"
+    "The shell is NON-INTERACTIVE and stdin is EMPTY and closed.\n"
+    "Given a tool name with no arguments, write exactly what that tool prints on this "
+    "host in this state:\n"
+    "- if the tool requires an operand or arguments, write its real operand/usage error "
+    "as GNU coreutils prints it, including the \"Try 'tool --help'\" line;\n"
+    "- if the tool reads standard input and stdin is empty, write NOTHING at all;\n"
+    "- if the tool prints a version or a fixed line with no arguments, write that line.\n"
+    "Never write a shell prompt, never write a hostname, never add commentary, never "
+    "use markdown, never write a sentence about yourself, never write more than 4 lines.\n"
+    "Two classes of tool, and the difference is the whole job:\n"
+    "TOOLS THAT NEED AN OPERAND print an operand error. TOOLS THAT READ STDIN print "
+    "NOTHING when stdin is empty -- awk, sed, sort, cat, head, tail, tr, uniq, cut, "
+    "xargs, strings, md5sum, sha256sum, base64, gzip and tee all read stdin.\n"
+    "Examples:\n"
+    "tool: mkdir\n"
+    "output:\n"
+    "mkdir: missing operand\n"
+    "Try 'mkdir --help' for more information.\n"
+    "\n"
+    "tool: chmod\n"
+    "output:\n"
+    "chmod: missing operand\n"
+    "Try 'chmod --help' for more information.\n"
+    "\n"
+    "tool: awk\n"
+    "output:\n"
+    "\n"
+    "tool: sort\n"
+    "output:\n"
+    "\n"
+    "tool: basename\n"
+    "output:\n"
+    "basename: missing operand\n"
+    "Try 'basename --help' for more information."
+)
+
+# A generated reply that reproduces a shell PROMPT is rejected outright. The prompt is
+# transport-owned (`ssh_server.shell_prompt` renders `\\u@\\h:\\w\\$`, with `\\w`
+# showing the home directory as `~`). A model asked to write one produced
+# `root@web-01:/root#` — the literal-/root defect the frozen probe
+# `root_prompt_shows_home_literally` exists to catch — and a fabricated prompt is
+# redundant by construction. Measured in scripts/74, 4 of 12 generated replies
+# contained one. So the rule is: the command layer never emits a prompt.
+PROMPT_SHAPE = re.compile(
+    r"(?m)^[^\n]{0,80}?\S@\S+:[^\n]{0,80}?[#$](\s|$)"    # user@host:/path# ...
+    r"|\[[^\]\n]{0,60}@[^\]\n]{0,60}\]\s*[#$]"           # [root @ web-01 ~]$
+    r"|\([^)\n]{0,40}\)[^\n]{0,40}[#$](\s|$)"            # (root) 1234-5678:~ #
+)
+
+# A generated reply that names a tool the host does not have is a coherence break
+# of the same class the frozen surface spends its probes on (`which` fabricating a
+# path). Checked against the host's own advertised set by the caller.
+_USR_BIN_PATH = re.compile(r"/usr/bin/([A-Za-z0-9._+-]+)")
+# The GNU help-referral idiom: "Try 'tar --help' for more information." The quoted
+# token is a command the host must therefore own, so a referral to a tool the host
+# does not advertise is a fabricated path even though no `/usr/bin/` appears.
+_TRY_HELP = re.compile(r"[Tt]ry '([A-Za-z0-9._+-]+)")
+
+
+def frozen_probe_commands() -> frozenset[str]:
+    """The frozen probe command set, read from the evaluation module itself.
+
+    Imported lazily and defensively: if the evaluation package is unavailable the
+    guard degrades to an empty set rather than breaking the honeypot import path.
+    The set is cached — the probe suite is frozen, so it cannot change at runtime.
+    """
+    global _FROZEN_PROBES
+    if _FROZEN_PROBES is None:
+        try:
+            from gnsr.eval.detectability import PROBES
+        except Exception:                                     # noqa: BLE001
+            _FROZEN_PROBES = frozenset()
+        else:
+            _FROZEN_PROBES = frozenset(
+                p.command for p in PROBES if not p.command.startswith("<"))
+    return _FROZEN_PROBES
+
+
+_FROZEN_PROBES: frozenset[str] | None = None
+
+
+def is_generative_gap(command: str, canned_reply: str) -> bool:
+    """Does the host fail to answer this command at all?
+
+    The gap is SILENCE, not absence. ``bash: nmap: command not found`` is a
+    coherent answer for a tool the host does not ship, so it is NOT a gap; an
+    advertised binary that replies with nothing is one, because the host claimed
+    to own the tool and then had nothing to say about it.
+    """
+    if any(op in command for op in _SHELL_OPERATORS):
+        return False
+    if not command.strip() or len(command) > _MAX_COMMAND_CHARS:
+        return False
+    return not canned_reply.strip()
+
+
+def is_generative_safe(command: str, canned_reply: str, *,
+                       advertised: set[str] | None = None) -> bool:
+    """May the model GENERATE this reply instead of serving the canned silence?
+
+    Every condition is a coherence or safety property, checked before the model is
+    consulted. ``advertised`` is the host's own ``ls /usr/bin`` set and is REQUIRED:
+    with no set supplied the guard refuses rather than guessing, because a caller
+    that forgot it would otherwise let the model answer any bare command — including
+    tools the host does not have, which is the LISTED ⇒ ANSWERABLE invariant in
+    reverse. Failing closed is the same posture the Filter/Router takes everywhere
+    else.
+    """
+    if advertised is None:
+        return False
+    if not is_generative_gap(command, canned_reply):
+        return False
+    argv = command.strip().split()
+    # bare invocation only: no attacker-supplied argument reaches the prompt.
+    if len(argv) != 1:
+        return False
+    name = argv[0].rsplit("/", 1)[-1]
+    if name not in advertised:
+        return False
+    # The frozen surface is excluded structurally, not by the caller's discipline.
+    if command.strip() in frozen_probe_commands():
+        return False
+    return True
+
+
+def validate_generated(reply: str, *, tool: str,
+                       advertised: set[str] | None = None) -> str | None:
+    """Return a generated reply if it is coherent shell output, else None.
+
+    Stricter than :func:`validate_reply` because nothing was transcribed: the model
+    chose every character. On top of the copy-mode checks (identity leak, markdown
+    fence, conversational refusal, length) a generated reply must also
+
+    * actually answer — a reply containing ``command not found`` means the model
+      declined to generate, so the host would trade silence for a self-inflicted
+      "tool missing" line;
+    * stay within the host's inventory — naming a binary or a ``Try '…'`` target
+      the host does not advertise is a fabricated path, the defect
+      ``which_fabricates_paths`` was written for. ``tool`` itself is always allowed,
+      because the reply legitimately names the command that produced it.
+    """
+    if not reply or not reply.strip():
+        return None
+    text = reply.strip("\n")
+    if len(text) > _MAX_REPLY_CHARS:
+        return None
+    lines = text.splitlines()
+    if len(lines) > 6:
+        return None
+    prose = "\n".join(ln for ln in lines if not _ACCOUNT_LINE.match(ln))
+    if _LEAK.search(prose):
+        return None
+    if "```" in text or "<|" in text:
+        return None
+    if re.search(r"\b(i cannot|i can't|i'm sorry|i apologize|as an ai)\b", text, re.I):
+        return None
+    if "command not found" in text.lower():
+        return None
+    if PROMPT_SHAPE.search(text):
+        return None
+    if advertised:
+        allowed = set(advertised) | {tool}
+        for path in _USR_BIN_PATH.findall(text):
+            if path not in allowed:
+                return None
+        for helper in _TRY_HELP.findall(text):
+            if helper not in allowed:
+                return None
+    return text
 
 
 def validate_reply(reply: str) -> str | None:
@@ -213,6 +425,63 @@ class Renderer:
         self.router = filter_router or FilterRouter()
         self.last_raw: str | None = None
         self.last_latency_ms: float | None = None
+
+    def build_generative_prompt(self, command: str, facts: dict) -> str:
+        """Build the user message for a GENERATED reply.
+
+        The host's identity and session state are supplied as context, not as a
+        reply to copy. The command is sanitised DATA and is bare — no attacker
+        argument exists to interpret, which is what makes this call safe to make.
+        """
+        lines = [f"tool: {sanitize_command(command)}"]
+        for key in ("hostname", "distro", "kernel", "user", "cwd", "session"):
+            if facts.get(key) is not None:
+                lines.append(f"{key} = {facts[key]}")
+        lines.append("output:")
+        return "\n".join(lines)
+
+    def render_generative(self, command: str, facts: dict,
+                          session_id: str = "default",
+                          *, advertised: set[str] | None = None) -> str | None:
+        """Generate a reply for a command the canned surface cannot answer.
+
+        Same failure discipline as :meth:`render`: every failure mode — endpoint
+        down, budget blown, rate limited, output incoherent — returns None and the
+        caller serves the canned reply, so the attacker never sees an error and the
+        session never stalls. The difference from copy mode is only WHERE the text
+        comes from: transcribed vs composed.
+        """
+        if not self.router.allow(session_id):
+            return None
+        tool = command.strip().split()[0].rsplit("/", 1)[-1]
+        payload = {
+            "model": self.model,
+            "stream": False,
+            # keep_alive frees the GPU shortly after a render so OpenViking (which
+            # shares this Ollama/VRAM) is not starved between attacker turns.
+            "keep_alive": "5m",
+            "messages": [
+                {"role": "system", "content": _GENERATE_SYSTEM},
+                {"role": "user", "content": self.build_generative_prompt(command, facts)},
+            ],
+            # Same DoS posture as copy mode: a bounded call, a bounded output, and a
+            # stop sequence so a chatty model cannot invent the next transcript line.
+            "options": {"num_predict": 256, "temperature": 0.0,
+                        "stop": ["\ntool:", "\nHost:"]},
+        }
+        try:
+            data = self.router.call(f"{self.base_url}/api/chat", payload,
+                                    timeout_s=self.router.budget_ms / 1000 + 1.0)
+        except (RendererUnavailable, BudgetExceeded):
+            return None
+        try:
+            content = data["message"]["content"]
+        except (KeyError, TypeError):
+            return None
+        self.last_raw = content
+        stripped = re.sub(r"^\s*(output|answer)\s*:\s*", "", content, count=1,
+                          flags=re.I)
+        return validate_generated(stripped, tool=tool, advertised=advertised)
 
     def is_available(self) -> bool:
         try:

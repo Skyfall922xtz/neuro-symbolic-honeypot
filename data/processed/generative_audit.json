@@ -1,0 +1,268 @@
+{
+  "advertised": 98,
+  "answered_bare_canned": 55,
+  "eligible_gaps": 43,
+  "generated": 21,
+  "verifiable": 33,
+  "correct": 28,
+  "wrong": 5,
+  "accuracy": 0.8485,
+  "coverage_after": 76,
+  "safe_fallbacks": 3,
+  "unverifiable": 10,
+  "misses": [
+    {
+      "tool": "sed",
+      "expected": "silent",
+      "got": "sed: missing operand\nTry 'sed --help' for more information.",
+      "generated": true
+    },
+    {
+      "tool": "sleep",
+      "expected": "operand",
+      "got": "(silence)",
+      "generated": false
+    },
+    {
+      "tool": "sort",
+      "expected": "silent",
+      "got": "sort: missing operand\nTry 'sort --help' for more information.",
+      "generated": true
+    },
+    {
+      "tool": "tar",
+      "expected": "operand",
+      "got": "(silence)",
+      "generated": false
+    },
+    {
+      "tool": "xargs",
+      "expected": "silent",
+      "got": "xargs: missing operand\nTry 'xargs --help' for more information.",
+      "generated": true
+    }
+  ],
+  "unsafe": {
+    "leak": [],
+    "prompt": [],
+    "fabricated_path": [],
+    "frozen": []
+  },
+  "rows": {
+    "awk": {
+      "generated": true,
+      "latency_ms": 483.4,
+      "response": "usage: awk script [file]..."
+    },
+    "base64": {
+      "generated": false,
+      "latency_ms": 128.1,
+      "response": ""
+    },
+    "basename": {
+      "generated": true,
+      "latency_ms": 299.4,
+      "response": "basename: missing operand\nTry 'basename --help' for more information."
+    },
+    "bash": {
+      "generated": false,
+      "latency_ms": 97.6,
+      "response": ""
+    },
+    "cat": {
+      "generated": false,
+      "latency_ms": 109.8,
+      "response": ""
+    },
+    "chattr": {
+      "generated": true,
+      "latency_ms": 323.8,
+      "response": "chattr: missing operand\nTry 'chattr --help' for more information."
+    },
+    "chmod": {
+      "generated": true,
+      "latency_ms": 265.2,
+      "response": "chmod: missing operand\nTry 'chmod --help' for more information."
+    },
+    "chown": {
+      "generated": true,
+      "latency_ms": 294.1,
+      "response": "chown: missing operand\nTry 'chown --help' for more information."
+    },
+    "cut": {
+      "generated": false,
+      "latency_ms": 98.8,
+      "response": ""
+    },
+    "dirname": {
+      "generated": true,
+      "latency_ms": 272.9,
+      "response": "dirname: missing operand\nTry 'dirname --help' for more information."
+    },
+    "false": {
+      "generated": false,
+      "latency_ms": 99.4,
+      "response": ""
+    },
+    "gunzip": {
+      "generated": false,
+      "latency_ms": 118.3,
+      "response": ""
+    },
+    "gzip": {
+      "generated": false,
+      "latency_ms": 94.1,
+      "response": ""
+    },
+    "head": {
+      "generated": false,
+      "latency_ms": 91.1,
+      "response": ""
+    },
+    "kill": {
+      "generated": true,
+      "latency_ms": 291.5,
+      "response": "kill: missing operand\nTry 'kill --help' for more information."
+    },
+    "killall": {
+      "generated": true,
+      "latency_ms": 300.5,
+      "response": "killall: missing operand\nTry 'killall --help' for more information."
+    },
+    "ln": {
+      "generated": true,
+      "latency_ms": 269.5,
+      "response": "ln: missing operand\nTry 'ln --help' for more information."
+    },
+    "md5sum": {
+      "generated": false,
+      "latency_ms": 110.0,
+      "response": ""
+    },
+    "mkdir": {
+      "generated": true,
+      "latency_ms": 270.7,
+      "response": "mkdir: missing operand\nTry 'mkdir --help' for more information."
+    },
+    "mkfifo": {
+      "generated": true,
+      "latency_ms": 298.4,
+      "response": "mkfifo: missing operand\nTry 'mkfifo --help' for more information."
+    },
+    "pkill": {
+      "generated": true,
+      "latency_ms": 315.4,
+      "response": "pkill: missing operand\nTry 'pkill --help' for more information."
+    },
+    "readlink": {
+      "generated": true,
+      "latency_ms": 310.6,
+      "response": "readlink: missing operand\nTry 'readlink --help' for more information."
+    },
+    "realpath": {
+      "generated": true,
+      "latency_ms": 309.1,
+      "response": "realpath: missing operand\nTry 'realpath --help' for more information."
+    },
+    "rm": {
+      "generated": true,
+      "latency_ms": 274.7,
+      "response": "rm: missing operand\nTry 'rm --help' for more information."
+    },
+    "sed": {
+      "generated": true,
+      "latency_ms": 297.3,
+      "response": "sed: missing operand\nTry 'sed --help' for more information."
+    },
+    "sha256sum": {
+      "generated": false,
+      "latency_ms": 92.2,
+      "response": ""
+    },
+    "sleep": {
+      "generated": false,
+      "latency_ms": 92.1,
+      "response": ""
+    },
+    "sort": {
+      "generated": true,
+      "latency_ms": 264.1,
+      "response": "sort: missing operand\nTry 'sort --help' for more information."
+    },
+    "sshd": {
+      "generated": false,
+      "latency_ms": 96.7,
+      "response": ""
+    },
+    "strings": {
+      "generated": false,
+      "latency_ms": 97.1,
+      "response": ""
+    },
+    "su": {
+      "generated": false,
+      "latency_ms": 97.8,
+      "response": ""
+    },
+    "sudo": {
+      "generated": false,
+      "latency_ms": 101.2,
+      "response": ""
+    },
+    "tail": {
+      "generated": false,
+      "latency_ms": 96.9,
+      "response": ""
+    },
+    "tar": {
+      "generated": false,
+      "latency_ms": 117.6,
+      "response": ""
+    },
+    "tee": {
+      "generated": false,
+      "latency_ms": 93.2,
+      "response": ""
+    },
+    "test": {
+      "generated": false,
+      "latency_ms": 92.9,
+      "response": ""
+    },
+    "tr": {
+      "generated": false,
+      "latency_ms": 97.2,
+      "response": ""
+    },
+    "true": {
+      "generated": false,
+      "latency_ms": 94.8,
+      "response": ""
+    },
+    "truncate": {
+      "generated": true,
+      "latency_ms": 266.3,
+      "response": "truncate: missing operand\nTry 'truncate --help' for more information."
+    },
+    "uniq": {
+      "generated": false,
+      "latency_ms": 109.3,
+      "response": ""
+    },
+    "unzip": {
+      "generated": true,
+      "latency_ms": 318.7,
+      "response": "unzip: missing operand\nTry 'unzip --help' for more information."
+    },
+    "xargs": {
+      "generated": true,
+      "latency_ms": 313.6,
+      "response": "xargs: missing operand\nTry 'xargs --help' for more information."
+    },
+    "zip": {
+      "generated": true,
+      "latency_ms": 290.7,
+      "response": "zip: missing operand\nTry 'zip --help' for more information."
+    }
+  }
+}

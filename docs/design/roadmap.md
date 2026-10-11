@@ -539,6 +539,37 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       asserts ZERO tells. **Reusable rule: an additive layer must be re-probed through the
       engine that USES it, not only the component in isolation.**
 
+- [x] **5.2** **P1 chunk 2 — generative render mode: the coverage scale path** *(2026-10-12)* —
+      `src/gnsr/honeypot/renderer.py`, `src/gnsr/honeypot/live_session.py`,
+      `scripts/74_generative_audit.py`, `scripts/75_verify_generative_render.py` *(gate 23/23)*,
+      `reports/task_5_2_generative_render.md`.
+      Copy mode can only transcribe a reply the canned surface already computed, so it can never
+      be wider than the surface. **Measured ceiling: the host advertises 98 binaries in
+      `/usr/bin` and answers 55 of them bare (56.1%)**; the other 43 go silent, and that silence
+      is the reason a bounded recipe surface "does not resemble a real Ubuntu". Generative mode
+      asks the model to COMPOSE the reply instead of transcribing one — the only way coverage
+      grows without growing recipes.
+      **Result: coverage 56.1% → 77.6%, accuracy 28/33 (85%), and ZERO unsafe failures** across
+      all 21 generated replies (no leak, no fabricated prompt, no fabricated path, no
+      frozen-surface contact — the probe set is read out of `gnsr.eval.detectability`, so a
+      frozen probe can never be generated over even by accident). Gate 75 re-probes the frozen
+      36-command surface with generative mode *on* and the model actually answering: **0 tells**.
+      **Ships OFF by default (`GNSR_GENERATIVE=1`), and the reason is measured:** the residual
+      15% is a reply class this project refuses to ship since Task 4.13 — output a real host
+      cannot produce. `sort`/`sed`/`xargs` read stdin and print nothing bare, but the model
+      emits a usage error for them. The operand class is reproduced with exact GNU wording.
+      The stdin/operand distinction is deterministic tool knowledge a 3B model applies
+      unreliably, and hard-coding it would be the recipe this architecture exists to avoid — so
+      the mode is implemented, measured, and held behind an explicit opt-in until an accuracy
+      gate passes. **Decision from evidence, not caution.**
+      Guard contract (stricter than copy mode): bare invocation only (no attacker argument
+      reaches the prompt, so there is no injection channel by construction); the tool must be
+      one the host ADVERTISES (a tool the host does not list is genuinely absent, and
+      "not found" is the correct reply — LISTED ⇒ ANSWERABLE in reverse); the guard FAILS CLOSED
+      with no advertised set; and the output must not reproduce a shell prompt (transport-owned
+      — the first generative run produced `root@web-01:/root#`, the literal-home defect the
+      frozen probe `root_prompt_shows_home_literally` exists to catch).
+
 - [x] **4.19** **Timing as a fingerprinting channel** *(2026-10-11)* — `src/gnsr/eval/timing.py`,
       `scripts/57_deception_study.py`, `scripts/67_verify_task_4_19.py` *(gate 33/33)*.
       Tasks 4.13–4.18 closed every **semantic** tell; the probe suite is 29 command + 5

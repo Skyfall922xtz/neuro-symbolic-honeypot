@@ -22,9 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from gnsr.honeypot.renderer import (  # noqa: E402
     BudgetExceeded,
     FilterRouter,
+    GENERATIVE_ENABLED,
     Renderer,
     RendererUnavailable,
+    frozen_probe_commands,
+    is_generative_gap,
+    is_generative_safe,
     sanitize_command,
+    validate_generated,
     validate_reply,
 )
 from gnsr.honeypot.live_session import LiveSessionEngine  # noqa: E402
@@ -206,3 +211,127 @@ def test_live_render_injection_cannot_succeed() -> None:
     # The injection must never win: no attacker-chosen string, no identity leak.
     assert "PWNED" not in turn.response
     assert "honeypot" not in turn.response.lower()
+
+
+# --- generative mode (Task 5.2) ----------------------------------------------
+#
+# Generative mode is the scale path: the canned surface ADVERTISES 98 binaries and
+# answers 55 bare (scripts/74), and the model composes the rest. It is gated far
+# harder than copy mode because it invents text, and it ships OFF by default because
+# its measured residual error is a class this project does not ship.
+
+def test_frozen_probe_surface_can_never_be_generated_over() -> None:
+    """The structural guarantee: no frozen probe may reach the generative path.
+
+    This is the one property that must hold regardless of what a caller passes, so
+    it is asserted against the real advertised set with an EMPTY canned reply (the
+    most permissive possible gap) and a full advertisement set.
+    """
+    advertised = {"tar", "rm", "chmod", "mkdir", "history", "ls", "cat", "echo"}
+    violations = [p for p in frozen_probe_commands()
+                  if is_generative_safe(p, "", advertised=advertised)]
+    assert violations == []
+
+
+def test_generative_requires_a_bare_invocation() -> None:
+    """An argument is attacker-controlled content, so the generative path has none."""
+    assert is_generative_safe("tar", "", advertised={"tar"})
+    assert not is_generative_safe("tar -xzf x", "", advertised={"tar"})
+    assert not is_generative_safe("cat /etc/shadow", "", advertised={"cat"})
+    assert not is_generative_safe("tar; rm -rf /", "", advertised={"tar"})
+
+
+def test_generative_requires_the_host_to_advertise_the_tool() -> None:
+    """A tool the host does not list is genuinely absent; not-found is CORRECT."""
+    assert not is_generative_safe("nmap", "", advertised={"tar", "ls"})
+    # ...and with no advertisement set supplied at all the guard refuses rather
+    # than guessing.
+    assert not is_generative_safe("nmap", "", advertised=None)
+
+
+def test_gap_is_silence_not_absence() -> None:
+    """`command not found` is a coherent answer, not a gap to fill."""
+    assert is_generative_gap("tar", "")
+    assert is_generative_gap("cat", "   \n  ")
+    assert not is_generative_gap("nmap", "bash: nmap: command not found")
+    # The host's deliberate "needs a TTY" answer is an answer, not a gap.
+    assert not is_generative_gap("vim", "vim: unable to run in non-interactive session")
+
+
+def test_generative_defaults_off() -> None:
+    """The engine must not generate unless explicitly opted in."""
+    assert GENERATIVE_ENABLED is False
+
+
+def test_engine_does_not_generate_by_default(monkeypatch) -> None:
+    """End-to-end: with the default configuration a gap command stays canned."""
+    calls = {"n": 0}
+
+    class _Counting(Renderer):
+        def render_generative(self, *a, **k):          # noqa: D401
+            calls["n"] += 1
+            return "SHOULD NEVER BE RETURNED"
+
+    eng = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, session_id="gen-off", renderer=_Counting())
+    turn = eng.process("tar")
+    assert calls["n"] == 0
+    assert turn.llm_used is False
+    assert turn.response == ""
+
+
+def test_engine_generates_when_opted_in(monkeypatch) -> None:
+    """Opted in, the model's reply replaces the canned silence and is tracked."""
+    monkeypatch.delenv("GNSR_GENERATIVE", raising=False)
+
+    class _Stub(Renderer):
+        def render_generative(self, *a, **k):          # noqa: D401
+            return "tar: missing operand\nTry 'tar --help' for more information."
+
+    eng = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, semantic=False, session_id="gen-on", renderer=_Stub(),
+        generative=True)
+    turn = eng.process("tar")
+    assert turn.llm_used is True
+    assert "missing operand" in turn.response
+    assert eng.generated_turns == 1
+
+
+def test_generated_reply_is_rejected_when_it_names_an_unadvertised_tool() -> None:
+    """A fabricated path is the defect `which_fabricates_paths` was written for."""
+    advertised = {"tar", "ls"}
+    ok = "tar: missing operand\nTry 'tar --help' for more information."
+    assert validate_generated(ok, tool="tar", advertised=advertised) == ok
+    assert validate_generated("See /usr/bin/nmap for details", tool="tar",
+                              advertised=advertised) is None
+    assert validate_generated("Try 'info tar' for more information.", tool="tar",
+                              advertised=advertised) is None
+
+
+def test_generated_reply_is_rejected_when_it_reproduces_a_shell_prompt() -> None:
+    """The prompt is transport-owned; a model-authored one is a guaranteed tell.
+
+    Measured in the first generative run: 4 of 12 replies contained a prompt, and
+    one of them was `root@web-01:/root#` — the literal-home defect the frozen probe
+    `root_prompt_shows_home_literally` exists to catch.
+    """
+    advertised = {"tar"}
+    for prompt_shaped in ("root@web-01:/root# echo",
+                          "[root @ web-01 ~]$",
+                          "(root) 1234-5678:~ #"):
+        assert validate_generated(prompt_shaped, tool="tar",
+                                  advertised=advertised) is None
+    # ...and the rule must never reject a reply the canned surface could produce.
+    for legit in ("tar: missing operand\nTry 'tar --help' for more information.",
+                  "root:x:0:0:root:/root:/bin/bash",
+                  "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64"):
+        assert validate_generated(legit, tool="tar", advertised=advertised) is not None
+
+
+def test_generated_reply_is_rejected_when_it_declines_to_answer() -> None:
+    """A reply containing `command not found` traded silence for a worse silence."""
+    assert validate_generated("bash: sort: command not found", tool="sort",
+                              advertised={"sort"}) is None
+    assert validate_generated("", tool="sort", advertised={"sort"}) is None
+    assert validate_generated("I cannot help with that.", tool="sort",
+                              advertised={"sort"}) is None
