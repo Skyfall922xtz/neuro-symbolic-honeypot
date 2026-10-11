@@ -194,7 +194,9 @@ def main() -> int:
     add(static is not None and adaptive is not None, "static and adaptive reports present")
     if static and adaptive:
         for r in (static, adaptive):
-            total = sum(SEVERITY_WEIGHT[p.severity] for p in PROBES)
+            # The denominator comes from the REPORT, not from the module: Task 4.16 added a
+            # second probe family and a hardcoded total would silently mis-scale resistance.
+            total = r["weight_total"]
             expected = 1.0 - sum(SEVERITY_WEIGHT[t["severity"]] for t in r["fired"]) / total
             add(abs(r["fingerprinting_resistance"] - expected) < 1e-6,
                 f"resistance is 1 - weighted confidence ({r['responder'][:24]})",

@@ -40,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allow-private-bind", action="store_true",
                         help="explicitly allow a private/link-local IPv4 bind")
     parser.add_argument("--max-turns", type=int, default=40)
+    parser.add_argument("--operator-telemetry", action="store_true",
+                        help="ALSO write the defender's [intent]/[defender] reasoning to the "
+                             "CLIENT's terminal. Off by default: an attacker who can read the "
+                             "inference has nothing left to be deceived about. The dashboard "
+                             "receives the same data either way.")
     parser.add_argument("--verbose", action="store_true")
     return parser
 
@@ -54,9 +59,12 @@ async def serve(args: argparse.Namespace) -> None:
         allow_private_bind=args.allow_private_bind,
         processed_dir=PROCESSED_DIR,
         max_turns=args.max_turns,
+        operator_telemetry=args.operator_telemetry,
     )
     print(f"Synthetic SSH honeypot listening on {runtime.bind_host}:{runtime.port}")
     print("No host commands run. Only configured public-key client authentication is accepted.")
+    if args.operator_telemetry:
+        print("WARNING: --operator-telemetry is ON. The client can read the inference.")
     print("Press Ctrl+C to stop.")
     try:
         await asyncio.Future()

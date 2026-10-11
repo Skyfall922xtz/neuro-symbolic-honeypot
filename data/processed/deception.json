@@ -1,11 +1,13 @@
 {
-  "generated_at": "2026-10-10T22:55:48+00:00",
+  "generated_at": "2026-10-11T09:58:27+00:00",
   "probe_count": 18,
   "detectability": {
     "responders": [
       {
         "responder": "VirtualHost (static, no inference)",
-        "probes": 18,
+        "probes": 22,
+        "preamble_probes": 4,
+        "weight_total": 55.0,
         "tells": 0,
         "detection_rate": 0.0,
         "detection_confidence": 0.0,
@@ -21,7 +23,9 @@
       },
       {
         "responder": "live engine (adaptive, granular+KG)",
-        "probes": 18,
+        "probes": 22,
+        "preamble_probes": 4,
+        "weight_total": 55.0,
         "tells": 0,
         "detection_rate": 0.0,
         "detection_confidence": 0.0,
@@ -223,8 +227,8 @@
   },
   "cost_asymmetry": {
     "samples": 18,
-    "defender_per_command_ms": 4.9964,
-    "defender_total_ms": 89.935,
+    "defender_per_command_ms": 5.107,
+    "defender_total_ms": 91.926,
     "attacker_cost_model": "absent",
     "advantage_ratio": null
   }

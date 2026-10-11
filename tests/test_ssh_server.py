@@ -19,6 +19,8 @@ from gnsr.honeypot.ssh_server import (  # noqa: E402
     _interactive_process,
     _read_bounded_line,
     normalize_allowlist,
+    session_banner,
+    shell_prompt,
     start_server_async,
     validate_bind,
 )
@@ -217,8 +219,15 @@ class FakeProcess:
         self.exit_status = status
 
 
-@pytest.mark.parametrize("bad_request", [{"command": "whoami"}, {"subsystem": "sftp"}, {"term_type": None}])
-def test_interactive_handler_rejects_exec_subsystem_and_non_pty(bad_request) -> None:
+@pytest.mark.parametrize("bad_request", [{"subsystem": "sftp"}, {"term_type": None}])
+def test_interactive_handler_rejects_subsystems_and_a_missing_pty(bad_request) -> None:
+    """Only two requests are genuinely refused, and neither refusal names the simulation.
+
+    Task 4.16: an EXEC request (`ssh host 'whoami'`) used to be refused here, with a message
+    that mentioned a simulation — simultaneously a tell and an invitation to keep probing. It
+    is now served (see the exec tests below). A subsystem request and a channel with no PTY
+    are the only real refusals, and both answer the way sshd does.
+    """
     process = FakeProcess("whoami\n", **bad_request)
     factory_calls = []
     asyncio.run(
@@ -231,7 +240,73 @@ def test_interactive_handler_rejects_exec_subsystem_and_non_pty(bad_request) -> 
     )
     assert process.exit_status == 1
     assert process.stderr.writes
+    assert "simulated" not in "".join(process.stderr.writes).lower()
     assert not factory_calls
+
+
+def test_exec_request_is_served_not_refused() -> None:
+    """`ssh host 'whoami'` must RUN. Refusing it was a tell and an invitation to probe."""
+    process = FakeProcess("", command="whoami")
+    engine = FakeEngine()
+    hub = EventHub()
+    asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5,
+                                     event_hub=hub))
+    output = "".join(process.stdout.writes)
+    assert engine.commands == ["whoami"]
+    assert "root" in output
+    assert process.exit_status == 0
+    # An exec request gets no banner and no prompt — that is what a real sshd does.
+    assert "Welcome to Ubuntu" not in output
+    assert "root@web-01" not in output
+    assert "[defender]" not in output
+    assert [event.type for event in hub.history] == [
+        "session_started", "command_observed", "session_ended"]
+
+
+def test_the_prompt_matches_bash() -> None:
+    """`\\u@\\h:\\w\\$` — `#` for root, and `~` for $HOME. Both were wrong before Task 4.16."""
+    assert shell_prompt("root", "web-01", "/root") == "root@web-01:~# "
+    assert shell_prompt("root", "web-01", "/etc") == "root@web-01:/etc# "
+    assert shell_prompt("deploy", "web-01", "/home/deploy") == "deploy@web-01:~$ "
+    assert shell_prompt("deploy", "web-01", "/home/deploy/app") == "deploy@web-01:~/app$ "
+
+
+def test_the_session_banner_is_a_real_ubuntu_motd() -> None:
+    """The old banner named the project, said 'simulated', and admitted no command runs."""
+    banner = session_banner(SimpleNamespace(hostname="web-01"))
+    assert banner.startswith("Welcome to Ubuntu 22.04.4 LTS")
+    assert "GN-SR" not in banner
+    assert "simulated" not in banner.lower()
+    assert "No command runs on the host" not in banner
+
+
+def test_defender_telemetry_is_not_written_to_the_client_by_default() -> None:
+    """The attacker must never see the inference. This default is the point, not a detail."""
+    process = FakeProcess("whoami\r\n", term_type="xterm")
+    asyncio.run(_interactive_process(process, FakeEngine, asyncio.Semaphore(1), 5))
+    output = "".join(process.stdout.writes)
+    assert "[defender]" not in output
+    assert "[intent]" not in output
+    assert "root" in output          # the fake shell still answers
+
+
+def test_operator_telemetry_is_opt_in_and_terminated() -> None:
+    """When explicitly enabled the lines must be SEPARATE, never merged into the response.
+
+    An unterminated `[intent]` line is the leak Task 4.11 had to fix in the Cowrie backend,
+    where it produced a false 100% adaptation rate.
+    """
+    process = FakeProcess("whoami\r\n", term_type="xterm")
+    asyncio.run(_interactive_process(process, FakeEngine, asyncio.Semaphore(1), 5,
+                                     operator_telemetry=True))
+    output = "".join(process.stdout.writes)
+    assert "[defender] action=observe" in output
+    assert "[intent] tactic=" in output
+    response_lines = [ln for ln in output.splitlines() if ln.strip() == "root"]
+    assert response_lines, "the fake response must be its own line"
+    for line in output.splitlines():
+        if line.strip() == "root":
+            assert "[intent]" not in line and "[defender]" not in line
 
 
 def test_interactive_handler_publishes_real_time_dashboard_events() -> None:
@@ -246,7 +321,9 @@ def test_interactive_handler_publishes_real_time_dashboard_events() -> None:
     assert hub.history[1].data["command"] == "whoami"
     assert hub.history[1].data["response"] == "root"
     assert "root" in output
-    assert "[defender] action=observe" in output
+    # The operator gets the reasoning through the HUB; the client must not get it at all.
+    assert hub.history[1].data["action"] == "observe"
+    assert "[defender]" not in output
     assert process.exit_status == 0
 
 
@@ -315,7 +392,7 @@ def test_real_server_accepts_a_shell_session_end_to_end(tmp_path: Path) -> None:
                 collected = ""
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + 20
-                while loop.time() < deadline and "[defender]" not in collected:
+                while loop.time() < deadline and collected.count("root@web-01") < 2:
                     try:
                         chunk = await asyncio.wait_for(process.stdout.read(4096), timeout=1.0)
                     except asyncio.TimeoutError:
@@ -329,8 +406,13 @@ def test_real_server_accepts_a_shell_session_end_to_end(tmp_path: Path) -> None:
             await runtime.close()
 
     output = asyncio.run(scenario())
-    assert "GN-SR isolated simulated honeypot" in output
-    assert "[defender] action=" in output
+    assert "Welcome to Ubuntu 22.04.4 LTS" in output
+    assert "GN-SR" not in output
+    assert "simulated" not in output.lower()
+    assert "root@web-01:~# " in output
+    # Nothing about the defender's reasoning may reach the client by default.
+    assert "[defender]" not in output
+    assert "[intent]" not in output
 
 
 def test_real_server_rejects_unauthorized_key_and_wrong_username(tmp_path: Path) -> None:

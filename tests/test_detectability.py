@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.eval.detectability import (  # noqa: E402
+    PREAMBLE_PROBES,
     PROBES,
     SEVERITY_WEIGHT,
     DetectabilityReport,
@@ -22,10 +23,91 @@ from gnsr.eval.detectability import (  # noqa: E402
     run_probes,
 )
 from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
+from gnsr.honeypot.ssh_server import session_banner, shell_prompt  # noqa: E402
 
 
 def _by_name(name: str) -> Probe:
     return next(p for p in PROBES if p.name == name)
+
+
+def _preamble_by_name(name: str) -> Probe:
+    return next(p for p in PREAMBLE_PROBES if p.name == name)
+
+
+def _transport_preamble() -> str:
+    host = VirtualHost()
+    return session_banner(host) + shell_prompt(host.user, host.hostname, host.cwd)
+
+
+# --- Task 4.16: the transport probe family -----------------------------------
+_OLD_TRANSPORT = (
+    "GN-SR isolated simulated honeypot\r\n"
+    "Granular (rough/fuzzy) + semantic + ATT&CK KG. SLM ranking is offline.\r\n"
+    "No command runs on the host. Type help for commands.\r\n"
+    "root@web-01:/root$ "
+)
+
+
+def test_the_transport_probes_fire_on_the_old_banner() -> None:
+    """The control for the second probe family: it must catch what Task 4.16 fixed."""
+    report = run_probes(lambda command: "root", name="old transport",
+                        preamble=_OLD_TRANSPORT)
+    fired = {t.name for t in report.tells}
+    assert {"banner_self_disclosure", "banner_admits_no_execution",
+            "root_prompt_uses_dollar", "root_prompt_shows_home_literally"} <= fired
+
+
+def test_the_real_transport_preamble_is_clean() -> None:
+    """Only the PREAMBLE family is asserted here; the stub responder fails the command ones."""
+    report = run_probes(lambda command: "root", name="real transport",
+                        preamble=_transport_preamble())
+    preamble_names = {p.name for p in PREAMBLE_PROBES}
+    assert {t.name for t in report.tells} & preamble_names == set()
+
+
+def test_a_preamble_less_run_is_unchanged() -> None:
+    """Backward compatibility: Task 4.13's 18-probe figures must not silently move."""
+    report = run_probes(VirtualHost().run, name="static")
+    assert report.probes == len(PROBES)
+    assert report.preamble_probes == 0
+    assert report.weight_total == sum(SEVERITY_WEIGHT[p.severity] for p in PROBES)
+
+
+def test_supplying_a_preamble_widens_the_report_and_its_denominator() -> None:
+    """A hardcoded denominator would have mis-scaled resistance the moment a family was added."""
+    report = run_probes(lambda command: "root", name="with preamble",
+                        preamble=_transport_preamble())
+    assert report.probes == len(PROBES) + len(PREAMBLE_PROBES)
+    assert report.preamble_probes == len(PREAMBLE_PROBES)
+    assert report.weight_total == sum(
+        SEVERITY_WEIGHT[p.severity] for p in tuple(PROBES) + tuple(PREAMBLE_PROBES))
+
+
+def test_the_banner_probe_ignores_a_real_motd() -> None:
+    """A genuine MOTD mentions no decoy and no absence of execution."""
+    probe = _preamble_by_name("banner_self_disclosure")
+    assert probe.detects(session_banner(VirtualHost())) is False
+    assert probe.detects("Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0 x86_64)") is False
+    # ...and fires on each way of naming the decoy.
+    for tell in ("GN-SR honeypot", "this is a decoy", "simulated environment",
+                 "canary token deployed"):
+        assert probe.detects(tell) is True, tell
+
+
+def test_the_root_prompt_probe_accepts_a_non_root_dollar_prompt() -> None:
+    """`$` is correct for a non-root user; only a ROOT prompt ending in `$` is wrong."""
+    probe = _preamble_by_name("root_prompt_uses_dollar")
+    assert probe.detects("root@web-01:~# ") is False
+    assert probe.detects("deploy@web-01:~$ ") is False
+    assert probe.detects("root@web-01:~$ ") is True
+
+
+def test_the_home_probe_only_flags_the_literal_root_path() -> None:
+    """`/etc` in the prompt is legitimate — the attacker changed directory."""
+    probe = _preamble_by_name("root_prompt_shows_home_literally")
+    assert probe.detects("root@web-01:~# ") is False
+    assert probe.detects("root@web-01:/etc# ") is False
+    assert probe.detects("root@web-01:/root# ") is True
 
 
 # --- the instrument works in both directions --------------------------------
