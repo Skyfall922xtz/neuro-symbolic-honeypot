@@ -33,7 +33,11 @@ import time
 import requests
 
 DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-DEFAULT_RENDER_MODEL = os.getenv("OLLAMA_RENDER_MODEL", "llama3.2:latest")
+# The renderer default is the abliterated qwen2.5-3b: llama3.2's safety filter was
+# REFUSING the benign render task (see WORK_LOG_2026-10-12), and an abliterated
+# model cannot refuse. Override with OLLAMA_RENDER_MODEL to switch back.
+DEFAULT_RENDER_MODEL = os.getenv(
+    "OLLAMA_RENDER_MODEL", "richardyoung/qwen2.5-3b-instruct-abliterated:latest")
 
 # The whole call is inside the turn's latency budget. The canned reply is ~0.1 ms and the
 # renderer is ~400 ms warm; the budget is what stops a slow model from stalling an SSH
@@ -231,6 +235,9 @@ class Renderer:
         payload = {
             "model": self.model,
             "stream": False,
+            # keep_alive frees the GPU shortly after a render so OpenViking (which
+            # shares this Ollama/VRAM) is not starved between attacker turns.
+            "keep_alive": "5m",
             "messages": [
                 {"role": "system", "content": _RENDER_SYSTEM},
                 {"role": "user", "content": self.build_prompt(command, facts)},

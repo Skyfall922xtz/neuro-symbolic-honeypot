@@ -621,8 +621,17 @@ async def start_server_async(
     asyncssh = _require_asyncssh()
     semaphore = asyncio.Semaphore(MAX_SESSIONS)
 
+    import os as _os
+    _renderer = None
+    if _os.getenv("GNSR_RENDERER", "1") != "0":
+        from .renderer import Renderer as _Renderer
+        _candidate = _Renderer()
+        if _candidate.is_available():
+            _renderer = _candidate
+
     def engine_factory() -> LiveSessionEngine:
-        return LiveSessionEngine.from_artifacts(processed_dir, slm=slm_reasoner)
+        return LiveSessionEngine.from_artifacts(
+            processed_dir, slm=slm_reasoner, renderer=_renderer)
 
     def process_factory(process):
         return _interactive_process(

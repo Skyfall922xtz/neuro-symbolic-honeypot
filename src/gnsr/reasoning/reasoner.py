@@ -40,7 +40,11 @@ DEFAULT_TIMEOUT = 300
 # Ollama serves an OpenAI-compatible endpoint on its own port, so the live honeypot can
 # use a small chat model without a llama-server process.
 DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_CHAT_MODEL", "llama3.2:latest")
+# llama3.2 is retired in favour of the abliterated qwen2.5-3b (see renderer.py). The
+# committed llama3.2 SLM analysis/cache is UNTOUCHED (model-keyed) and reproducible on a
+# re-pull; override with OLLAMA_CHAT_MODEL for any arm-specific run.
+DEFAULT_OLLAMA_MODEL = os.getenv(
+    "OLLAMA_CHAT_MODEL", "richardyoung/qwen2.5-3b-instruct-abliterated:latest")
 
 
 def _as_float(value) -> float:

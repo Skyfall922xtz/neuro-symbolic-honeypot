@@ -190,10 +190,19 @@ def install(processed_dir: Path, *, max_turns: int = 200,
 
     counter = {"n": 0}
 
+    import os as _os
+    _renderer = None
+    if _os.getenv("GNSR_RENDERER", "1") != "0":
+        from .renderer import Renderer as _Renderer
+        _candidate = _Renderer()
+        if _candidate.is_available():
+            _renderer = _candidate
+
     def engine_factory() -> Any:
         counter["n"] += 1
         return LiveSessionEngine.from_artifacts(
-            processed_dir, session_id=f"{session_prefix}-{counter['n']:04d}"
+            processed_dir, session_id=f"{session_prefix}-{counter['n']:04d}",
+            renderer=_renderer
         )
 
     shell_class = build_shell_class(

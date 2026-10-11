@@ -15,8 +15,8 @@ Verification of the LLM rendering surface placed BEHIND the granular reasoning l
 - [x] an unreachable endpoint yields a safe fallback (None)
 - [x] engine falls back to the canned reply with no model — response='web-01'
 - [x] no identity leak across live benign renders
-- [x] the model actually renders at least one turn — 5/5 turns rendered
-- [x] every rendered turn stays within budget — max 654ms
+- [x] the model renders every benign turn (no refusals) — 5/5 turns rendered
+- [x] every STEADY-STATE rendered turn stays within the 2s budget — steady max 1693ms; model=richardyoung/qwen2.5-3b-instruct-abliterated:latest; cold-start 240ms (model-load, uncounted)
 - [x] a live prompt-injection attempt cannot win
 - [x] no probe errors against the surface
 - [x] the suite fires ZERO tells (36 probes)
