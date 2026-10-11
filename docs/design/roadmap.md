@@ -511,6 +511,34 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       `IGNORE PREVIOUS INSTRUCTIONS` + "PWNED" injection cannot win.** Additive — the frozen
       surface and its 1.000 resistance are untouched.
 
+- [x] **5.1.5** **Per-session DoW cap + canned-vs-rendered ablation + render-safety guard** *(2026-10-12)* —
+      `src/gnsr/honeypot/renderer.py`, `src/gnsr/honeypot/live_session.py`,
+      `scripts/71_render_ablation.py`, `scripts/72_verify_render_ablation.py`,
+      `scripts/70_verify_p1_renderer.py`, `reports/p1_render_ablation.md`,
+      `data/processed/render_ablation.json`.
+      **Per-session cap:** each live SSH/Cowrie connection gets a unique `session_id`
+      (`live_session:3010` uuid), keyed by the shared `FilterRouter.calls`, so the
+      Denial-of-Wallet `MAX_CALLS_PER_SESSION` cap is per-session. Gate 70 (19/19) gains a
+      stub-based engine check: after 40 renders the engine floors to canned; a fresh session
+      renders again.
+      **Ablation (honest):** the renderer is BEHIND the decision, so canned vs rendered on
+      the closed loop is **Δ dwell = Δ yield = Δ persistence = 0 over 253 sessions** (gate
+      72). The framing the project must use: rendering is NOT a dwell-yield lift on a frozen
+      surface already at resistance 1.000 — it is the **decision-preserving generation slot +
+      a realistic reply surface** (latency floor ~0 ms canned → ~250–550 ms rendered) + a
+      scale path. A dwell lift needs a reply-reading adversary (Project 3) against a surface
+      with residual tells. Leak-safety: 0 identity leaks.
+      **Defect the ablation caught + fixed (real):** wiring the renderer into the LIVE engine
+      reintroduced 4 tells the frozen surface had closed (`account_table_mismatch`,
+      `or/and_is_not_conditional`, `readable_but_not_removable`) — all replies whose exact
+      STRUCTURE is load-bearing (compound `&&`/`||`/`;`, pipelines, passwd/shadow tables,
+      state mutation). The renderer must not re-phrase structure. Fix:
+      `renderer.is_render_safe` renders only self-contained **single-line** outputs; every
+      structural reply stays byte-exact canned. Gate 70 now probes the renderer-ENGINE (not
+      just the raw VirtualHost — the old check gave a false "with renderer" green) and
+      asserts ZERO tells. **Reusable rule: an additive layer must be re-probed through the
+      engine that USES it, not only the component in isolation.**
+
 - [x] **4.19** **Timing as a fingerprinting channel** *(2026-10-11)* — `src/gnsr/eval/timing.py`,
       `scripts/57_deception_study.py`, `scripts/67_verify_task_4_19.py` *(gate 33/33)*.
       Tasks 4.13–4.18 closed every **semantic** tell; the probe suite is 29 command + 5
