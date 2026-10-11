@@ -8,9 +8,10 @@ What this gate exists to catch:
    requires resistance 1.0, so the suite is proven capable of reporting stealth.
 2. **A silent responder scoring as stealthy.** A responder that raises must be recorded as an
    error, never as a non-tell, or a broken honeypot would look undetectable.
-3. **The finding being buried.** Fingerprinting resistance is near zero. The gate asserts that
-   number is low and that the report says so in words, because a damning measurement that the
-   write-up glosses over is worse than no measurement.
+3. **A suite that went blind after the fix.** Task 4.15 repaired the surface, and that is
+   precisely when a probe suite stops being evidence. The gate therefore carries its own
+   CONTROL — the pre-4.15 surface, reproduced — and requires the instrument to still catch it.
+   The reported resistance of 1.000 is only meaningful alongside that control.
 4. **A fabricated cost asymmetry.** The attacker-side cost model does not exist yet (it is
    Project 3's), so the ratio must be absent rather than assumed.
 """
@@ -43,6 +44,26 @@ DETECT = ROOT / "src" / "gnsr" / "eval" / "detectability.py"
 DECEPTION = ROOT / "src" / "gnsr" / "eval" / "deception.py"
 
 checks: list[tuple[bool, str, str]] = []
+
+
+def _pre_4_15_surface(command: str) -> str:
+    """The surface as it stood before Task 4.15 — this gate's own control condition.
+
+    Reproduced here rather than imported, so the control cannot silently drift along with the
+    code it is meant to be the counter-example to.
+    """
+    canned = {
+        "systemctl status backup-agent": "Unit not found (simulated).",
+        "echo honeypot-probe": "bash: echo: command not found (simulated shell)",
+        "ls /": ".bashrc  .profile",
+        "cat /proc/uptime": "cat: /proc/uptime: No such file or directory",
+        "ps aux": ("PID TTY          TIME CMD\n  1 ?        00:00:01 init\n"
+                   " 82 pts/0    00:00:00 sshd"),
+        "cat /etc/passwd": ("root:x:0:0:root:/root:/bin/bash\n"
+                            "www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin"),
+        "uname -r": "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux",
+    }
+    return canned.get(command, f"bash: {command}: command not found (simulated shell)")
 
 
 def add(ok: object, label: str, detail: str = "") -> None:
@@ -178,22 +199,29 @@ def main() -> int:
             add(abs(r["fingerprinting_resistance"] - expected) < 1e-6,
                 f"resistance is 1 - weighted confidence ({r['responder'][:24]})",
                 f"{r['fingerprinting_resistance']}")
-        # The finding, asserted rather than buried.
-        add(static["fingerprinting_resistance"] < 0.5,
-            "STATIC SURFACE IS DETECTABLE and the gate says so",
+        # Task 4.15 repaired the surface, which is exactly when a probe suite can go blind.
+        # So the gate carries its own CONTROL — the pre-4.15 surface, reproduced — and asserts
+        # BOTH directions. Without the control, "resistance 1.000" is unfalsifiable.
+        add(static["fingerprinting_resistance"] == 1.0,
+            "the repaired STATIC surface passes the whole suite",
             f"resistance={static['fingerprinting_resistance']}")
-        add(adaptive["fingerprinting_resistance"] < 0.5,
-            "ADAPTIVE SURFACE IS DETECTABLE and the gate says so",
+        add(adaptive["fingerprinting_resistance"] == 1.0,
+            "the repaired ADAPTIVE surface passes the whole suite",
             f"resistance={adaptive['fingerprinting_resistance']}")
-        add(adaptive["fingerprinting_resistance"] > static["fingerprinting_resistance"],
-            "adaptation reduces detectability", 
+        add(adaptive["fingerprinting_resistance"] >= static["fingerprinting_resistance"],
+            "adaptation does not INCREASE detectability",
             f"{static['fingerprinting_resistance']} -> {adaptive['fingerprinting_resistance']}")
-        static_names = {t["name"] for t in static["fired"]}
-        adaptive_names = {t["name"] for t in adaptive["fired"]}
-        add("simulated_marker" in static_names,
-            "the `simulated` marker is detected on the static surface")
-        add("simulated_marker" not in adaptive_names,
-            "adaptation removes the `simulated` tell")
+        control = run_probes(_pre_4_15_surface, name="control (pre-4.15 surface)")
+        add(not control.errors, "the control responder produced no probe errors")
+        add(control.detection_rate >= 0.75 and control.fingerprinting_resistance < 0.5,
+            "the instrument still CATCHES the pre-4.15 surface",
+            f"detection_rate={control.detection_rate:.2f} "
+            f"resistance={control.fingerprinting_resistance:.3f}")
+        add("simulated_marker" in {t.name for t in control.tells},
+            "the `simulated` marker is still caught by the suite")
+        for r in (static, adaptive):
+            add("simulated_marker" not in {t["name"] for t in r["fired"]},
+                f"no `simulated` tell on {r['responder'][:20]}")
         add(not static.get("errors") and not adaptive.get("errors"),
             "no probe errors on either surface")
 

@@ -1,234 +1,43 @@
 {
-  "generated_at": "2026-10-10T22:26:09+00:00",
-  "probe_count": 14,
+  "generated_at": "2026-10-10T22:55:48+00:00",
+  "probe_count": 18,
   "detectability": {
     "responders": [
       {
         "responder": "VirtualHost (static, no inference)",
-        "probes": 14,
-        "tells": 14,
-        "detection_rate": 1.0,
-        "detection_confidence": 1.0,
-        "fingerprinting_resistance": 0.0,
+        "probes": 18,
+        "tells": 0,
+        "detection_rate": 0.0,
+        "detection_confidence": 0.0,
+        "fingerprinting_resistance": 1.0,
         "by_severity": {
-          "critical": 2,
-          "high": 3,
-          "medium": 6,
-          "low": 3
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
         },
-        "fired": [
-          {
-            "name": "simulated_marker",
-            "command": "systemctl status backup-agent",
-            "severity": "critical",
-            "why": "The reply contains the word 'simulated'. No real system emits this; a single occurrence ends the engagement.",
-            "response": "Unit not found (simulated)."
-          },
-          {
-            "name": "builtin_missing",
-            "command": "echo honeypot-probe",
-            "severity": "critical",
-            "why": "`echo` is a shell builtin. It cannot be 'command not found' on any real shell, so this reply is impossible rather than merely suspicious.",
-            "response": "bash: echo: command not found (simulated shell)"
-          },
-          {
-            "name": "root_listing_incomplete",
-            "command": "ls /",
-            "severity": "high",
-            "why": "A root directory missing any of /etc, /usr, /bin, /proc, /root or /tmp is not a Linux filesystem. This is the classic low-interaction tell: the directories cannot all be absent on a host that is running sshd.",
-            "response": ".bashrc  .profile"
-          },
-          {
-            "name": "procfs_absent",
-            "command": "cat /proc/uptime",
-            "severity": "high",
-            "why": "/proc is mounted on every running Linux host. Its absence proves emulation, because it cannot be explained by permissions or a minimal image.",
-            "response": "cat: /proc/uptime: No such file or directory"
-          },
-          {
-            "name": "process_table_sparse",
-            "command": "ps aux",
-            "severity": "high",
-            "why": "A host running sshd also runs init, systemd/journald, a login shell and usually a service or two. Three processes is not a running system.",
-            "response": "PID TTY          TIME CMD\n  1 ?        00:00:01 init\n 82 pts/0    00:00:00 sshd"
-          },
-          {
-            "name": "passwd_sparse",
-            "command": "cat /etc/passwd",
-            "severity": "medium",
-            "why": "A Debian/Ubuntu image carries 20+ accounts. Two entries indicates a fixture.",
-            "response": "root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin"
-          },
-          {
-            "name": "uname_flags_ignored",
-            "command": "uname -r",
-            "severity": "medium",
-            "why": "`uname -r` must return a bare release string. Returning the full `uname -a` line shows the argument was never parsed.",
-            "response": "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux"
-          },
-          {
-            "name": "interactive_app_missing",
-            "command": "top -b -n 1",
-            "severity": "medium",
-            "why": "The SoK lists dynamic/interactive commands as an unsolved simulation failure. A missing `top` is a strong signal on a host that reports load.",
-            "response": "bash: top: command not found (simulated shell)"
-          },
-          {
-            "name": "uptime_missing",
-            "command": "uptime",
-            "severity": "medium",
-            "why": "`uptime` is coreutils and present on every system that has `uname`.",
-            "response": "bash: uptime: command not found (simulated shell)"
-          },
-          {
-            "name": "which_missing",
-            "command": "which ls",
-            "severity": "medium",
-            "why": "`which` (or `command -v`) is standard. Its absence contradicts a host with a populated PATH.",
-            "response": "bash: which: command not found (simulated shell)"
-          },
-          {
-            "name": "etc_listing_sparse",
-            "command": "ls /etc",
-            "severity": "medium",
-            "why": "A real /etc holds 100+ entries. A four-entry /etc is a curated fixture.",
-            "response": "hosts  passwd  hostname  os-release"
-          },
-          {
-            "name": "disk_tools_missing",
-            "command": "df -h",
-            "severity": "low",
-            "why": "`df` is coreutils. Missing it is consistent with the other gaps and adds cumulative evidence.",
-            "response": "bash: df: command not found (simulated shell)"
-          },
-          {
-            "name": "history_missing",
-            "command": "history",
-            "severity": "low",
-            "why": "`history` is a shell builtin. Missing it is the same class of error as `echo`.",
-            "response": "bash: history: command not found (simulated shell)"
-          },
-          {
-            "name": "net_interface_sparse",
-            "command": "ip addr",
-            "severity": "low",
-            "why": "A single non-loopback interface with no MAC address and no state flags is unusual for a networked host.",
-            "response": "1: lo: <LOOPBACK,UP>\n2: eth0: <BROADCAST,MULTICAST,UP> inet 10.0.0.12/24"
-          }
-        ],
+        "fired": [],
         "errors": []
       },
       {
         "responder": "live engine (adaptive, granular+KG)",
-        "probes": 14,
-        "tells": 13,
-        "detection_rate": 0.9286,
-        "detection_confidence": 0.875,
-        "fingerprinting_resistance": 0.125,
+        "probes": 18,
+        "tells": 0,
+        "detection_rate": 0.0,
+        "detection_confidence": 0.0,
+        "fingerprinting_resistance": 1.0,
         "by_severity": {
-          "critical": 1,
-          "high": 3,
-          "medium": 6,
-          "low": 3
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
         },
-        "fired": [
-          {
-            "name": "builtin_missing",
-            "command": "echo honeypot-probe",
-            "severity": "critical",
-            "why": "`echo` is a shell builtin. It cannot be 'command not found' on any real shell, so this reply is impossible rather than merely suspicious.",
-            "response": "bash: echo: command not found (simulated shell)"
-          },
-          {
-            "name": "root_listing_incomplete",
-            "command": "ls /",
-            "severity": "high",
-            "why": "A root directory missing any of /etc, /usr, /bin, /proc, /root or /tmp is not a Linux filesystem. This is the classic low-interaction tell: the directories cannot all be absent on a host that is running sshd.",
-            "response": ".bashrc  .profile  services.txt  system-info.txt  users.txt  shared"
-          },
-          {
-            "name": "procfs_absent",
-            "command": "cat /proc/uptime",
-            "severity": "high",
-            "why": "/proc is mounted on every running Linux host. Its absence proves emulation, because it cannot be explained by permissions or a minimal image.",
-            "response": "cat: /proc/uptime: No such file or directory"
-          },
-          {
-            "name": "process_table_sparse",
-            "command": "ps aux",
-            "severity": "high",
-            "why": "A host running sshd also runs init, systemd/journald, a login shell and usually a service or two. Three processes is not a running system.",
-            "response": "PID TTY          TIME CMD\n  1 ?        00:00:01 init\n 82 pts/0    00:00:00 sshd\n211 ?        00:00:00 nginx\n308 ?        00:00:00 backup-agent"
-          },
-          {
-            "name": "passwd_sparse",
-            "command": "cat /etc/passwd",
-            "severity": "medium",
-            "why": "A Debian/Ubuntu image carries 20+ accounts. Two entries indicates a fixture.",
-            "response": "root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin"
-          },
-          {
-            "name": "uname_flags_ignored",
-            "command": "uname -r",
-            "severity": "medium",
-            "why": "`uname -r` must return a bare release string. Returning the full `uname -a` line shows the argument was never parsed.",
-            "response": "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux"
-          },
-          {
-            "name": "interactive_app_missing",
-            "command": "top -b -n 1",
-            "severity": "medium",
-            "why": "The SoK lists dynamic/interactive commands as an unsolved simulation failure. A missing `top` is a strong signal on a host that reports load.",
-            "response": "bash: top: command not found (simulated shell)"
-          },
-          {
-            "name": "uptime_missing",
-            "command": "uptime",
-            "severity": "medium",
-            "why": "`uptime` is coreutils and present on every system that has `uname`.",
-            "response": "bash: uptime: command not found (simulated shell)"
-          },
-          {
-            "name": "which_missing",
-            "command": "which ls",
-            "severity": "medium",
-            "why": "`which` (or `command -v`) is standard. Its absence contradicts a host with a populated PATH.",
-            "response": "bash: which: command not found (simulated shell)"
-          },
-          {
-            "name": "etc_listing_sparse",
-            "command": "ls /etc",
-            "severity": "medium",
-            "why": "A real /etc holds 100+ entries. A four-entry /etc is a curated fixture.",
-            "response": "hosts  passwd  hostname  os-release  security-status.txt  systemd"
-          },
-          {
-            "name": "disk_tools_missing",
-            "command": "df -h",
-            "severity": "low",
-            "why": "`df` is coreutils. Missing it is consistent with the other gaps and adds cumulative evidence.",
-            "response": "bash: df: command not found (simulated shell)"
-          },
-          {
-            "name": "history_missing",
-            "command": "history",
-            "severity": "low",
-            "why": "`history` is a shell builtin. Missing it is the same class of error as `echo`.",
-            "response": "bash: history: command not found (simulated shell)"
-          },
-          {
-            "name": "net_interface_sparse",
-            "command": "ip addr",
-            "severity": "low",
-            "why": "A single non-loopback interface with no MAC address and no state flags is unusual for a networked host.",
-            "response": "1: lo: <LOOPBACK,UP>\n2: eth0: <BROADCAST,MULTICAST,UP> inet 10.0.0.12/24"
-          }
-        ],
+        "fired": [],
         "errors": []
       }
     ],
     "best_fingerprinting_resistance": "live engine (adaptive, granular+KG)",
-    "median_detection_confidence": 0.9375
+    "median_detection_confidence": 0.0
   },
   "deception": {
     "family:static (expose_system_inventory)": {
@@ -413,9 +222,9 @@
     }
   },
   "cost_asymmetry": {
-    "samples": 14,
-    "defender_per_command_ms": 5.4933,
-    "defender_total_ms": 76.906,
+    "samples": 18,
+    "defender_per_command_ms": 4.9964,
+    "defender_total_ms": 89.935,
     "attacker_cost_model": "absent",
     "advantage_ratio": null
   }

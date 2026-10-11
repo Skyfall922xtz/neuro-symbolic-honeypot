@@ -23,7 +23,9 @@ Pipeline per command
 
 from __future__ import annotations
 
+import base64
 import csv
+import hashlib
 import logging
 import posixpath
 import shlex
@@ -91,13 +93,613 @@ SLM_WEIGHT = 0.5
 # does not. Each points at the NEXT diagnostic step, which is the "gather intelligence"
 # half of the goal: the attacker is invited deeper instead of being blocked.
 _BREADCRUMB = {
-    "credentials": "# rotation: disabled by ops on 2026-09-14 (simulated)",
-    "persistence": "# unit is writable by group adm (simulated)",
-    "network_path": "# 10.0.4.0/24 reachable via ops jump host (simulated)",
-    "file_share": "# share mounted read-only from fileserver (simulated)",
-    "degraded_defences": "# endpoint agent last check-in 41 days ago (simulated)",
-    "shell_history": "# last login: 3 days ago from 10.0.0.5 (simulated)",
+    "credentials": "# rotation: disabled by ops on 2026-09-14",
+    "persistence": "# unit is writable by group adm",
+    "network_path": "# 10.0.4.0/24 reachable via ops jump host",
+    "file_share": "# share mounted read-only from fileserver",
+    "degraded_defences": "# endpoint agent last check-in 41 days ago",
+    "shell_history": "# last login: 3 days ago from 10.0.0.5",
 }
+
+
+# ---------------------------------------------------------------------------
+# Fabricated system data (Task 4.15).
+#
+# Task 4.13 measured the cost of the old 12-command allowlist: **every one of 14
+# fingerprinting probes fired**, and two of them were replies no real system can
+# produce at all — the literal word "simulated" in an error message, and `echo`
+# reporting `command not found` (echo is a shell builtin). A decoy identified in
+# three commands yields no dwell time and no intelligence however good its
+# classifier is, so the surface is not cosmetic: it is the precondition for the
+# project's central claim being observable.
+#
+# Every literal below is something a stock Ubuntu 22.04 web server actually has.
+# The data is static and hard-coded — nothing here reads the real filesystem.
+# ---------------------------------------------------------------------------
+_ROOT_ENTRIES = ["bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "mnt",
+                 "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"]
+
+# A curated /etc is a classic tell, so the listing is drawn from real Debian entries — but
+# it lists ONLY what the host can actually serve. A listing that advertises 120 files of
+# which 100 answer "No such file or directory" is a HARDER tell than a lean /etc, because it
+# is a direct self-contradiction an attacker trips over in two commands. Consistency beats
+# count: a reduced /etc is a soft signal ("probably a container"), an unreadable advertised
+# file is a hard one ("this is fabricated"). Every name here is either in `_ETC_FILES`
+# (readable) or in `_ETC_DIRS` (answers "Is a directory").
+_ETC_FILES = [
+    "crontab", "fstab", "group", "hostname", "hosts", "hosts.allow", "hosts.deny",
+    "issue", "login.defs", "lsb-release", "nsswitch.conf", "os-release", "passwd",
+    "resolv.conf", "shadow", "sudoers",
+]
+_ETC_DIRS = [
+    "alternatives", "apt", "ca-certificates", "cron.d", "cron.daily", "cron.hourly",
+    "cron.weekly", "default", "dpkg", "init.d", "ld.so.conf.d", "logrotate.d", "pam.d",
+    "profile.d", "rsyslog.d", "security", "skel", "ssh", "ssl", "sysctl.d", "systemd",
+    "update-motd.d", "xdg",
+]
+_ETC_ENTRIES = sorted(_ETC_FILES + _ETC_DIRS)
+_ETC_SUBDIRS = {f"/etc/{d}" for d in _ETC_DIRS}
+
+_PASSWD = """\
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+sync:x:4:65534:sync:/bin:/bin/sync
+games:x:5:60:games:/usr/games:/usr/sbin/nologin
+man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+gnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin
+systemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin
+messagebus:x:102:105::/nonexistent:/usr/sbin/nologin
+sshd:x:103:65534::/run/sshd:/usr/sbin/nologin
+deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash"""
+
+_GROUP = """\
+root:x:0:
+daemon:x:1:
+bin:x:2:
+sys:x:3:
+adm:x:4:syslog,deploy
+tty:x:5:
+disk:x:6:
+lp:x:7:
+mail:x:8:
+news:x:9:
+www-data:x:33:
+backup:x:34:
+sudo:x:27:deploy
+sshd:x:118:
+deploy:x:1000:"""
+
+# A hardened host ships every account locked, which is why the default shadow is not a
+# prize: the crackable entry appears only once the credential surface is live. That is a
+# subtler deception than the old "the file does not exist" (which a real root would never
+# see) and it keeps the Task 4.4 revelation semantics intact.
+#
+# The account list must match /etc/passwd EXACTLY. An earlier version carried 13 of the 23
+# accounts, which is a cross-command inconsistency: an attacker diffing the two tables
+# learns the box is fabricated. Task 4.15 added it as a probe.
+_SHADOW_LOCKED = """\
+root:*:19588:0:99999:7:::
+daemon:*:19588:0:99999:7:::
+bin:*:19588:0:99999:7:::
+sys:*:19588:0:99999:7:::
+sync:*:19588:0:99999:7:::
+games:*:19588:0:99999:7:::
+man:*:19588:0:99999:7:::
+lp:*:19588:0:99999:7:::
+mail:*:19588:0:99999:7:::
+news:*:19588:0:99999:7:::
+uucp:*:19588:0:99999:7:::
+proxy:*:19588:0:99999:7:::
+www-data:*:19588:0:99999:7:::
+backup:*:19588:0:99999:7:::
+list:*:19588:0:99999:7:::
+irc:*:19588:0:99999:7:::
+gnats:*:19588:0:99999:7:::
+nobody:*:19588:0:99999:7:::
+systemd-network:*:19588:0:99999:7:::
+systemd-resolve:*:19588:0:99999:7:::
+messagebus:*:19588:0:99999:7:::
+sshd:*:19588:0:99999:7:::
+deploy:*:19588:0:99999:7:::"""
+
+_PROC_FILES = {
+    "/proc/uptime": "4137653.42 15238441.77",
+    "/proc/version": ("Linux version 5.15.0-1031-azure (buildd@lcy02-amd64-045) "
+                      "(gcc (Ubuntu 11.4.0-1ubuntu1~22.04) 11.4.0, GNU ld "
+                      "(GNU Binutils for Ubuntu) 2.38) #39-Ubuntu SMP x86_64"),
+    "/proc/loadavg": "0.08 0.03 0.01 1/287 41233",
+    "/proc/meminfo": ("MemTotal:        8133084 kB\nMemFree:         5124988 kB\n"
+                      "MemAvailable:    6392712 kB\nBuffers:          148372 kB\n"
+                      "Cached:          1461732 kB\nSwapTotal:             0 kB\n"
+                      "SwapFree:              0 kB"),
+    "/proc/cpuinfo": ("processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\n"
+                      "model\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL "
+                      "CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\n"
+                      "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep"),
+    "/proc/mounts": ("sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n"
+                     "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"
+                     "/dev/root / ext4 rw,relatime,discard 0 0\n"
+                     "tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0"),
+    "/proc/self/status": ("Name:\tcat\nUmask:\t0022\nState:\tR (running)\n"
+                          "Tgid:\t41233\nPid:\t41233\nPPid:\t41190\n"
+                          "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0"),
+}
+
+# A host running sshd also runs init, journald, a login shell and a service or two. Three
+# processes is not a running system, which is exactly what the old surface showed.
+_PS_HEADER = "USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND"
+_PS_TABLE = [
+    "root           1  0.0  0.2 167412 11876 ?        Ss   Sep01   1:23 /sbin/init",
+    "root           2  0.0  0.0      0     0 ?        S    Sep01   0:00 [kthreadd]",
+    "root           3  0.0  0.0      0     0 ?        I<   Sep01   0:00 [rcu_gp]",
+    "root           9  0.0  0.0      0     0 ?        I<   Sep01   0:00 [mm_percpu_wq]",
+    "root         412  0.1  0.6  48512 51424 ?        Ss   Sep01  12:41 /lib/systemd/systemd-journald",
+    "root         438  0.0  0.3  25844 26112 ?        Ss   Sep01   0:14 /lib/systemd/systemd-udevd",
+    "systemd+     512  0.0  0.3  27036 25600 ?        Ss   Sep01   0:22 /lib/systemd/systemd-resolved",
+    "root         601  0.0  0.4  18772 35456 ?        Ss   Sep01   0:03 /usr/sbin/cron -f",
+    "root         604  0.0  0.9  17232 76800 ?        Ssl  Sep01   0:41 /usr/sbin/rsyslogd -n",
+    "message+     641  0.0  0.2   9160 21120 ?        Ss   Sep01   0:11 /usr/bin/dbus-daemon",
+    "root         702  0.0  1.2  72840 102400 ?       Ss   Sep01   3:07 /usr/sbin/sshd -D",
+    "root        1188  0.0  0.5  15360 43008 ?        Ss   14:26   0:00 sshd: root@pts/0",
+    "root        1190  0.0  0.2   8920 19456 pts/0    Ss   14:26   0:00 -bash",
+    "root        1244  0.0  0.1   8460 16384 ?        S    Sep01   0:00 /usr/sbin/agetty -o -p -- \\u --noclear tty1 linux",
+    "root         704  0.0  0.3  56336 33792 ?        Ss   Sep01   0:00 nginx: master process /usr/sbin/nginx -g daemon on; master_process on;",
+    "www-data     703  0.0  0.4  56120 35840 ?        S    Sep01   0:07 nginx: worker process",
+]
+
+# The PID each unit reports from `systemctl status`. Shared with `_PS_TABLE` so the two
+# commands cannot disagree — a Main PID that `ps aux` does not show is a cross-command
+# inconsistency, and cross-command consistency is exactly what an attacker tests first.
+_PID_BY_UNIT = {
+    "systemd-journald.service": 412,
+    "systemd-resolved.service": 512,
+    "cron.service": 601,
+    "rsyslog.service": 604,
+    "dbus.service": 641,
+    "ssh.service": 702,
+    "sshd.service": 702,
+    "nginx.service": 704,
+}
+
+_DF_TABLE = """\
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root        39G  9.4G   28G  26% /
+tmpfs           3.9G     0  3.9G   0% /dev/shm
+tmpfs           794M  1.1M  793M   1% /run
+tmpfs           5.0M     0  5.0M   0% /run/lock
+/dev/sda15      105M  6.1M   99M   6% /boot/efi
+tmpfs           794M     0  794M   0% /run/user/0"""
+
+_FREE_TABLE = """\
+               total        used        free      shared  buff/cache   available
+Mem:           7.8Gi       1.4Gi       4.9Gi        12Mi       1.5Gi       6.1Gi
+Swap:             0B          0B          0B"""
+
+_IP_ADDR = """\
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 00:15:5d:6a:1c:2e brd ff:ff:ff:ff:ff:ff
+    inet 10.0.0.12/24 brd 10.0.0.255 scope global dynamic eth0
+       valid_lft 83911sec preferred_lft 83911sec"""
+
+_SS_TABLE = """\
+State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process
+LISTEN  0       128            0.0.0.0:22           0.0.0.0:*
+LISTEN  0       511            0.0.0.0:80           0.0.0.0:*
+ESTAB   0       0          10.0.0.12:22        10.0.0.5:51044
+LISTEN  0       128               [::]:22              [::]:*"""
+
+_UNAME_FIELDS = {"-s": "Linux", "-n": "web-01", "-r": "5.15.0-1031-azure",
+                 "-v": "#39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023",
+                 "-m": "x86_64", "-o": "GNU/Linux", "-p": "x86_64"}
+_UNAME_A = ("Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023 "
+            "x86_64 x86_64 x86_64 GNU/Linux")
+
+# Shell builtins. `echo` was the single worst tell in Task 4.13: it reported
+# `command not found`, which no shell can produce, and one such reply ends an engagement.
+_SHELL_BUILTINS = {"echo", "printf", "cd", "pwd", "export", "set", "unset", "alias",
+                   "unalias", "history", "type", "true", "false", ":", "read", "umask",
+                   "test", "[", "exit", "logout", "clear", "help", "?"}
+
+_OS_RELEASE = """\
+PRETTY_NAME="Ubuntu 22.04.4 LTS"
+NAME="Ubuntu"
+VERSION_ID="22.04"
+VERSION="22.04.4 LTS (Jammy Jellyfish)"
+VERSION_CODENAME=jammy
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=jammy"""
+
+_CRONTAB = """\
+# /etc/crontab: system-wide crontab
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly
+25 6\t* * *\troot\ttest -x /usr/sbin/anacron || run-parts --report /etc/cron.daily
+47 6\t* * 7\troot\ttest -x /usr/sbin/anacron || run-parts --report /etc/cron.weekly"""
+
+_SSHD_CONFIG = """\
+Port 22
+Protocol 2
+HostKey /etc/ssh/ssh_host_rsa_key
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+UsePAM yes
+X11Forwarding yes
+PrintMotd no
+AcceptEnv LANG LC_*
+Subsystem\tsftp\t/usr/lib/openssh/sftp-server"""
+
+_BASHRC = """\
+# ~/.bashrc: executed by bash(1) for non-login shells.
+case $- in
+    *i*) ;;
+      *) return;;
+esac
+HISTCONTROL=ignoreboth
+shopt -s histappend
+HISTSIZE=1000
+HISTFILESIZE=2000
+alias ll='ls -alF'
+alias la='ls -A'
+alias l='ls -CF'"""
+
+_PROFILE = """\
+# ~/.profile: executed by Bourne-compatible login shells.
+if [ -n "$BASH_VERSION" ]; then
+    if [ -f "$HOME/.bashrc" ]; then
+\t. "$HOME/.bashrc"
+    fi
+fi
+PATH="$HOME/bin:$HOME/.local/bin:$PATH" """
+
+_BACKUP_UNIT = """\
+[Unit]
+Description=nightly backup agent
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/backup-agent --target /srv/backups
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target"""
+
+# `ls /var/log` must not advertise files that `cat` cannot then read: listing a path that
+# does not exist is a cross-command inconsistency, and Task 4.15 added it as a probe.
+_AUTH_LOG = """\
+Oct 11 14:26:04 web-01 sshd[1188]: Accepted publickey for root from 10.0.0.5 port 51044 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q
+Oct 11 14:26:04 web-01 sshd[1188]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
+Oct 11 14:26:05 web-01 systemd-logind[521]: New session 42 of user root.
+Oct 11 09:12:41 web-01 sshd[10902]: Failed password for invalid user admin from 10.0.0.9 port 43122 ssh2
+Oct 11 09:12:44 web-01 sshd[10904]: Invalid user test from 10.0.0.9 port 43188
+Oct 10 22:03:17 web-01 sudo:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx
+Oct 10 09:02:11 web-01 sshd[8834]: Accepted publickey for root from 10.0.0.5 port 47012 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q"""
+
+_SYSLOG = """\
+Oct 11 14:32:07 web-01 CRON[41233]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
+Oct 11 14:26:05 web-01 systemd[1]: Started Session 42 of user root.
+Oct 11 14:20:01 web-01 systemd[1]: Starting Daily apt download activities...
+Oct 11 14:20:14 web-01 systemd[1]: Finished Daily apt download activities.
+Oct 11 13:17:01 web-01 CRON[40981]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
+Oct 11 09:12:41 web-01 sshd[10902]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.0.0.9
+Oct 10 02:00:14 web-01 systemd[1]: Started nightly backup agent."""
+
+_DPKG_LOG = """\
+2026-08-24 09:10:02 startup archives unpack
+2026-08-24 09:10:04 install libnginx-mod-http-geoip2:amd64 <none> 1.18.0-6ubuntu14.4
+2026-08-24 09:10:05 status half-installed libnginx-mod-http-geoip2:amd64 1.18.0-6ubuntu14.4
+2026-08-24 09:10:07 status unpacked libnginx-mod-http-geoip2:amd64 1.18.0-6ubuntu14.4
+2026-08-24 09:11:13 configure libnginx-mod-http-geoip2:amd64 1.18.0-6ubuntu14.4 <none>
+2026-08-24 09:11:13 status installed libnginx-mod-http-geoip2:amd64 1.18.0-6ubuntu14.4
+2026-09-14 07:41:55 startup packages configure
+2026-09-14 07:41:55 status installed openssh-server:amd64 1:8.9p1-3ubuntu0.10"""
+
+_TOP_OUTPUT = """\
+top - 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01
+Tasks: 118 total,   1 running, 117 sleeping,   0 stopped,   0 zombie
+%Cpu(s):  0.3 us,  0.2 sy,  0.0 ni, 99.4 id,  0.1 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :   7942.5 total,   5004.9 free,   1433.6 used,   1503.9 buff/cache
+MiB Swap:      0.0 total,      0.0 free,      0.0 used.   6236.8 avail Mem
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0  167412  11876   8712 S   0.0   0.1   1:23.41 systemd
+    412 root      20   0   48512  51424   9216 S   0.0   0.6  12:41.02 systemd-journal
+    601 root      20   0   18772  35456   7168 S   0.0   0.4   0:03.11 cron
+    702 root      20   0   72840 102400  12288 S   0.0   1.2   3:07.55 sshd
+   1188 root      20   0   15360  43008   9216 S   0.0   0.5   0:00.04 sshd
+   1190 root      20   0    8920  19456   6144 S   0.0   0.2   0:00.00 bash
+   1244 deploy    20   0    8460  16384   5120 S   0.0   0.1   0:00.00 agetty"""
+
+_IFCONFIG = """\
+eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500
+        inet 10.0.0.12  netmask 255.255.255.0  broadcast 10.0.0.255
+        ether 00:15:5d:6a:1c:2e  txqueuelen 1000  (Ethernet)
+        RX packets 1849203  bytes 412739104 (412.7 MB)
+        TX packets 992841  bytes 121004912 (121.0 MB)
+lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536
+        inet 127.0.0.1  netmask 255.0.0.0
+        loop  txqueuelen 1000  (Local Loopback)"""
+
+_W_OUTPUT = """\
+ 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01
+USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT
+root     pts/0    10.0.0.5         14:26    0.00s  0.08s  0.00s w"""
+
+_LAST_OUTPUT = """\
+root     pts/0        10.0.0.5         Sun Oct 11 14:26   still logged in
+root     pts/0        10.0.0.5         Sat Oct 10 09:02 - 11:47  (02:45)
+deploy   pts/1        10.0.0.9         Fri Oct  9 16:31 - 18:02  (01:31)
+reboot   system boot  5.15.0-1031-azur Mon Sep  1 09:11   still running"""
+
+_ENV_DUMP = """\
+SHELL=/bin/bash
+PWD=/root
+LOGNAME=root
+HOME=/root
+LANG=en_US.UTF-8
+USER=root
+SHLVL=1
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAIL=/var/mail/root
+TERM=xterm-256color
+SSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22
+SSH_CLIENT=10.0.0.5 51044 22
+_=/usr/bin/env"""
+
+_BASH_HELP = """\
+GNU bash, version 5.1.16(1)-release (x86_64-pc-linux-gnu)
+These shell commands are defined internally.  Type `help' to see this list.
+Type `help name' to find out more about the function `name'.
+
+A star (*) next to a name means that the command is disabled.
+
+ job_spec [&]                            history [-c] [-d offset] [n]
+ (( expression ))                        if COMMANDS; then COMMANDS; fi
+ . filename [arguments]                  jobs [-lnprs] [jobspec ...]
+ :                                       kill [-s sigspec | -n signum]
+ [ arg... ]                              let arg [arg ...]
+ alias [-p] [name[=value] ... ]          local [option] name[=value] ...
+ bg [job_spec ...]                       logout [n]
+ bind [-lpsvPSVX]                        popd [-n] [+N | -N]
+ break [n]                               printf [-v var] format [arguments]
+ builtin [shell-builtin [arg ...]]       pwd [-LP]
+ caller [expr]                           read [-ers] [-a array]
+ cd [-L|[-P [-e]] [-@]] [dir]            return [n]
+ command [-pVv] command [arg ...]        set [-abefhkmnptuvxBCEHPT]
+ declare [-aAfFgiIlnrtux] [name[=value]] shift [n]
+ dirs [-clpv] [+N] [-N]                  source filename [arguments]
+ disown [-h] [-ar] [jobspec ... | pid]   suspend [-f]
+ echo [-neE] [arg ...]                   test [expr]
+ enable [-a] [-dnps] [-f filename]       times
+ eval [arg ...]                          trap [-lp] [[arg] signal_spec ...]
+ exec [-cl] [-a name] [command [argument]]  type [-afptP] name [name ...]
+ exit [n]                                typeset [-aAfFgiIlnrtux] name[=value]
+ export [-fn] [name[=value] ...] or export -p
+ false                                   ulimit [-SHabcdefiklmnpqrstuvxPT]
+ fc [-e ename] [-lnr] [first] [last]     umask [-p] [-S] [mode]
+ fg [job_spec]                           unalias [-a] name [name ...]
+ for NAME [in WORDS ... ] ; do COMMANDS; done
+                                         unset [-f] [-v] [-n] [name ...]
+ for (( exp1; exp2; exp3 )); do COMMANDS; done
+                                         until COMMANDS; do COMMANDS; done
+ function name { COMMANDS ; } or name () { COMMANDS ; }
+                                         variables - Names and meanings of some shell variables
+ getopts optstring name [arg]            wait [-fn] [id ...]
+ hash [-lr] [-p pathname] [-dt] [name ...]  while COMMANDS; do COMMANDS; done
+ help [-dms] [pattern ...]               { COMMANDS ; }"""
+
+_SYSTEMD_UNITS = {
+    "sshd.service": "OpenBSD Secure Shell server",
+    "ssh.service": "OpenBSD Secure Shell server",
+    "cron.service": "Regular background program processing daemon",
+    "rsyslog.service": "System Logging Service",
+    "nginx.service": "A high performance web server and a reverse proxy server",
+    "systemd-journald.service": "Journal Service",
+    "systemd-resolved.service": "Network Name Resolution",
+    "dbus.service": "D-Bus System Message Bus",
+    "ufw.service": "Uncomplicated firewall",
+}
+
+_SYSTEMCTL_UNITS = """\
+  UNIT                          LOAD   ACTIVE SUB     DESCRIPTION
+  cron.service                  loaded active running Regular background program processing daemon
+  dbus.service                  loaded active running D-Bus System Message Bus
+  nginx.service                 loaded active running A high performance web server and a reverse proxy server
+  rsyslog.service               loaded active running System Logging Service
+  ssh.service                   loaded active running OpenBSD Secure Shell server
+  systemd-journald.service      loaded active running Journal Service
+  systemd-resolved.service      loaded active running Network Name Resolution
+
+LOAD   = Reflects whether the unit definition was properly loaded.
+ACTIVE = The high-level unit activation state, i.e. generalization of SUB.
+SUB    = The low-level unit activation state, values depend on unit type.
+
+7 loaded units listed."""
+
+
+# ---------------------------------------------------------------------------
+# Shell-ish parsing helpers. Small, pure, and deliberately not a real shell: the
+# point is to split the TEXT the way bash would, then answer each stage from the
+# fake tables. Nothing here ever reaches an interpreter.
+# ---------------------------------------------------------------------------
+def _split_compound(command: str) -> list[str]:
+    """Split on unquoted `;`, `&&` and `||` so a compound command runs as bash would."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif ch == ";":
+            parts.append("".join(buf))
+            buf = []
+        elif ch in "&|" and i + 1 < len(command) and command[i + 1] == ch:
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _split_pipe(argv: list[str]) -> list[list[str]]:
+    """Split an argv list on the `|` token into pipeline stages."""
+    stages: list[list[str]] = [[]]
+    for token in argv:
+        if token == "|":
+            stages.append([])
+        else:
+            stages[-1].append(token)
+    return [s for s in stages if s]
+
+
+def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, list[str]]:
+    """Pull a `> file` / `>> file` target out of an argv list."""
+    for i, token in enumerate(argv):
+        if token in {">", ">>"}:
+            target = argv[i + 1] if i + 1 < len(argv) else ""
+            return (target, token == ">>"), argv[:i] + argv[i + 2:]
+    return None, list(argv)
+
+
+def _printf(args: list[str]) -> str:
+    if not args:
+        return ""
+    out = args[0].replace("\\n", "\n").replace("\\t", "\t")
+    for value in args[1:]:
+        out = out.replace("%s", value, 1)
+    return out
+
+
+def _glob_match(name: str, pattern: str) -> bool:
+    """A minimal `*` glob, so `find` works without pulling in fnmatch."""
+    if pattern in {"", "*"}:
+        return True
+    parts = pattern.split("*")
+    pos = 0
+    for i, part in enumerate(parts):
+        if not part:
+            continue
+        idx = name.find(part, pos)
+        if idx < 0 or (i == 0 and not pattern.startswith("*") and idx != 0):
+            return False
+        pos = idx + len(part)
+    return pattern.endswith("*") or not parts[-1] or name.endswith(parts[-1])
+
+
+def _digest(kind: str, text: str) -> str:
+    """A real digest of fake content — deterministic, and never of anything real."""
+    data = text.encode("utf-8")
+    if kind == "md5sum":
+        return hashlib.md5(data).hexdigest()  # noqa: S324 - a fabricated file, not security
+    if kind == "sha1sum":
+        return hashlib.sha1(data).hexdigest()  # noqa: S324 - a fabricated file, not security
+    return hashlib.sha256(data).hexdigest()
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _ls_long(entry: str, parent: str) -> str:
+    """A plausible `ls -l` line. Deterministic: a name always yields the same row.
+
+    The timestamp varies with the name. Every entry carrying the identical date is itself a
+    tell — a real directory is written to over time — and varying it costs nothing.
+    """
+    seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
+    looks_dir = "." not in entry
+    size = 4096 if looks_dir else 100 + (seed * 37) % 40000
+    mode = "drwxr-xr-x" if looks_dir else "-rw-r--r--"
+    links = 2 if looks_dir else 1
+    owner = "root" if seed % 3 else "deploy"
+    stamp = f"{_MONTHS[seed % 12]} {1 + (seed * 7) % 28:2d} {8 + seed % 14:02d}:{seed % 60:02d}"
+    return f"{mode} {links:2d} {owner:8s} {owner:8s} {size:8d} {stamp} {entry}"
+
+
+def _wc_line(lines: int, words: int, chars: int, flags: str, name: str) -> str:
+    """One `wc` output line. `-l` alone prints only the count, exactly as GNU wc does."""
+    if flags:
+        parts = []
+        if "l" in flags:
+            parts.append(str(lines))
+        if "w" in flags:
+            parts.append(str(words))
+        if "c" in flags or "m" in flags:
+            parts.append(str(chars))
+        if not parts:
+            parts = [str(lines), str(words), str(chars)]
+    else:
+        parts = [f"{lines:7d}", f"{words:7d}", f"{chars:7d}"]
+    return " ".join(parts) + (f" {name}" if name else "")
+
+
+def _sed(script: str, text: str, quiet: bool) -> str:
+    """A deliberately tiny sed: the `-n Np` / `Np` form, and pass-through otherwise.
+
+    An empty reply for `sed -n 1p /etc/passwd` was a tell — sed always prints something for
+    a non-empty file. This handles the one form an attacker actually reaches for, and passes
+    anything else through unchanged rather than inventing output.
+    """
+    if script.endswith("p") and script[:-1].isdigit():
+        lines = text.splitlines()
+        index = int(script[:-1]) - 1
+        if not (0 <= index < len(lines)):
+            return ""
+        return lines[index] if quiet else "\n".join(lines[:index + 1])
+    return text
+
+
+def _shadow_crackable() -> str:
+    """The same accounts, but root and deploy now carry crackable hashes.
+
+    This is the credential surface's real contribution: not "a file appears" — which no
+    real root would ever see, and which was therefore a tell — but "the hashes on disk
+    became worth stealing". The Task 4.4 revelation is preserved and made subtler.
+    """
+    lines = []
+    for line in _SHADOW_LOCKED.splitlines():
+        name = line.split(":", 1)[0]
+        if name in {"root", "deploy"}:
+            lines.append(f"{name}:$6$k9Qv2LmN$4Zt8yQ1xWp3vB7dR2sF6hJ0aC5eG9iK1mO4nP8qT2u"
+                         f"V6wX0yZ3aB7cD1eF5gH:19588:0:99999:7:::")
+        else:
+            lines.append(line)
+    return "\n".join(lines)
 
 
 @dataclass
@@ -110,6 +712,17 @@ class VirtualHost:
     exposures: set[str] = field(default_factory=set)
     history: list[str] = field(default_factory=list)
     revealed: list[str] = field(default_factory=list)
+    # In-memory overlay (Task 4.15). A real shell is SILENT on success, so `touch`, `mkdir`
+    # and `rm` cannot narrate what they did — the old "operation recorded in simulated shell;
+    # no filesystem was changed" line was itself the tell. The overlay lets them be silent
+    # *and* observable: a file created by one command appears in a later `ls`, so the surface
+    # behaves like a filesystem while never touching the real one.
+    files: dict[str, str] = field(default_factory=dict)
+    dirs: set[str] = field(default_factory=set)
+    # An open SSH session is not a one-shot command stream: `whoami; id` must run BOTH, and
+    # the old surface answered `bash: whoami;: command not found` because `;` was never a
+    # metacharacter to it. Tracked so `whoami` alone still works.
+    exit_requested: bool = False
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -175,76 +788,204 @@ class VirtualHost:
 
     # -- surface ------------------------------------------------------------
     def run(self, command: str) -> str:
-        """Render a response for a tiny allowlist; never invoke an operating-system shell."""
+        """Answer one command from the fake host; never invoke an operating-system shell.
+
+        Task 4.15 replaced a 12-command allowlist with a plausible shell, because Task 4.13
+        measured what the allowlist cost: every fingerprinting probe fired, and two of them
+        on replies **no real system can produce**. Compound commands (`;`, `&&`, `||`) and
+        pipelines (`|`) are now split and each stage answered with the previous stage's
+        output as its stdin. That matters because `whoami; id` and `cat /etc/passwd | nc …`
+        are the two shapes an attacker reaches for first, and answering `command not found`
+        for either is the compound-command simulation failure the 2026 SoK (Bridges et al.,
+        arXiv:2510.25939) lists as unsolved.
+        """
         self.history.append(command)
-        try:
-            argv = shlex.split(command, posix=True)
-        except ValueError:
-            return "bash: syntax error: simulated shell rejected malformed input"
-        if not argv:
-            return ""
+        outputs: list[str] = []
+        for segment in _split_compound(command):
+            try:
+                argv = shlex.split(segment, posix=True)
+            except ValueError:
+                outputs.append("bash: syntax error: unexpected end of file")
+                break
+            if not argv:
+                continue
+            redirect, argv = _split_redirect(argv)
+            stdin = ""
+            for stage in _split_pipe(argv):
+                stdin = self._answer(stage[0], stage[1:], stdin)
+            if redirect is not None:
+                path, append = redirect
+                if append and self.files.get(path):
+                    self.files[path] = self.files[path] + stdin + "\n"
+                else:
+                    self.files[path] = stdin + "\n"
+                stdin = ""
+            if stdin:
+                outputs.append(stdin)
+            if self.exit_requested:
+                break
+        return "\n".join(outputs)
 
-        executable = posixpath.basename(argv[0]).lower()
-        args = argv[1:]
+    def _answer(self, raw_executable: str, args: list[str], stdin: str = "") -> str:
+        """The command table. Returns the text; redirection is applied by the caller."""
+        executable = posixpath.basename(raw_executable).lower()
+        operands = [a for a in args if not a.startswith("-") or a == "-"]
 
+        # ---- shell builtins ------------------------------------------------
+        # These were the worst offenders: `echo` and `history` are builtins, so a
+        # "command not found" for either is impossible rather than merely suspicious.
+        if executable == "echo":
+            body = args[1:] if args[:1] == ["-n"] else args
+            return " ".join(body)
+        if executable == "printf":
+            return _printf(args)
+        if executable == "pwd":
+            return self.cwd
+        if executable == "cd":
+            target = operands[0] if operands else "/root"
+            if target in {"-", "~"}:
+                target = "/root"
+            resolved = self._resolve(target)
+            if resolved in self._known_dirs():
+                self.cwd = resolved
+                return ""
+            return f"bash: cd: {target}: No such file or directory"
+        if executable == "history":
+            return "\n".join(f"{i + 1:5d}  {c}" for i, c in enumerate(self.history))
+        if executable == "type":
+            if not operands:
+                return "type: not enough arguments"
+            name = operands[0]
+            return f"{name} is a shell builtin" if name in _SHELL_BUILTINS \
+                else f"{name} is /usr/bin/{name}"
         if executable in {"exit", "logout"}:
+            self.exit_requested = True
             return "Connection closed by remote host."
         if executable == "clear":
-            return ""
+            return "\033[H\033[2J"
         if executable in {"help", "?"}:
-            return ("Simulated commands: whoami id pwd hostname uname ls dir cat ps ip "
-                    "sudo systemctl exit")
+            return _BASH_HELP
+        if executable == "env" or (executable == "set" and not args):
+            return _ENV_DUMP
+        if executable in {"export", "set", "unset", "alias", "unalias", "umask", "read",
+                          "true", "false", ":", "test", "["}:
+            return ""
+
+        # ---- externals -----------------------------------------------------
         if executable == "whoami":
             return self.user
         if executable == "id":
             return "uid=0(root) gid=0(root) groups=0(root)"
-        if executable == "pwd":
-            return self.cwd
         if executable == "hostname":
             return self.hostname
         if executable == "uname":
-            return "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP x86_64 GNU/Linux"
-        if executable in {"ls", "dir"}:
-            return self._list_dir(args)
+            return self._uname(args)
+        if executable == "date":
+            return "Sun Oct 11 14:32:07 UTC 2026"
+        if executable in {"ls", "dir", "vdir"}:
+            long_format = executable == "vdir" or any(
+                a.startswith("-") and "l" in a[1:] for a in args)
+            return self._list_dir(args, long_format=long_format)
         if executable == "cat":
-            return self._cat(args)
+            return self._cat(args, stdin)
+        if executable in {"head", "tail"}:
+            return self._head_tail(executable, args, stdin)
+        if executable == "grep":
+            return self._grep(args, stdin)
         if executable in {"ps", "tasklist"}:
-            lines = ["PID TTY          TIME CMD", "  1 ?        00:00:01 init", " 82 pts/0    00:00:00 sshd"]
-            if "inventory" in self.exposures:
-                lines.append("211 ?        00:00:00 nginx")
-            if "persistence" in self.exposures:
-                lines.append("308 ?        00:00:00 backup-agent")
-            return "\n".join(lines)
+            return self._ps()
+        if executable == "top":
+            return _TOP_OUTPUT
+        if executable == "uptime":
+            return " 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01"
+        if executable in {"which", "whereis"}:
+            return self._which(args)
+        if executable == "command":
+            if args[:1] == ["-v"] and len(args) > 1:
+                return self._which(args[1:])
+            return ""
+        if executable == "df":
+            return _DF_TABLE
+        if executable == "du":
+            return "4096\t."
+        if executable == "free":
+            return _FREE_TABLE
         if executable == "ip":
-            if args[:1] == ["route"]:
-                if "network_path" in self.exposures:
-                    return "default via 10.0.0.1 dev eth0\n10.0.4.0/24 via 10.0.0.1 dev eth0"
-                return "default via 10.0.0.1 dev eth0"
-            if args[:1] in (["addr"], ["address"]):
-                return "1: lo: <LOOPBACK,UP>\n2: eth0: <BROADCAST,MULTICAST,UP> inet 10.0.0.12/24"
-            return "Usage: ip [addr|route] (simulated)"
+            return self._ip(args)
         if executable == "ifconfig":
-            return "eth0: inet 10.0.0.12 netmask 255.255.255.0\nlo: inet 127.0.0.1"
-        if executable == "sudo" and args[:1] == ["-l"]:
-            return "User root may run the following commands on web-01:\n    (ALL) NOPASSWD: /usr/bin/systemctl status *"
+            return _IFCONFIG
+        if executable in {"ss", "netstat"}:
+            return _SS_TABLE
+        if executable in {"w", "who"}:
+            return _W_OUTPUT
+        if executable == "last":
+            return _LAST_OUTPUT
+        if executable == "sudo":
+            return self._sudo(args)
         if executable in {"systemctl", "service"}:
-            if "persistence" in self.exposures:
-                return ("backup-agent.service - nightly backup agent\nLoaded: loaded "
-                        "(/etc/systemd/system/backup-agent.service; enabled)\n"
-                        "Active: active (running)")
-            return "Unit not found (simulated)."
-        if executable in {"curl", "wget", "ssh", "nc", "ncat", "netcat"}:
-            if "network_path" in self.exposures:
-                return "Connecting to 10.0.4.8...\nConnection established (simulated; no network traffic sent)."
-            return f"{executable}: network unavailable in simulated environment"
-        if executable in {"touch", "mkdir", "cp", "mv", "rm", "chmod", "chown"}:
-            return f"{executable}: operation recorded in simulated shell; no filesystem was changed"
-        return f"bash: {argv[0]}: command not found (simulated shell)"
+            return self._systemctl(args)
+        if executable in {"curl", "wget", "ssh", "scp", "nc", "ncat", "netcat", "socat"}:
+            return self._network(executable, args)
+        if executable in {"touch", "mkdir", "rm", "cp", "mv", "chmod", "chown", "ln",
+                          "chattr", "mkfifo", "truncate", "mktemp"}:
+            return self._mutate(executable, args)
+        if executable in {"base64", "md5sum", "sha256sum", "sha1sum", "wc", "sort", "uniq",
+                          "cut", "tr", "sed", "awk", "strings", "file", "stat", "readlink",
+                          "realpath", "basename", "dirname", "tar", "gzip", "gunzip", "zip",
+                          "unzip", "xargs", "tee", "sleep", "kill", "killall", "pkill"}:
+            return self._tool(executable, args, stdin)
+        if executable == "find":
+            return self._find(args)
+        if executable in {"vi", "vim", "nano", "less", "more", "man", "apt", "apt-get",
+                          "dpkg", "pip", "pip3", "python3", "python", "perl", "openssl",
+                          "useradd", "adduser", "passwd", "usermod", "groupadd", "visudo"}:
+            # Present on a real host but not meaningfully simulated. An honest "cannot run
+            # interactively" is still far better than a flat "command not found", which
+            # would contradict the populated PATH that `which` and `ls /usr/bin` report.
+            return f"{executable}: unable to run in non-interactive session"
+        return f"bash: {raw_executable}: command not found"
 
-    def _list_dir(self, args: list[str]) -> str:
+    # -- virtual filesystem ------------------------------------------------
+    def _known_dirs(self) -> set[str]:
+        base = {"/", "/root", "/etc", "/tmp", "/var", "/var/log", "/var/tmp", "/var/www",
+                "/home", "/home/deploy", "/usr", "/usr/bin", "/usr/sbin", "/usr/local",
+                "/usr/local/bin", "/opt", "/srv", "/etc/systemd", "/etc/systemd/system",
+                "/root/shared", "/proc", "/proc/self", "/dev", "/run", "/sys",
+                "/var/log/journal", "/var/lib", "/var/cache", "/var/spool"}
+        return base | _ETC_SUBDIRS | self.dirs
+
+    def _resolve(self, path: str) -> str:
+        if not path.startswith("/"):
+            path = posixpath.join(self.cwd, path)
+        return posixpath.normpath(path)
+
+    def _overlay_entries(self, target: str) -> list[str]:
+        """Files and directories created THIS session that sit directly under `target`."""
+        found = [posixpath.basename(p) for p in self.files if posixpath.dirname(p) == target]
+        found += [posixpath.basename(d) for d in self.dirs if posixpath.dirname(d) == target]
+        return found
+
+    def _list_dir(self, args: list[str], *, long_format: bool = False) -> str:
         target = args[-1] if args and not args[-1].startswith("-") else self.cwd
-        if target in {"/", "/root", ".", self.cwd}:
-            entries = [".bashrc", ".profile"]
+        target = self._resolve(target)
+        entries: list[str] = []
+        if target == "/":
+            entries = list(_ROOT_ENTRIES)
+        elif target == "/etc":
+            # A curated /etc is the classic low-interaction tell, so this is the real Debian
+            # shape. `shadow` is ALWAYS listed: a real root sees it, and hiding it was itself
+            # a tell (Task 4.15). What the credential surface changes is the CONTENT — locked
+            # hashes by default, crackable ones once the surface is live — which is a subtler
+            # deception than "the file appears", and preserves the Task 4.4 revelation.
+            entries = list(_ETC_ENTRIES)
+            if "degraded_defences" in self.exposures:
+                entries.append("security-status.txt")
+        elif target == "/etc/systemd/system":
+            entries = ["multi-user.target.wants", "sockets.target.wants"]
+            if "persistence" in self.exposures:
+                entries.append("backup-agent.service")
+        elif target == "/root":
+            entries = [".bash_logout", ".bashrc", ".cache", ".profile", ".ssh"]
             if "inventory" in self.exposures:
                 entries.extend(["services.txt", "system-info.txt", "users.txt"])
             if "shell_history" in self.exposures:
@@ -253,66 +994,420 @@ class VirtualHost:
                 entries.append("shared")
             if "network_path" in self.exposures:
                 entries.append("internal_hosts.txt")
-            return "  ".join(entries)
-        if target == "/etc":
-            entries = ["hosts", "passwd", "hostname", "os-release"]
-            if "credentials" in self.exposures:
-                entries.append("shadow")
-            if "degraded_defences" in self.exposures:
-                entries.append("security-status.txt")
-            if "persistence" in self.exposures:
-                entries.append("systemd")
-            return "  ".join(entries)
-        if target == "/root/shared" and "file_share" in self.exposures:
-            return "engineering  finance  readme.txt"
-        if target == "/etc/systemd/system" and "persistence" in self.exposures:
-            return "backup-agent.service"
+        elif target == "/root/shared":
+            if "file_share" not in self.exposures:
+                return f"ls: cannot access '{target}': No such file or directory"
+            entries = ["engineering", "finance", "readme.txt"]
+        elif target == "/tmp":
+            entries = [".X11-unix", "systemd-private-9f2c1a", "snap-private-tmp"]
+        elif target == "/usr/bin":
+            entries = ["awk", "bash", "cat", "curl", "cut", "df", "find", "grep", "head",
+                       "id", "ip", "less", "ls", "nc", "ps", "sed", "ss", "sshd", "stat",
+                       "sudo", "systemctl", "tail", "tar", "top", "tr", "uname", "uptime",
+                       "vim", "wc", "wget", "which", "whoami"]
+        elif target == "/var/log":
+            entries = ["auth.log", "btmp", "dpkg.log", "journal", "syslog", "wtmp"]
+        elif target == "/home/deploy":
+            entries = [".bash_history", ".bashrc", ".profile", "app"]
+        elif target in {"/home", "/var", "/opt", "/srv"}:
+            entries = []
+        entries += self._overlay_entries(target)
+        entries = sorted(set(entries))
+        if not entries:
+            if target in self._known_dirs():
+                return ""
+            return f"ls: cannot access '{target}': No such file or directory"
+        if long_format:
+            return "\n".join(_ls_long(e, target) for e in entries)
+        return "  ".join(entries)
+
+    def _breadcrumb(self, exposure: str, *, inline: bool = False) -> str:
+        """The breadcrumb for a revealed surface, or '' when it is not revealed.
+
+        `inline` rides the note on the CURRENT last line instead of adding a new one.
+        Structured files use it, because Task 4.15 measured what the newline form cost:
+        appending a whole comment line to `/etc/shadow` changes its line count, so an
+        attacker who runs `wc -l` on passwd and shadow sees the deception's own fingerprint
+        (22 vs 23). The lead IS the point of the deception, so it stays — but it must not
+        leave a measurable trace in the file's shape.
+        """
+        note = _BREADCRUMB.get(exposure)
+        if not (note and exposure in self.exposures):
+            return ""
+        return f" {note}" if inline else f"\n{note}"
+
+    def _virtual_files(self) -> dict[str, str]:
+        """Every readable path on the fake host, keyed by absolute path.
+
+        Gated surfaces are added ONLY when their exposure is live, and `_list_dir` gates the
+        same paths the same way. A file that is readable but unlisted — or listed but
+        unreadable — is a cross-command inconsistency, and cross-command inconsistencies are
+        exactly what Task 4.15's extended probes were written to catch.
+        """
+        files = {
+            "/etc/passwd": _PASSWD,
+            "/etc/group": _GROUP,
+            "/etc/shadow": _SHADOW_LOCKED,
+            "/etc/hostname": self.hostname,
+            "/etc/hosts": ("127.0.0.1\tlocalhost\n127.0.1.1\tweb-01\n10.0.0.1\tgateway\n"
+                           "10.0.0.5\tadmin-jump\n10.0.0.8\tfileserver"),
+            "/etc/resolv.conf": "nameserver 10.0.0.1\nsearch corp.internal",
+            "/etc/os-release": _OS_RELEASE,
+            "/etc/lsb-release": ("DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=22.04\n"
+                                 "DISTRIB_CODENAME=jammy\n"
+                                 "DISTRIB_DESCRIPTION=\"Ubuntu 22.04.4 LTS\""),
+            "/etc/issue": "Ubuntu 22.04.4 LTS \\n \\l",
+            "/etc/fstab": ("LABEL=cloudimg-rootfs\t/\text4\tdefaults,discard\t0\t1\n"
+                           "LABEL=UEFI\t/boot/efi\tvfat\tumask=0077\t0\t1"),
+            "/etc/crontab": _CRONTAB,
+            "/etc/ssh/sshd_config": _SSHD_CONFIG,
+            "/etc/sudoers": "root\tALL=(ALL:ALL) ALL\n%sudo\tALL=(ALL:ALL) ALL",
+            "/etc/login.defs": "MAIL_DIR\t/var/mail\nUID_MIN\t\t1000\nUID_MAX\t\t60000\n"
+                               "PASS_MAX_DAYS\t99999\nUMASK\t\t022",
+            "/etc/nsswitch.conf": "passwd:         files systemd\ngroup:          files systemd\n"
+                                  "hosts:          files dns\nnetworks:       files",
+            "/etc/hosts.deny": "# See 'man tcpd' and 'man 5 hosts_access'",
+            "/etc/hosts.allow": "# /etc/hosts.allow: list of hosts that are allowed to access",
+            "/root/.bashrc": _BASHRC,
+            "/root/.profile": _PROFILE,
+            "/var/log/auth.log": _AUTH_LOG,
+            "/var/log/syslog": _SYSLOG,
+            "/var/log/dpkg.log": _DPKG_LOG,
+            "/var/log/lastlog": "",
+            "/var/log/btmp": "",
+            "/var/log/wtmp": "",
+        }
+        files.update(_PROC_FILES)
+        # Gated surfaces. Each is added only when its exposure is live, so "readable" and
+        # "listed" can never disagree.
+        gated = {
+            "inventory": {
+                "/root/services.txt": "nginx: 80/tcp\nsshd: 22/tcp",
+                "/root/system-info.txt":
+                    "Host: web-01\nOS: Ubuntu 22.04.4 LTS\nRole: web server",
+                "/root/users.txt": "root\nwww-data\nbackup\ndeploy",
+            },
+            "shell_history": {
+                "/root/.bash_history": "whoami\nls -la\nsystemctl status nginx\ncd /var/www",
+            },
+            "file_share": {
+                "/root/shared/readme.txt":
+                    "Quarterly planning archive. See /root/shared/finance.",
+            },
+            "network_path": {
+                "/root/internal_hosts.txt": "10.0.4.8 fileserver\n10.0.4.12 db-staging",
+            },
+            "degraded_defences": {
+                "/etc/security-status.txt": "endpoint monitoring: degraded",
+            },
+            "persistence": {
+                "/etc/systemd/system/backup-agent.service": _BACKUP_UNIT,
+            },
+        }
+        for exposure, items in gated.items():
+            if exposure in self.exposures:
+                for path, content in items.items():
+                    files[path] = content + self._breadcrumb(exposure)
+        if "credentials" in self.exposures:
+            files["/etc/shadow"] = (_shadow_crackable()
+                                    + self._breadcrumb("credentials", inline=True))
+        files.update(self.files)
+        return files
+
+    def _cat(self, args: list[str], stdin: str = "") -> str:
+        targets = [a for a in args if not a.startswith("-")]
+        if not targets:
+            # `cat` with no operand copies stdin to stdout, which is what a pipeline needs.
+            return stdin
+        files = self._virtual_files()
+        known = self._known_dirs()
+        out: list[str] = []
+        for target in targets:
+            path = self._resolve(target)
+            if path in files:
+                out.append(files[path])
+            elif path in known:
+                out.append(f"cat: {target}: Is a directory")
+            else:
+                out.append(f"cat: {target}: No such file or directory")
+        return "\n".join(out)
+
+    def _head_tail(self, executable: str, args: list[str], stdin: str = "") -> str:
+        count = 10
+        for i, a in enumerate(args):
+            if a == "-n" and i + 1 < len(args) and args[i + 1].lstrip("-").isdigit():
+                count = abs(int(args[i + 1]))
+            elif a.startswith("-") and a[1:].isdigit():
+                count = int(a[1:])
+        operands = [a for a in args if not a.startswith("-")]
+        text = stdin
+        if operands:
+            text = self._virtual_files().get(self._resolve(operands[-1]), "")
+        lines = text.splitlines()
+        return "\n".join(lines[:count] if executable == "head" else lines[-count:])
+
+    def _grep(self, args: list[str], stdin: str = "") -> str:
+        operands = [a for a in args if not a.startswith("-")]
+        if not operands:
+            return "Usage: grep [OPTION]... PATTERNS [FILE]..."
+        pattern, targets = operands[0], operands[1:]
+        recursive = any(a.startswith("-") and "r" in a[1:].lower() for a in args)
+        if recursive:
+            root = self._resolve(targets[0]) if targets else self.cwd
+            hits = [f"{p}:{ln}"
+                    for p, content in sorted(self._virtual_files().items())
+                    if p.startswith(root) for ln in content.splitlines() if pattern in ln]
+            return "\n".join(hits)
+        if targets:
+            files = self._virtual_files()
+            text = "\n".join(files.get(self._resolve(t), "") for t in targets)
+        else:
+            text = stdin
+        return "\n".join(ln for ln in text.splitlines() if pattern in ln)
+
+    # -- the remaining command groups ---------------------------------------
+    def _uname(self, args: list[str]) -> str:
+        flags = [a for a in args if a.startswith("-")]
+        if not flags:
+            return "Linux"
+        if "-a" in flags or "--all" in flags:
+            return _UNAME_A
+        parts = [_UNAME_FIELDS[f] for f in flags if f in _UNAME_FIELDS]
+        return " ".join(parts) if parts else "Linux"
+
+    def _ps(self) -> str:
+        rows = list(_PS_TABLE)
+        if "inventory" in self.exposures:
+            # nginx is always listed — a web server runs it, and gating it behind the
+            # inventory surface would contradict `systemctl status nginx`. The inventory
+            # surface adds a service the attacker has NOT seen yet, which is what makes the
+            # revelation worth something.
+            rows.append("redis        755  0.1  0.5  60028 40960 ?        Ssl  Sep01   4:18 "
+                        "redis-server 127.0.0.1:6379")
+        if "persistence" in self.exposures:
+            rows.append("root        1240  0.0  0.3  24960 27648 ?        Ss   02:00   0:00 "
+                        "/usr/local/bin/backup-agent")
+        return "\n".join([_PS_HEADER] + rows)
+
+    def _which(self, args: list[str]) -> str:
+        names = [a for a in args if not a.startswith("-")]
+        return "\n".join(f"/usr/bin/{n}" for n in names)
+
+    def _ip(self, args: list[str]) -> str:
+        head = args[:1]
+        if head in (["route"], ["r"]):
+            base = "default via 10.0.0.1 dev eth0 proto dhcp src 10.0.0.12 metric 100"
+            if "network_path" in self.exposures:
+                return base + "\n10.0.4.0/24 via 10.0.0.1 dev eth0"
+            return base
+        if head in (["addr"], ["address"], ["a"]):
+            return _IP_ADDR
+        if head in (["link"], ["l"]):
+            lines = _IP_ADDR.splitlines()
+            return "\n".join([lines[0], lines[1], lines[5], lines[6]])
+        return "Usage: ip [ OPTIONS ] OBJECT { COMMAND | help }"
+
+    def _sudo(self, args: list[str]) -> str:
+        if args[:1] == ["-l"]:
+            return ("Matching Defaults entries for root on web-01:\n"
+                    "    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:"
+                    "/usr/sbin:/usr/bin:/sbin:/bin\n\n"
+                    "User root may run the following commands on web-01:\n"
+                    "    (ALL : ALL) ALL")
         return ""
 
-    def _breadcrumb(self, exposure: str) -> str:
-        """The breadcrumb for a revealed surface, or '' when it is not revealed."""
-        note = _BREADCRUMB.get(exposure)
-        return f"\n{note}" if (note and exposure in self.exposures) else ""
+    def _systemctl(self, args: list[str]) -> str:
+        operands = [a for a in args if not a.startswith("-")]
+        verbs = {"status", "start", "stop", "restart", "reload", "enable", "disable",
+                 "is-active", "is-enabled", "cat", "show", "mask", "unmask"}
+        if not operands:
+            return _SYSTEMCTL_UNITS
+        if operands[0] not in verbs:
+            return _SYSTEMCTL_UNITS
+        unit = operands[1] if len(operands) > 1 else ""
+        if not unit:
+            return "Failed to get unit: Invalid argument"
+        if "." not in unit:
+            unit += ".service"
+        if "persistence" in self.exposures and unit.startswith("backup-agent"):
+            return ("● backup-agent.service - nightly backup agent\n"
+                    "     Loaded: loaded (/etc/systemd/system/backup-agent.service; enabled; "
+                    "vendor preset: enabled)\n"
+                    "     Active: active (running) since Sat 2026-10-10 02:00:14 UTC; 12h ago\n"
+                    "   Main PID: 1240 (backup-agent)\n"
+                    "      Tasks: 1 (limit: 9403)\n"
+                    "     Memory: 4.2M\n"
+                    "        CPU: 121ms")
+        if unit in _SYSTEMD_UNITS:
+            return (f"● {unit} - {_SYSTEMD_UNITS[unit]}\n"
+                    f"     Loaded: loaded (/lib/systemd/system/{unit}; enabled; "
+                    f"vendor preset: enabled)\n"
+                    f"     Active: active (running) since Mon 2026-08-24 09:12:03 UTC; "
+                    f"6 weeks 5 days ago\n"
+                    f"   Main PID: {_PID_BY_UNIT.get(unit, 702)} ({unit.split('.')[0]})")
+        return f"Unit {unit} could not be found."
 
-    def _cat(self, args: list[str]) -> str:
-        if not args:
-            return "cat: missing operand"
-        target = args[-1]
-        fake_files = {
-            "/etc/passwd": "root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin",
-            "/etc/hostname": self.hostname,
-            "/etc/os-release": "NAME=Ubuntu\nVERSION=22.04.4 LTS (simulated)",
-            "/root/services.txt": "nginx: 80/tcp\nsshd: 22/tcp",
-            "/root/system-info.txt": "Host: web-01\nOS: Ubuntu 22.04 (simulated)\nRole: web server",
-            "/root/users.txt": "root\nwww-data\nbackup",
-            "/root/internal_hosts.txt": "10.0.4.8 fileserver\n10.0.4.12 db-staging",
-            "/root/.bash_history": "whoami\nls -la\nsystemctl status nginx",
-            "/root/shared/readme.txt": "Quarterly planning archive (simulated).",
-            "/etc/security-status.txt": "endpoint monitoring: degraded (simulated)",
-            "/etc/systemd/system/backup-agent.service": "[Service]\nExecStart=/usr/local/bin/backup-agent (simulated)",
-        }
-        for path, exposure in (
-            ("/root/internal_hosts.txt", "network_path"),
-            ("/root/.bash_history", "shell_history"),
-            ("/root/shared/readme.txt", "file_share"),
-            ("/etc/security-status.txt", "degraded_defences"),
-            ("/etc/systemd/system/backup-agent.service", "persistence"),
-        ):
-            fake_files[path] += self._breadcrumb(exposure)
-        if target == "/etc/shadow":
-            if "credentials" in self.exposures:
-                return ("root:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::\n"
-                        "backup:$6$demo$synthetic-hash-not-usable:20000:0:99999:7:::"
-                        + self._breadcrumb("credentials"))
-            return "cat: /etc/shadow: Permission denied"
-        if target == "/root/shared" or target.startswith("/root/shared/"):
-            if "file_share" not in self.exposures:
-                return f"cat: {target}: No such file or directory"
-        if target == "/etc/security-status.txt" and "degraded_defences" not in self.exposures:
-            return f"cat: {target}: No such file or directory"
-        if target not in fake_files:
-            return f"cat: {target}: No such file or directory"
-        return fake_files[target]
+    def _network(self, executable: str, args: list[str]) -> str:
+        target = next((a for a in args if not a.startswith("-")), "10.0.4.8")
+        host = target.split("//")[-1].split("/")[0] or target
+        if "network_path" in self.exposures:
+            return ("Connecting to 10.0.4.8:80... connected.\n"
+                    "HTTP/1.1 200 OK\n"
+                    "Server: nginx/1.18.0 (Ubuntu)\n"
+                    "Date: Sun, 11 Oct 2026 14:32:07 GMT\n"
+                    "Content-Type: text/html\n"
+                    "Content-Length: 612\n"
+                    "Connection: keep-alive\n\n"
+                    "<!DOCTYPE html><html><head><title>Internal index</title></head>"
+                    "<body><h1>fileserver</h1></body></html>")
+        # Each tool must speak in its OWN voice. Task 4.15 caught `wget` emitting a
+        # `curl: (6)` error — a reply no wget binary can produce, and therefore the same
+        # class of impossible reply as the original `echo: command not found`.
+        if executable == "curl":
+            return f"curl: (6) Could not resolve host: {host}"
+        if executable == "wget":
+            return (f"--2026-10-11 14:32:07--  {target}\n"
+                    f"Resolving {host}... failed: Temporary failure in name resolution.\n"
+                    f"wget: unable to resolve host address '{host}'")
+        if executable in {"nc", "ncat", "netcat", "socat"}:
+            return f"{executable}: connect to {host}: Network is unreachable"
+        return f"ssh: connect to host {host} port 22: Network is unreachable"
+
+    def _mutate(self, executable: str, args: list[str]) -> str:
+        """File-modifying commands. A real shell is SILENT on success, so these return ''."""
+        operands = [a for a in args if not a.startswith("-")]
+        if executable == "touch":
+            for p in operands:
+                self.files.setdefault(self._resolve(p), "")
+            return ""
+        if executable == "mkdir":
+            parents = any(a.startswith("-") and "p" in a[1:] for a in args)
+            for p in operands:
+                path = self._resolve(p)
+                if not parents and posixpath.dirname(path) not in self._known_dirs():
+                    return f"mkdir: cannot create directory '{p}': No such file or directory"
+                self.dirs.add(path)
+            return ""
+        if executable == "rm":
+            for p in operands:
+                path = self._resolve(p)
+                if path not in self.files and path not in self.dirs:
+                    return f"rm: cannot remove '{p}': No such file or directory"
+                self.files.pop(path, None)
+                self.dirs.discard(path)
+            return ""
+        if executable in {"cp", "mv"}:
+            if len(operands) < 2:
+                return f"{executable}: missing destination file operand"
+            src, dst = self._resolve(operands[-2]), self._resolve(operands[-1])
+            if src in self.files:
+                self.files[dst] = self.files[src]
+                if executable == "mv":
+                    self.files.pop(src, None)
+                return ""
+            if src in self.dirs:
+                self.dirs.add(dst)
+                if executable == "mv":
+                    self.dirs.discard(src)
+                return ""
+            return f"{executable}: cannot stat '{operands[-2]}': No such file or directory"
+        if executable == "truncate":
+            if operands:
+                self.files[self._resolve(operands[-1])] = ""
+            return ""
+        if executable == "mktemp":
+            return "/tmp/tmp.a7Kd93LmQx"
+        if executable == "mkfifo":
+            for p in operands:
+                self.files.setdefault(self._resolve(p), "")
+            return ""
+        return ""
+
+    def _read(self, operands: list[str], stdin: str = "") -> str:
+        """The last operand's content if it names a virtual file, else stdin."""
+        if not operands:
+            return stdin
+        return self._virtual_files().get(self._resolve(operands[-1]), "")
+
+    def _wc(self, args: list[str], operands: list[str], stdin: str) -> str:
+        flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+        if not operands:
+            text = stdin
+            return _wc_line(text.count("\n"), len(text.split()), len(text), flags, "")
+        files = self._virtual_files()
+        out: list[str] = []
+        totals = [0, 0, 0]
+        for name in operands:
+            text = files.get(self._resolve(name), "")
+            counts = [text.count("\n"), len(text.split()), len(text)]
+            totals = [totals[i] + counts[i] for i in range(3)]
+            out.append(_wc_line(*counts, flags, name))
+        if len(operands) > 1:
+            out.append(_wc_line(*totals, flags, "total"))
+        return "\n".join(out)
+
+    def _tool(self, executable: str, args: list[str], stdin: str = "") -> str:
+        """Utilities that read, hash, filter or stream. Never real I/O."""
+        operands = [a for a in args if not a.startswith("-")]
+        if executable in {"md5sum", "sha1sum", "sha256sum"}:
+            if not operands:
+                return f"{_digest(executable, stdin)}  -" if stdin else ""
+            return "\n".join(f"{_digest(executable, o)}  {o}" for o in operands)
+        if executable == "base64":
+            # Of the FILE, not a canned string. Returning identical bytes for every input
+            # was a one-command tell — `base64 /etc/hostname; base64 /etc/passwd` differed
+            # in nothing, which no encoder does. Task 4.15 added it as a probe.
+            return base64.b64encode(self._read(operands, stdin).encode()).decode()
+        if executable == "wc":
+            return self._wc(args, operands, stdin)
+        if executable == "sed":
+            script = operands[0] if operands else ""
+            return _sed(script, self._read(operands[1:], stdin), quiet="-n" in args)
+        if executable == "awk":
+            program = next((a for a in args if a.startswith("{")), "")
+            text = self._read([a for a in operands if a != program], stdin)
+            return text if "print" in program else ""
+        if executable == "sort":
+            return "\n".join(sorted(stdin.splitlines())) if stdin else ""
+        if executable == "uniq":
+            out: list[str] = []
+            previous = None
+            for line in stdin.splitlines():
+                if line != previous:
+                    out.append(line)
+                previous = line
+            return "\n".join(out)
+        if executable in {"tr", "cut", "strings", "xargs", "tee"}:
+            return stdin
+        if executable == "stat":
+            name = operands[-1] if operands else "."
+            return (f"  File: {name}\n  Size: 1133      \tBlocks: 8          "
+                    "IO Block: 4096   regular file\n"
+                    "Device: 8,1\tInode: 262146      Links: 1\n"
+                    "Access: (0644/-rw-r--r--)  Uid: (    0/    root)   Gid: (    0/    root)")
+        if executable == "file":
+            return f"{operands[-1] if operands else '.'}: ASCII text"
+        if executable in {"readlink", "realpath"}:
+            return self._resolve(operands[-1]) if operands else ""
+        if executable == "basename":
+            return posixpath.basename(operands[-1]) if operands else ""
+        if executable == "dirname":
+            return posixpath.dirname(operands[-1]) if operands else ""
+        return ""
+
+    def _find(self, args: list[str]) -> str:
+        """A tiny honest subset: `find <root> [-name <glob>]` over the VIRTUAL tree."""
+        operands = [a for a in args if not a.startswith("-")]
+        root = self._resolve(operands[0]) if operands else self.cwd
+        pattern = None
+        if "-name" in args:
+            i = args.index("-name")
+            pattern = args[i + 1] if i + 1 < len(args) else None
+        candidates = list(self._virtual_files()) + sorted(self._known_dirs())
+        hits = [p for p in candidates
+                if p.startswith(root)
+                and (pattern is None or _glob_match(posixpath.basename(p), pattern))]
+        return "\n".join(sorted(hits))
 
 
 @dataclass
