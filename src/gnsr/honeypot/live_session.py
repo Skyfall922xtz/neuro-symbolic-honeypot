@@ -2942,6 +2942,7 @@ class LiveTurn:
     deception_applied: bool = False
     semantic_used: bool = False
     slm_used: bool = False
+    llm_used: bool = False
     closed: bool = False
     # Task 4.17: the session-level judgement. `posture` is benign / suspicious / malicious,
     # `malice` is a 0..1 gauge, and `disposition_summary` is the one line an operator reads.
@@ -2998,7 +2999,7 @@ class LiveSessionEngine:
                  kg: KnowledgeGraphView | None = None, *, session_id: str | None = None,
                  host: VirtualHost | None = None, semantic: SemanticArm | None = None,
                  alpha: float = DEFAULT_ALPHA, slm=None,
-                 slm_weight: float = SLM_WEIGHT) -> None:
+                 slm_weight: float = SLM_WEIGHT, renderer=None) -> None:
         if not 0.0 <= alpha <= 1.0:
             raise ValueError("alpha must be in [0, 1]")
         if not 0.0 <= slm_weight <= 1.0:
@@ -3013,6 +3014,12 @@ class LiveSessionEngine:
         self.slm = slm
         self.slm_weight = slm_weight
         self._slm_failed = False
+        # Task 5.1. The LLM renderer sits BEHIND the inference layer: the policy decision
+        # is made first and the model only phrases the reply. Optional — when absent or
+        # unavailable the canned response serves, which keeps every existing number
+        # reproducible and the suite hermetic.
+        self.renderer = renderer
+        self.rendered_turns = 0
         self.observations: list[Observation] = []
         self.state = SessionState()
         self.closed = False
@@ -3028,7 +3035,7 @@ class LiveSessionEngine:
     @classmethod
     def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None,
                        semantic: bool = True, alpha: float = DEFAULT_ALPHA,
-                       slm=None) -> "LiveSessionEngine":
+                       slm=None, renderer=None) -> "LiveSessionEngine":
         """Load the training-only pipeline artifacts; no DB or model server is started.
 
         ``semantic=False`` keeps the engine hermetic, which the unit tests use so the
@@ -3046,7 +3053,7 @@ class LiveSessionEngine:
         kg = KnowledgeGraphView.load(processed_dir)
         arm = SemanticArm.load(processed_dir) if semantic else None
         return cls(ref, PolicyPlanner(profiles, kg), kg, session_id=session_id,
-                   semantic=arm, alpha=alpha, slm=slm)
+                   semantic=arm, alpha=alpha, slm=slm, renderer=renderer)
 
     # -- inference ----------------------------------------------------------
     def _blend(self, granular: dict[str, Fraction], semantic: dict[str, float]) -> dict[str, Fraction]:
@@ -3283,6 +3290,25 @@ class LiveSessionEngine:
                                     family=observed_family, tactic=intent)
         deception_applied = self.host.is_coherent(policy.action.key, observed_family, intent)
 
+        # 5b. Task 5.1 — the LLM renderer, BEHIND the decision. The policy (action, mode,
+        # tactic) is already fixed above; the model only phrases the reply. The canned
+        # response is the FALLBACK for every failure mode: endpoint down, budget blown,
+        # rate limited, output rejected by the Filter/Router's validator. The attacker
+        # never sees the difference; the turn records whether rendering happened.
+        llm_used = False
+        if self.renderer is not None:
+            facts = {"action": policy.action.key, "tactic": intent,
+                     "summary": response[:400]}
+            try:
+                rendered = self.renderer.render(normalized_command, facts,
+                                                session_id=self.session_id)
+            except Exception:                              # noqa: BLE001 - never stall SSH
+                rendered = None
+            if rendered is not None:
+                response = rendered
+                llm_used = True
+                self.rendered_turns += 1
+
         closed = normalized_command.split(maxsplit=1)[0].lower() in {"exit", "logout"}
         self.closed = closed or policy.action.key == "terminate"
         elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -3331,6 +3357,7 @@ class LiveSessionEngine:
             deception_applied=deception_applied,
             semantic_used=semantic_used,
             slm_used=slm_used,
+            llm_used=llm_used,
             closed=self.closed,
             posture=disposition.posture,
             posture_confidence=disposition.confidence,
