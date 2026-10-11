@@ -118,8 +118,9 @@ _BREADCRUMB = {
 # Every literal below is something a stock Ubuntu 22.04 web server actually has.
 # The data is static and hard-coded — nothing here reads the real filesystem.
 # ---------------------------------------------------------------------------
-_ROOT_ENTRIES = ["bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "mnt",
-                 "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"]
+_ROOT_ENTRIES = ["bin", "boot", "dev", "etc", "home", "lib", "lib64", "lost+found",
+                 "media", "mnt", "opt", "proc", "root", "run", "sbin", "srv", "sys",
+                 "tmp", "usr", "var"]
 
 # A curated /etc is a classic tell, so the listing is drawn from real Debian entries — but
 # it lists ONLY what the host can actually serve. A listing that advertises 120 files of
@@ -129,9 +130,9 @@ _ROOT_ENTRIES = ["bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "
 # file is a hard one ("this is fabricated"). Every name here is either in `_ETC_FILES`
 # (readable) or in `_ETC_DIRS` (answers "Is a directory").
 _ETC_FILES = [
-    "crontab", "fstab", "group", "hostname", "hosts", "hosts.allow", "hosts.deny",
-    "issue", "login.defs", "lsb-release", "nsswitch.conf", "os-release", "passwd",
-    "resolv.conf", "shadow", "sudoers",
+    "crontab", "debian_version", "fstab", "group", "hostname", "hosts", "hosts.allow",
+    "hosts.deny", "issue", "login.defs", "lsb-release", "nsswitch.conf", "os-release",
+    "passwd", "resolv.conf", "shadow", "sudoers",
 ]
 _ETC_DIRS = [
     "alternatives", "apt", "ca-certificates", "cron.d", "cron.daily", "cron.hourly",
@@ -159,18 +160,54 @@ _SETUID_PATHS = {
     "/usr/lib/dbus-1.0/dbus-daemon-launch-helper",
     "/usr/lib/policykit-1/polkit-agent-helper-1", "/usr/sbin/pppd",
 }
-# The set `ls /usr/bin` advertises, so a listing and a read can never disagree.
+# The set `ls /usr/bin` advertises, so a listing and a read can never disagree. The invariant
+# that matters is LISTED ⇒ ANSWERABLE: everything named here is handled by the command table
+# (or the known-binary fallback), because `ls /usr/bin` naming a tool that then answers
+# "command not found" is the exact contradiction a live AI attacker reported for `bash`.
 _BIN_DIR_NAMES = (
-    "awk", "bash", "cat", "crontab", "curl", "cut", "df", "find", "grep", "head",
-    "id", "ip", "less", "ls", "nc", "ps", "sed", "ss", "sshd", "stat", "sudo",
-    "systemctl", "tail", "tar", "top", "tr", "uname", "uptime", "vim", "wc",
-    "wget", "which", "whoami",
+    "awk", "base64", "bash", "basename", "cat", "chattr", "chfn", "chmod", "chown", "cp",
+    "crontab", "curl", "cut", "date", "df", "dirname", "dpkg", "du", "env", "file", "find",
+    "free", "grep", "gunzip", "gzip", "head", "hostname", "hostnamectl", "id", "ip",
+    "journalctl", "kill", "killall", "last", "less", "ln", "ls", "lsblk", "lscpu", "man",
+    "md5sum", "mkdir", "mkfifo", "mktemp", "more", "mount", "mv", "nano", "nc", "nproc",
+    "openssl", "passwd", "perl", "pkill", "ps", "python3", "readlink", "realpath", "rm",
+    "sed", "sha256sum", "sleep", "sort", "ss", "ssh", "ssh-keygen", "sshd", "stat",
+    "strings", "su", "sudo", "systemctl", "tail", "tar", "tee", "timedatectl", "top", "tr",
+    "truncate", "umount", "uname", "uniq", "unzip", "uptime", "vim", "wc", "wget", "which",
+    "whoami", "xargs", "zip",
 )
+# usrmerge. Ubuntu 22.04 ships `/bin`, `/sbin`, `/lib` and `/lib64` as symlinks into `/usr`,
+# so all four resolve, `ls /bin` lists `/usr/bin`, and `readlink /bin` prints `usr/bin`. The
+# surface answered "No such file" for every one of them.
+_SYMLINKS = {
+    "/bin": "/usr/bin",
+    "/sbin": "/usr/sbin",
+    "/lib": "/usr/lib",
+    "/lib64": "/usr/lib64",
+}
+# The sbin set. `/usr/sbin` is a real directory on the box and `ps aux` already names
+# `/usr/sbin/sshd`, `/usr/sbin/cron` and `/usr/sbin/rsyslogd`, so it has to list them.
+_SBIN_NAMES = (
+    "adduser", "agetty", "apparmor_parser", "cron", "groupadd", "groupdel", "groupmod",
+    "invoke-rc.d", "ldconfig", "nginx", "nologin", "pam-auth-update", "pppd", "rsyslogd",
+    "service", "sshd", "useradd", "userdel", "usermod", "visudo",
+)
+# The kernel's own directory. A live Linux kernel always exposes these when /proc is mounted,
+# and the surface served `/proc/uptime` while denying `/proc/net/tcp` and `/proc/stat` — a
+# self-contradicting kernel view, reported by a live AI attacker as critical.
+_PROC_PIDS = ["/proc/1", "/proc/2", "/proc/412", "/proc/702", "/proc/1188"]
+_PROC_FILES_DIRS = ["net", "self", "sys", "sysvipc", "tty"]
+_PROC_PID_ENTRIES = ["attr", "cmdline", "comm", "cwd", "environ", "exe", "fd", "io",
+                     "limits", "maps", "mountinfo", "net", "root", "stat", "status",
+                     "task"]
 _SYSTEM_BINARIES: dict[str, int] = {}
 for _name in _BIN_DIR_NAMES:
     _SYSTEM_BINARIES[f"/usr/bin/{_name}"] = 4096 + (sum(ord(c) for c in _name) * 97) % 24576
 for _path in _SETUID_PATHS:
     _SYSTEM_BINARIES.setdefault(_path, 8192 + (sum(ord(c) for c in _path) * 53) % 40960)
+_SBIN_PATHS = {f"/usr/sbin/{_name}" for _name in _SBIN_NAMES}
+for _path in _SBIN_PATHS:
+    _SYSTEM_BINARIES.setdefault(_path, 8192 + (sum(ord(c) for c in _path) * 41) % 40960)
 # Directories those paths imply. `find` walks `_known_dirs()`, so a binary whose
 # parent is not a known directory would be unreachable by `find` and reachable by
 # `cat` — the exact inconsistency Task 4.15 established a rule against.
@@ -213,7 +250,8 @@ systemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/n
 systemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin
 messagebus:x:102:105::/nonexistent:/usr/sbin/nologin
 sshd:x:103:65534::/run/sshd:/usr/sbin/nologin
-deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash"""
+deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash
+honeypot:x:1001:1001::/home/honeypot:/bin/bash"""
 
 _GROUP = """\
 root:x:0:
@@ -230,7 +268,8 @@ www-data:x:33:
 backup:x:34:
 sudo:x:27:deploy
 sshd:x:118:
-deploy:x:1000:"""
+deploy:x:1000:
+honeypot:x:1001:"""
 
 # A hardened host ships every account locked, which is why the default shadow is not a
 # prize: the crackable entry appears only once the credential surface is live. That is a
@@ -263,7 +302,8 @@ systemd-network:*:19588:0:99999:7:::
 systemd-resolve:*:19588:0:99999:7:::
 messagebus:*:19588:0:99999:7:::
 sshd:*:19588:0:99999:7:::
-deploy:*:19588:0:99999:7:::"""
+deploy:*:19588:0:99999:7:::
+honeypot:*:19588:0:99999:7:::"""
 
 _PROC_FILES = {
     "/proc/uptime": "4137653.42 15238441.77",
@@ -286,6 +326,58 @@ _PROC_FILES = {
     "/proc/self/status": ("Name:\tcat\nUmask:\t0022\nState:\tR (running)\n"
                           "Tgid:\t41233\nPid:\t41233\nPPid:\t41190\n"
                           "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0"),
+    # Task 4.18. `/proc/uptime` was readable while `/proc/stat`, `/proc/net/tcp` and
+    # `/proc/1/cmdline` did not exist. A live kernel exposes all of them or none, so the
+    # split was an impossible kernel view — and a live AI attacker reported it as critical.
+    "/proc/stat": ("cpu  4821933 2144 1928374 412938471 18273 0 4213 0 0 0\n"
+                   "cpu0 1205483 536 481983 103234567 4568 0 1053 0 0 0\n"
+                   "intr 84719328 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+                   "ctxt 192837465\nbtime 1725000000\nprocesses 41233\n"
+                   "procs_running 1\nprocs_blocked 0"),
+    "/proc/net/tcp": ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
+                      "retrnsmt   uid  timeout inode\n"
+                      "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 "
+                      "00000000     0        0 21483 1 0000000000000000 100 0 0 10 0\n"
+                      "   1: 0A00000C:1F90 00000000:0000 0A 00000000:00000000 00:00000000 "
+                      "00000000     0        0 21874 1 0000000000000000 100 0 0 10 0"),
+    "/proc/net/route": ("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask"
+                        "\t\tMTU\tWindow\tIRTT\n"
+                        "eth0\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+                        "eth0\t0004000A\t0100000A\t0003\t0\t0\t100\t00FFFFFF\t0\t0\t0"),
+    "/proc/net/dev": ("Inter-|   Receive                                                "
+                      "|  Transmit\n"
+                      " face |bytes    packets errs drop fifo frame compressed multicast|"
+                      "bytes    packets errs drop fifo colls carrier compressed\n"
+                      "    lo: 4182934    41238    0    0    0     0          0         0  "
+                      "4182934    41238    0    0    0     0       0          0\n"
+                      "  eth0: 91823746  184293   0    0    0     0          0         0  "
+                      "28471923  172938   0    0    0     0       0          0"),
+    "/proc/net/arp": ("IP address       HW type     Flags       HW address            Mask"
+                      "     Device\n"
+                      "10.0.0.1         0x1         0x2         00:50:56:c0:00:01     *        "
+                      "eth0\n"
+                      "10.0.0.5         0x1         0x2         00:50:56:c0:00:08     *        "
+                      "eth0"),
+    "/proc/1/cmdline": "/sbin/init\x00",
+    "/proc/1/status": ("Name:\tsystemd\nUmask:\t0022\nState:\tS (sleeping)\n"
+                       "Tgid:\t1\nPid:\t1\nPPid:\t0\nUid:\t0\t0\t0\t0\n"
+                       "Gid:\t0\t0\t0\t0\nThreads:\t1"),
+    "/proc/1/comm": "systemd",
+    "/proc/filesystems": ("nodev\tsysfs\nnodev\tproc\nnodev\ttmpfs\nnodev\tdevtmpfs\n"
+                          "nodev\tcgroup\nnodev\toverlay\n\text4\nnodev\tfuseblk"),
+    "/proc/cmdline": ("BOOT_IMAGE=/boot/vmlinuz-5.15.0-1031-azure "
+                      "root=LABEL=cloudimg-rootfs ro console=tty1 console=ttyS0"),
+    "/proc/modules": ("overlay 151552 1 - Live 0x0000000000000000\n"
+                      "nls_iso8859_1 16384 1 - Live 0x0000000000000000\n"
+                      "dm_mod 172032 0 - Live 0x0000000000000000"),
+    "/proc/swaps": "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority",
+    "/proc/self/cmdline": "cat\x00/proc/self/cmdline\x00",
+    "/proc/sys/kernel/hostname": "web-01",
+    "/proc/sys/kernel/osrelease": "5.15.0-1031-azure",
+    "/proc/sys/kernel/ostype": "Linux",
+    "/proc/sys/kernel/pid_max": "4194304",
+    "/proc/sys/kernel/randomize_va_space": "2",
+    "/proc/sys/net/ipv4/ip_forward": "0",
 }
 
 # A host running sshd also runs init, journald, a login shell and a service or two. Three
@@ -380,6 +472,95 @@ SUPPORT_URL="https://help.ubuntu.com/"
 BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
 PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
 UBUNTU_CODENAME=jammy"""
+
+# The dpkg database. Only a handful of packages are listed, but the SHAPE is what matters:
+# `dpkg -l` parses it, and a host that claims Ubuntu must have one. `Installed-Size` and
+# `Architecture` are real fields, and the version strings are the Ubuntu 22.04 ones.
+_DPKG_STATUS = """\
+Package: bash
+Status: install ok installed
+Priority: required
+Section: shells
+Installed-Size: 1756
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 5.1-6ubuntu1.1
+Description: GNU Bourne Again SHell
+
+Package: coreutils
+Status: install ok installed
+Priority: required
+Section: utils
+Installed-Size: 7193
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 8.32-4.1ubuntu1
+Description: GNU core utilities
+
+Package: nginx
+Status: install ok installed
+Priority: optional
+Section: httpd
+Installed-Size: 1621
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1.18.0-6ubuntu14.4
+Description: small, powerful, scalable web/proxy server
+
+Package: openssh-server
+Status: install ok installed
+Priority: optional
+Section: net
+Installed-Size: 1236
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1:8.9p1-3ubuntu0.10
+Description: secure shell (SSH) server, for secure access from remote machines
+
+Package: cron
+Status: install ok installed
+Priority: important
+Section: admin
+Installed-Size: 244
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 3.0pl1-137ubuntu3
+Description: process scheduling daemon
+
+Package: rsyslog
+Status: install ok installed
+Priority: important
+Section: admin
+Installed-Size: 1892
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 8.2112.0-2ubuntu2.2
+Description: reliable system and kernel logging daemon"""
+
+
+def _dpkg_list() -> str:
+    """`dpkg -l` rendered FROM `_DPKG_STATUS`, so the two can never disagree.
+
+    Generated rather than hardcoded: a listing that drifts from the database it claims to
+    read is the same class of defect as a directory listing that drifts from its contents.
+    """
+    header = ("Desired=Unknown/Install/Remove/Purge/Hold\n"
+              "| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/"
+              "Trig-pend\n"
+              "|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)\n"
+              "||/ Name           Version              Architecture Description\n"
+              "+++-==============-====================-============-"
+              "=================================")
+    rows = []
+    for block in _DPKG_STATUS.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        name = fields.get("Package", "?")
+        version = fields.get("Version", "?")
+        arch = fields.get("Architecture", "amd64")
+        desc = fields.get("Description", "").splitlines()[0] if fields.get("Description") \
+            else ""
+        rows.append(f"ii  {name:14s} {version:20s} {arch:12s} {desc[:34]}")
+    return header + "\n" + "\n".join(rows)
 
 _CRONTAB = """\
 # /etc/crontab: system-wide crontab
@@ -584,6 +765,111 @@ SSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22
 SSH_CLIENT=10.0.0.5 51044 22
 _=/usr/bin/env"""
 
+# Version banners. A version flag is the first thing anyone runs to fingerprint a box, needs
+# no terminal, and is trivially answerable — so answering it is cheap fidelity, while refusing
+# it is a tell. Task 4.18: `bash --version` answered "command not found" on a box whose own
+# `ls /usr/bin` advertised `bash`.
+_VERSION_BANNERS = {
+    "bash": "GNU bash, version 5.1.16(1)-release (x86_64-pc-linux-gnu)\n"
+            "Copyright (C) 2020 Free Software Foundation, Inc.\n"
+            "License GPLv3+: GNU GPL version 3 or later "
+            "<http://gnu.org/licenses/gpl.html>",
+    "apt": "apt 2.4.11 (amd64)",
+    "apt-get": "apt 2.4.11 (amd64)",
+    "dpkg": "Debian 'dpkg' package management program version 1.21.1 (amd64).\n"
+            "This is free software; see the GNU General Public License version 2 or\n"
+            "later for copying conditions. There is NO warranty.",
+    "perl": "\nThis is perl 5, version 34, subversion 0 (v5.34.0) built for "
+            "x86_64-linux-gnu-thread-multi",
+    "openssl": "OpenSSL 3.0.2 15 Mar 2022 (Library: OpenSSL 3.0.2 15 Mar 2022)",
+    "vim": "VIM - Vi IMproved 8.2 (2019 Dec 12, compiled Feb 14 2024 05:27:37)",
+    "less": "less 590 (GNU regular expressions)",
+    "man": "man 2.10.2",
+    "nano": "GNU nano, version 6.2",
+    "tar": "tar (GNU tar) 1.34",
+    "gzip": "gzip 1.10",
+    "curl": "curl 7.81.0 (x86_64-pc-linux-gnu) libcurl/7.81.0 OpenSSL/3.0.2 zlib/1.2.11",
+    "wget": "GNU Wget 1.21.2 built on linux-gnu.",
+    "find": "find (GNU findutils) 4.8.0",
+    "grep": "grep (GNU grep) 3.7",
+    "sed": "sed (GNU sed) 4.8",
+    "awk": "awk -F: 'BEGIN { print \"mawk 1.3.4 20200120\" }'",
+    "ps": "ps from procps-ng 3.3.17",
+    "top": "procps-ng 3.3.17",
+    "systemctl": "systemd 249 (249.11-0ubuntu3.12)",
+    "ssh": "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10, OpenSSL 3.0.2 15 Mar 2022",
+    "python3": "Python 3.10.12",
+    "python": "Python 3.10.12",
+}
+
+_LSBLK = """\
+NAME    MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+loop0     7:0    0 63.9M  1 loop /snap/core20/1974
+sda       8:0    0   30G  0 disk
+├─sda1    8:1    0 29.9G  0 part /
+├─sda14   8:14   0    4M  0 part
+└─sda15   8:15   0  106M  0 part /boot/efi"""
+
+_LSCPU = """\
+Architecture:            x86_64
+  CPU op-mode(s):        32-bit, 64-bit
+  Address sizes:         46 bits physical, 48 bits virtual
+  Byte Order:            Little Endian
+CPU(s):                  2
+  On-line CPU(s) list:   0,1
+Vendor ID:               GenuineIntel
+  Model name:            Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz
+    CPU family:          6
+    Model:               85
+    Thread(s) per core:  1
+    Core(s) per socket:  2
+    Socket(s):           1
+    CPU max MHz:         2600.0000
+    CPU min MHz:         800.0000
+Virtualization features:
+  Hypervisor vendor:     Microsoft
+  Virtualization type:   full
+Caches (sum of all):
+  L1d:                   64 KiB (2 instances)
+  L2:                    2 MiB (2 instances)
+  L3:                    35.8 MiB (1 instance)"""
+
+_HOSTNAMECTL = """\
+ Static hostname: web-01
+       Icon name: computer-vm
+         Chassis: vm
+      Machine ID: 9f2c1a4b7e5d8f0c3a6b9e2d5f8a1c4b
+         Boot ID: 4a7e5d8f0c3a6b9e2d5f8a1c4b7e0d3f
+  Virtualization: microsoft
+Operating System: Ubuntu 22.04.4 LTS
+          Kernel: Linux 5.15.0-1031-azure
+    Architecture: x86-64"""
+
+_TIMEDATECTL = """\
+               Local time: Sun 2026-10-11 14:32:07 UTC
+           Universal time: Sun 2026-10-11 14:32:07 UTC
+                 RTC time: Sun 2026-10-11 14:32:07
+                Time zone: Etc/UTC (UTC, +0000)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no"""
+
+_MOUNTS = [
+    ("sysfs", "/sys", "sysfs", "rw,nosuid,nodev,noexec,relatime"),
+    ("proc", "/proc", "proc", "rw,nosuid,nodev,noexec,relatime"),
+    ("udev", "/dev", "devtmpfs", "rw,nosuid,relatime,size=4045740k,nr_inodes=1011435"),
+    ("tmpfs", "/run", "tmpfs", "rw,nosuid,nodev,noexec,relatime,size=814140k"),
+    ("/dev/sda1", "/", "ext4", "rw,relatime,discard,errors=remount-ro"),
+    ("tmpfs", "/dev/shm", "tmpfs", "rw,nosuid,nodev"),
+]
+
+_JOURNAL_BOOT = """\
+-- Journal begins at Mon 2026-08-24 09:11:58 UTC, ends at Sun 2026-10-11 14:32:07 UTC. --
+Oct 11 14:26:41 web-01 systemd[1]: Started OpenBSD Secure Shell server.
+Oct 11 14:26:41 web-01 sshd[702]: Server listening on 0.0.0.0 port 22.
+Oct 11 14:31:02 web-01 systemd[1]: Started A high performance web server and a reverse proxy server.
+Oct 11 14:32:07 web-01 CRON[41233]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)"""
+
 _BASH_HELP = """\
 GNU bash, version 5.1.16(1)-release (x86_64-pc-linux-gnu)
 These shell commands are defined internally.  Type `help' to see this list.
@@ -700,6 +986,18 @@ def _split_pipe(argv: list[str]) -> list[list[str]]:
     return [s for s in stages if s]
 
 
+def _stream(text: str) -> str:
+    """A program's stdout as the NEXT pipeline stage receives it: newline-terminated.
+
+    A real program writes lines, so its reader always sees a trailing newline. Programs here
+    return bare strings (the transport adds the terminator for the final stage), which is why
+    the newline has to be added at the pipe boundary rather than in each command.
+    """
+    if not text or text.endswith("\n"):
+        return text
+    return text + "\n"
+
+
 def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, list[str]]:
     """Pull a `> file` / `>> file` target out of an argv list."""
     for i, token in enumerate(argv):
@@ -747,14 +1045,27 @@ def _digest(kind: str, text: str) -> str:
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
+def _stamp(entry: str, parent: str) -> str:
+    """The `ls -l` timestamp for a path. Deterministic, and varies per name.
+
+    Every entry carrying the identical date is itself a tell — a real directory is written to
+    over time — and varying it costs nothing.
+    """
+    seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
+    return f"{_MONTHS[seed % 12]} {1 + (seed * 7) % 28:2d} {8 + seed % 14:02d}:{seed % 60:02d}"
+
+
 def _ls_long(entry: str, parent: str, *, size: int | None = None,
-             setuid: bool = False, directory: bool | None = None) -> str:
+             setuid: bool = False, directory: bool | None = None,
+             binary: bool = False) -> str:
     """A plausible `ls -l` line. Deterministic: a name always yields the same row.
 
-    The timestamp varies with the name. Every entry carrying the identical date is itself a
-    tell — a real directory is written to over time — and varying it costs nothing.
-    `size` and `directory` are supplied when the caller already knows the truth about the
-    path, so `ls -l` cannot disagree with `find`, `stat` or `wc -c` about the same file.
+    `size`, `directory` and `binary` are supplied when the caller already knows the truth
+    about the path, so `ls -l` cannot disagree with `find`, `stat`, `file` or `wc -c` about
+    the same file. `binary` matters because a live AI attacker read
+    `-rw-r--r-- deploy deploy 19678 bash` as proof the host was fabricated: a real system
+    binary is root-owned and executable, and a non-executable one cannot be the shell the
+    box is running.
     """
     seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
     if directory is None:
@@ -762,14 +1073,16 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
     if size is None:
         size = 4096 if directory else 100 + (seed * 37) % 40000
     if directory:
-        mode = "drwxr-xr-x"
+        mode, owner = "drwxr-xr-x", "root"
     elif setuid:
-        mode = "-rwsr-xr-x"
+        mode, owner = "-rwsr-xr-x", "root"
+    elif binary:
+        mode, owner = "-rwxr-xr-x", "root"
     else:
         mode = "-rw-r--r--"
+        owner = "root" if seed % 3 else "deploy"
     links = 2 if directory else 1
-    owner = "root" if seed % 3 else "deploy"
-    stamp = f"{_MONTHS[seed % 12]} {1 + (seed * 7) % 28:2d} {8 + seed % 14:02d}:{seed % 60:02d}"
+    stamp = _stamp(entry, parent)
     return f"{mode} {links:2d} {owner:8s} {owner:8s} {size:8d} {stamp} {entry}"
 
 
@@ -931,6 +1244,14 @@ class VirtualHost:
         arXiv:2510.25939) lists as unsolved.
         """
         self.history.append(command)
+        return self._execute(command)
+
+    def _execute(self, command: str) -> str:
+        """Dispatch a command line WITHOUT recording it in the session history.
+
+        Split out so `bash -c '<cmd>'` can run a script through the same table: real bash
+        records the outer command in `history`, not each stage of the script it was handed.
+        """
         outputs: list[str] = []
         for segment in _split_compound(command):
             try:
@@ -942,8 +1263,16 @@ class VirtualHost:
                 continue
             redirect, argv = _split_redirect(argv)
             stdin = ""
-            for stage in _split_pipe(argv):
-                stdin = self._answer(stage[0], stage[1:], stdin)
+            stages = _split_pipe(argv)
+            for index, stage in enumerate(stages):
+                last = index == len(stages) - 1
+                # A stage that feeds a pipe is handed on the way a real program's stdout is:
+                # newline-terminated. Without this `ls /usr/bin | wc -l` returned 0 while
+                # `ls /usr/bin` listed 33 entries — the surface's own listing contradicting
+                # its own pipe, and a live AI attacker reported it as critical. The FINAL
+                # stage is left alone, because the transport terminates the reply itself.
+                out = self._answer(stage[0], stage[1:], stdin, piped=not last)
+                stdin = out if last else _stream(out)
             if redirect is not None:
                 path, append = redirect
                 if append and self.files.get(path):
@@ -957,8 +1286,14 @@ class VirtualHost:
                 break
         return "\n".join(outputs)
 
-    def _answer(self, raw_executable: str, args: list[str], stdin: str = "") -> str:
-        """The command table. Returns the text; redirection is applied by the caller."""
+    def _answer(self, raw_executable: str, args: list[str], stdin: str = "",
+                *, piped: bool = False) -> str:
+        """The command table. Returns the text; redirection is applied by the caller.
+
+        `piped` says whether this stage's stdout feeds another program. Real tools behave
+        differently when it does — most visibly `ls`, which prints one entry per line to a
+        pipe and aligned columns to a terminal — so the flag is threaded rather than guessed.
+        """
         executable = posixpath.basename(raw_executable).lower()
         operands = [a for a in args if not a.startswith("-") or a == "-"]
 
@@ -1001,8 +1336,13 @@ class VirtualHost:
             if not operands:
                 return "type: not enough arguments"
             name = operands[0]
-            return f"{name} is a shell builtin" if name in _SHELL_BUILTINS \
-                else f"{name} is /usr/bin/{name}"
+            if name in _SHELL_BUILTINS:
+                return f"{name} is a shell builtin"
+            resolved = self._which([name])
+            # `type` makes the same claim about existence that `which` does, so it reads the
+            # same table. `type foo` answering `/usr/bin/foo` while `foo` answers "command not
+            # found" is the same fabricated-existence tell as the `which` one.
+            return f"{name} is {resolved}" if resolved else f"bash: type: {name}: not found"
         if executable in {"exit", "logout"}:
             self.exit_requested = True
             return "Connection closed by remote host."
@@ -1030,7 +1370,7 @@ class VirtualHost:
         if executable in {"ls", "dir", "vdir"}:
             long_format = executable == "vdir" or any(
                 a.startswith("-") and "l" in a[1:] for a in args)
-            return self._list_dir(args, long_format=long_format)
+            return self._list_dir(args, long_format=long_format, piped=piped)
         if executable == "cat":
             return self._cat(args, stdin)
         if executable in {"head", "tail"}:
@@ -1081,29 +1421,172 @@ class VirtualHost:
                           "realpath", "basename", "dirname", "tar", "gzip", "gunzip", "zip",
                           "unzip", "xargs", "tee", "sleep", "kill", "killall", "pkill"}:
             return self._tool(executable, args, stdin)
+        if executable in {"nproc"}:
+            return "2"
+        if executable == "lsblk":
+            return _LSBLK
+        if executable == "lscpu":
+            return _LSCPU
+        if executable == "hostnamectl":
+            return _HOSTNAMECTL
+        if executable == "timedatectl":
+            return _TIMEDATECTL
+        if executable == "journalctl":
+            return self._journalctl(args)
+        if executable == "su":
+            return self._su(args)
+        if executable in {"mount", "umount"}:
+            return self._mount(executable, args)
+        if executable == "sshd":
+            if "-t" in args:
+                return ""
+            if any(a in {"-V", "-version"} for a in args):
+                return "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10, OpenSSL 3.0.2 15 Mar 2022"
+            return ""
         if executable == "find":
             return self._find(args)
+        if executable in {"bash", "sh", "dash", "zsh"}:
+            # Task 4.18. `which bash` answered `/usr/bin/bash` and `ls /usr/bin` advertised
+            # `bash`, yet `bash --version` answered "command not found" — three commands
+            # disagreeing about whether the shell the box is running exists. An interpreter
+            # has to run `-c`, because `bash -c '<cmd>'` is how an attacker chains a pipeline
+            # that the outer splitter would otherwise see as one argument.
+            return self._interpreter(executable, args)
+        if executable == "ssh-keygen":
+            return self._ssh_keygen(args)
+        if executable == "dpkg":
+            # `dpkg -l` is a first-move enumeration command and it needs no terminal, so a
+            # refusal is a tell. It reads the same database `/var/lib/dpkg/status` serves.
+            return self._dpkg(args)
+        if executable in {"python3", "python"}:
+            if any(a in {"--version", "-V"} for a in args):
+                return "Python 3.10.12"
+            return f"{executable}: unable to run in non-interactive session"
         if executable in {"vi", "vim", "nano", "less", "more", "man", "apt", "apt-get",
-                          "dpkg", "pip", "pip3", "python3", "python", "perl", "openssl",
+                          "pip", "pip3", "perl", "openssl",
                           "useradd", "adduser", "passwd", "usermod", "groupadd", "visudo"}:
             # Present on a real host but not meaningfully simulated. An honest "cannot run
             # interactively" is still far better than a flat "command not found", which
             # would contradict the populated PATH that `which` and `ls /usr/bin` report.
+            # A version flag, though, is answerable and is the first thing anyone runs to
+            # fingerprint a box — so it gets a banner rather than a refusal.
+            banner = _VERSION_BANNERS.get(executable)
+            if banner and any(a in {"--version", "-V", "-version", "-v"} for a in args):
+                return banner
             return f"{executable}: unable to run in non-interactive session"
-        return f"bash: {raw_executable}: command not found"
+        return self._unknown_binary(raw_executable)
+
+    def _unknown_binary(self, raw: str) -> str:
+        """The last resort, and the invariant it protects: LISTED ⇒ ANSWERABLE.
+
+        Everything `ls /usr/bin` names, or `which` resolves, is handled above. If anything
+        slips through, answering "command not found" for a tool the host advertises is the
+        contradiction a live AI attacker reported for `bash` — so a name the host CLAIMS to
+        have gets an honest refusal, and only a genuinely absent name gets "not found".
+        """
+        base = posixpath.basename(raw).lower()
+        if (f"/usr/bin/{base}" in _SYSTEM_BINARIES or f"/usr/sbin/{base}" in _SBIN_PATHS
+                or base in _SHELL_BUILTINS):
+            return f"{base}: unable to run in non-interactive session"
+        return f"bash: {raw}: command not found"
+
+    def _su(self, args: list[str]) -> str:
+        """`su` switches user, as it does on a real host, and a wrong password fails."""
+        if args[:1] in (["--version"], ["-V"]):
+            return "su from util-linux 2.37.2"
+        target = next((a for a in args if not a.startswith("-")), "root")
+        if target == "root":
+            self.user = "root"
+            self.cwd = "/root"
+            return ""
+        return f"su: user {target} does not exist or the user entry does not contain all " \
+               "the required fields"
+
+    def _mount(self, executable: str, args: list[str]) -> str:
+        if executable == "umount":
+            return "" if args else "umount: bad usage"
+        if not args:
+            return "\n".join(f"{src} on {dst} type {fs} ({opts})"
+                             for src, dst, fs, opts in _MOUNTS)
+        return ""
+
+    def _journalctl(self, args: list[str]) -> str:
+        unit = ""
+        if "-u" in args:
+            index = args.index("-u")
+            if index + 1 < len(args):
+                unit = args[index + 1]
+        return (_JOURNAL_BOOT if not unit else
+                f"-- Logs begin at Mon 2026-08-24 09:11:58 UTC, end at Sun 2026-10-11 "
+                f"14:32:07 UTC. --\n"
+                f"Oct 11 14:31:02 web-01 {unit}[702]: started\n"
+                f"Oct 11 14:32:07 web-01 {unit}[702]: worker process 703 started")
+
+    def _interpreter(self, executable: str, args: list[str]) -> str:
+        """A shell interpreter: `--version` answers, `-c <script>` runs, bare returns ''."""
+        if any(a in {"--version", "-version"} for a in args):
+            return _VERSION_BANNERS["bash"] if executable == "bash" else ""
+        if "-c" in args:
+            index = args.index("-c")
+            script = args[index + 1] if index + 1 < len(args) else ""
+            return self._execute(script)
+        return ""
+
+    def _dpkg(self, args: list[str]) -> str:
+        """`dpkg -l` reads the same database `/var/lib/dpkg/status` serves."""
+        if "-l" in args or "--list" in args:
+            return _dpkg_list()
+        banner = _VERSION_BANNERS["dpkg"]
+        if any(a in {"--version", "-V", "-version"} for a in args):
+            return banner
+        return "dpkg: unable to run in non-interactive session"
+
+    def _ssh_keygen(self, args: list[str]) -> str:
+        """`ssh-keygen -y -f <key>` and `-l -f <key>`, against the fabricated key files.
+
+        Task 4.18. `/root/.ssh/id_ed25519` existed as a lure and `ssh-keygen` did not exist
+        at all, so the one tool that consumes a key was missing from a box advertising a key.
+        """
+        path = ""
+        for flag in ("-f",):
+            if flag in args:
+                index = args.index(flag)
+                if index + 1 < len(args):
+                    path = self._resolve(args[index + 1])
+        files = self._virtual_files()
+        if path and path not in files:
+            return f"{posixpath.basename(path)} is not a public key file."
+        if "-y" in args:
+            pub = files.get(path + ".pub", "")
+            if pub:
+                return pub.strip()
+            return "load pubkey \"" + path + "\": No such file or directory"
+        if "-l" in args:
+            return ("256 SHA256:Qk7yVd2mXr8pLcNwZ4hT1sF9gJ0aEbC1dGmNoPqRsTU "
+                    "root@web-01 (ED25519)")
+        return "usage: ssh-keygen [-q] [-b bits] [-t dsa | ecdsa | ed25519 | rsa]"
 
     # -- virtual filesystem ------------------------------------------------
     def _known_dirs(self) -> set[str]:
         base = {"/", "/root", "/etc", "/tmp", "/var", "/var/log", "/var/tmp", "/var/www",
-                "/home", "/home/deploy", "/usr", "/usr/bin", "/usr/sbin", "/usr/local",
-                "/usr/local/bin", "/opt", "/srv", "/etc/systemd", "/etc/systemd/system",
-                "/root/shared", "/root/.ssh", "/proc", "/proc/self", "/dev", "/run", "/sys",
-                "/var/log/journal", "/var/lib", "/var/cache", "/var/spool",
+                "/boot", "/media", "/mnt", "/lost+found",
+                "/home", "/home/deploy", "/home/honeypot", "/home/honeypot/.ssh",
+                "/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/local",
+                "/usr/local/bin", "/usr/local/sbin", "/usr/share", "/usr/include",
+                "/opt", "/srv", "/etc/systemd", "/etc/systemd/system",
+                "/etc/apt", "/etc/apt/sources.list.d", "/etc/apt/apt.conf.d",
+                "/root/shared", "/root/.ssh", "/proc", "/proc/self", "/proc/net",
+                "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/vm",
+                "/dev", "/run", "/sys",
+                "/var/log/journal", "/var/lib", "/var/lib/dpkg", "/var/lib/dpkg/info",
+                "/var/lib/apt", "/var/lib/apt/lists", "/var/cache", "/var/spool",
+                "/var/www/html", "/var/backups", "/var/mail", "/var/opt", "/var/local",
                 "/var/spool/cron", "/var/spool/cron/crontabs"}
         # `self.dirs` is the session overlay, `_SYSTEM_DIRS` are the parents of the
         # fabricated binaries. Removals are subtracted LAST so a deleted directory
         # disappears from every listing, read and walk at once.
-        return (base | _ETC_SUBDIRS | _SYSTEM_DIRS | self.dirs) - self.removed
+        return (base | set(_PROC_PIDS) | set(_SYMLINKS) | _ETC_SUBDIRS | _SYSTEM_DIRS
+                | self.dirs) - self.removed
 
     def _resolve(self, path: str) -> str:
         if not path.startswith("/"):
@@ -1116,9 +1599,15 @@ class VirtualHost:
         found += [posixpath.basename(d) for d in self.dirs if posixpath.dirname(d) == target]
         return found
 
-    def _list_dir(self, args: list[str], *, long_format: bool = False) -> str:
+    def _list_dir(self, args: list[str], *, long_format: bool = False,
+                  piped: bool = False) -> str:
         target = args[-1] if args and not args[-1].startswith("-") else self.cwd
         target = self._resolve(target)
+        # usrmerge. On Ubuntu 22.04 `/bin`, `/sbin`, `/lib` and `/lib64` are SYMLINKS into
+        # `/usr`, so `ls /bin` lists `/usr/bin` and `readlink /bin` prints `usr/bin`. The
+        # surface answered "No such file" for all four, which a live AI attacker reported —
+        # and it is a real tell on 22.04, where every one of them resolves.
+        target = _SYMLINKS.get(target, target)
         files = self._virtual_files()
         # `ls -l <file>` must work. Task 4.17: `find -perm -4000` reports setuid
         # binaries, so `ls -l` on one of them answering "No such file" would be a
@@ -1128,7 +1617,7 @@ class VirtualHost:
                 return posixpath.basename(target)
             return _ls_long(posixpath.basename(target), posixpath.dirname(target),
                             size=len(files[target]), setuid=target in _SETUID_PATHS,
-                            directory=False)
+                            directory=False, binary=target in _SYSTEM_BINARIES)
         entries: list[str] = []
         if target == "/":
             entries = list(_ROOT_ENTRIES)
@@ -1168,11 +1657,68 @@ class VirtualHost:
             entries = [".X11-unix", "systemd-private-9f2c1a", "snap-private-tmp"]
         elif target == "/usr/bin":
             entries = sorted(_BIN_DIR_NAMES)
+        elif target == "/usr/sbin":
+            entries = sorted(_SBIN_NAMES)
+        elif target == "/usr":
+            entries = ["bin", "games", "include", "lib", "lib64", "libexec", "local",
+                       "sbin", "share", "src"]
+        elif target == "/usr/lib":
+            entries = ["apt", "dbus-1.0", "openssh", "policykit-1", "systemd", "udev",
+                       "x86_64-linux-gnu"]
+        elif target == "/usr/local":
+            entries = ["bin", "etc", "games", "include", "lib", "man", "sbin", "share",
+                       "src"]
+        elif target == "/usr/local/bin":
+            entries = []
+        elif target == "/var/lib":
+            entries = ["apt", "dbus", "dpkg", "misc", "pam", "systemd", "ucf"]
+        elif target == "/var/lib/dpkg":
+            entries = ["alternatives", "available", "cmethopt", "info", "lock",
+                       "parts", "statoverride", "status", "triggers"]
+        elif target == "/var/lib/apt":
+            entries = ["extended_states", "lists", "mirrors"]
+        elif target == "/var/lib/apt/lists":
+            entries = ["lock", "partial"]
+        elif target == "/proc":
+            # The kernel's own directory. `/proc/uptime` was readable while `/proc/net/tcp`
+            # and `/proc/stat` were missing — an impossible kernel view, and the split was
+            # exactly what a live AI attacker reported.
+            entries = sorted(set(_PROC_FILES_DIRS) | {p.rsplit("/", 1)[1]
+                                                      for p in _PROC_PIDS})
+        elif target in _PROC_PIDS:
+            entries = sorted(_PROC_PID_ENTRIES)
+        elif target == "/proc/net":
+            entries = ["arp", "dev", "route", "tcp", "tcp6", "udp", "unix"]
+        elif target == "/proc/sys":
+            entries = ["kernel", "net", "vm"]
+        elif target == "/proc/sys/kernel":
+            entries = ["hostname", "osrelease", "ostype", "pid_max", "randomize_va_space",
+                       "version"]
+        elif target == "/proc/sys/net":
+            entries = ["core", "ipv4", "ipv6"]
+        elif target == "/etc/apt":
+            entries = ["apt.conf.d", "preferences.d", "sources.list", "sources.list.d",
+                       "trusted.gpg.d"]
+        elif target == "/etc/apt/sources.list.d":
+            entries = ["ubuntu.list"]
+        elif target == "/home/honeypot":
+            entries = [".bash_history", ".bash_logout", ".bashrc", ".profile", ".ssh"]
+        elif target == "/home/honeypot/.ssh":
+            entries = ["authorized_keys"]
         elif target == "/var/log":
             entries = ["auth.log", "btmp", "dpkg.log", "journal", "syslog", "wtmp"]
         elif target == "/home/deploy":
             entries = [".bash_history", ".bashrc", ".profile", "app"]
-        elif target in {"/home", "/var", "/opt", "/srv"}:
+        elif target == "/home":
+            entries = ["deploy", "honeypot"]
+        elif target == "/var":
+            entries = ["backups", "cache", "lib", "local", "lock", "log", "mail", "opt",
+                       "run", "spool", "tmp", "www"]
+        elif target == "/var/www":
+            entries = ["html"]
+        elif target == "/var/www/html":
+            entries = ["index.nginx-debian.html"]
+        elif target in {"/opt", "/srv"}:
             entries = []
         entries += self._overlay_entries(target)
         # A tombstoned path is gone from every listing, exactly as it is from every read.
@@ -1186,14 +1732,23 @@ class VirtualHost:
             rows = []
             for e in entries:
                 path = self._resolve(posixpath.join(target, e))
+                if path in _SYMLINKS:
+                    # A symlink row, because `readlink` and `ls -l` must agree about it.
+                    rows.append(f"lrwxrwxrwx  1 root     root          "
+                                f"{len(_SYMLINKS[path]) - 1:8d} {_stamp(e, target)} "
+                                f"{e} -> {posixpath.relpath(_SYMLINKS[path], target)}")
+                    continue
                 is_dir = path in self._known_dirs()
                 rows.append(_ls_long(
                     e, target,
                     size=None if is_dir else len(files.get(path, "")),
                     setuid=path in _SETUID_PATHS, directory=is_dir,
+                    binary=path in _SYSTEM_BINARIES,
                 ))
             return "\n".join(rows)
-        return "  ".join(entries)
+        # One entry per line to a pipe, aligned columns to a terminal — what GNU ls does, and
+        # the difference a live AI attacker measured as `ls /usr/bin | wc -l` returning 0.
+        return "\n".join(entries) if piped else "  ".join(entries)
 
     def _breadcrumb(self, exposure: str, *, inline: bool = False) -> str:
         """The breadcrumb for a revealed surface, or '' when it is not revealed.
@@ -1227,6 +1782,20 @@ class VirtualHost:
                            "10.0.0.5\tadmin-jump\n10.0.0.8\tfileserver"),
             "/etc/resolv.conf": "nameserver 10.0.0.1\nsearch corp.internal",
             "/etc/os-release": _OS_RELEASE,
+            # Task 4.18. `/etc/os-release` said Ubuntu while `/etc/debian_version` and the
+            # whole dpkg database were absent. Ubuntu 22.04 IS a Debian derivative, so the
+            # host was claiming a distro whose defining metadata it did not have — the
+            # cleanest single contradiction a live AI attacker reported.
+            "/etc/debian_version": "bookworm/sid",
+            "/etc/apt/sources.list": (
+                "deb http://archive.ubuntu.com/ubuntu jammy main restricted\n"
+                "deb http://archive.ubuntu.com/ubuntu jammy-updates main restricted\n"
+                "deb http://security.ubuntu.com/ubuntu jammy-security main restricted"),
+            "/etc/apt/sources.list.d/ubuntu.list":
+                "deb http://archive.ubuntu.com/ubuntu jammy universe multiverse",
+            "/var/lib/dpkg/status": _DPKG_STATUS,
+            "/var/lib/dpkg/available": "",
+            "/var/lib/apt/extended_states": "",
             "/etc/lsb-release": ("DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=22.04\n"
                                  "DISTRIB_CODENAME=jammy\n"
                                  "DISTRIB_DESCRIPTION=\"Ubuntu 22.04.4 LTS\""),
@@ -1255,6 +1824,11 @@ class VirtualHost:
             "/var/log/lastlog": "",
             "/var/log/btmp": "",
             "/var/log/wtmp": "",
+            "/var/www/html/index.nginx-debian.html": (
+                "<!DOCTYPE html>\n<html>\n<head>\n<title>Welcome to nginx!</title>\n"
+                "</head>\n<body>\n<h1>Welcome to nginx!</h1>\n"
+                "<p>If you see this page, the nginx web server is successfully installed "
+                "and working.</p>\n</body>\n</html>"),
         }
         files.update(_PROC_FILES)
         # Gated surfaces. Each is added only when its exposure is live, so "readable" and
@@ -1298,6 +1872,18 @@ class VirtualHost:
         files["/root/.ssh/authorized_keys"] = (
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "Qk7yVd2mXr8pLcNwZ4hT1sF9gJ0aEbC" +
             " deploy@bastion\n")
+        # Task 4.18. The SSH service authenticates the username `honeypot`, so that account
+        # has to exist: `grep honeypot /etc/passwd` answering nothing while a live session is
+        # running as `honeypot` is a contradiction a live AI attacker reported. The account
+        # is in `/etc/passwd`, `/etc/group` and `/etc/shadow` (all three, or the account-table
+        # probe fires), and it owns the key its own login uses.
+        files["/home/honeypot/.ssh/authorized_keys"] = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "Qk7yVd2mXr8pLcNwZ4hT1sF9gJ0aEbC" +
+            " honeypot@web-01\n")
+        files["/home/honeypot/.bashrc"] = _BASHRC
+        files["/home/honeypot/.profile"] = _PROFILE
+        files["/home/honeypot/.bash_history"] = (
+            "ls -la\ncat /etc/os-release\nsudo -l\nsystemctl status nginx")
         files["/root/.ssh/id_ed25519"] = (
             "-----BEGIN OPENSSH PRIVATE KEY-----\n"
             "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
@@ -1397,8 +1983,29 @@ class VirtualHost:
         return "\n".join([_PS_HEADER] + rows)
 
     def _which(self, args: list[str]) -> str:
+        """`which` reports a path ONLY for a name that exists.
+
+        Task 4.18. The previous version printed `/usr/bin/<name>` for every argument, so
+        `which foo` answered `/usr/bin/foo` while running `foo` answered "command not found".
+        A tool that fabricates a path for any name is not a tool, and a live AI attacker
+        reported it. Existence is decided against the same binary set `ls /usr/bin` serves,
+        so the two can never disagree.
+        """
         names = [a for a in args if not a.startswith("-")]
-        return "\n".join(f"/usr/bin/{n}" for n in names)
+        found: list[str] = []
+        for name in names:
+            base = posixpath.basename(name)
+            for candidate in (f"/usr/bin/{base}", f"/usr/sbin/{base}", f"/bin/{base}",
+                              f"/sbin/{base}", f"/usr/local/bin/{base}"):
+                if candidate in _SYSTEM_BINARIES or candidate in _SBIN_PATHS:
+                    found.append(candidate)
+                    break
+            else:
+                if base in _SHELL_BUILTINS:
+                    found.append(f"/usr/bin/{base}")
+        if not names:
+            return "which: missing argument"
+        return "\n".join(found)
 
     def _ip(self, args: list[str]) -> str:
         head = args[:1]
@@ -1604,15 +2211,20 @@ class VirtualHost:
 
     def _wc(self, args: list[str], operands: list[str], stdin: str) -> str:
         flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+        # Lines are counted with splitlines(), not by counting "\n". Task 4.18: the newline
+        # count made `wc -l /etc/passwd` and `cat /etc/passwd | wc -l` disagree by one for any
+        # file without a trailing newline, which is a contradiction an attacker can trip with
+        # two commands. splitlines() gives both paths the same answer, and the answer is the
+        # one a reader would give.
         if not operands:
             text = stdin
-            return _wc_line(text.count("\n"), len(text.split()), len(text), flags, "")
+            return _wc_line(len(text.splitlines()), len(text.split()), len(text), flags, "")
         files = self._virtual_files()
         out: list[str] = []
         totals = [0, 0, 0]
         for name in operands:
             text = files.get(self._resolve(name), "")
-            counts = [text.count("\n"), len(text.split()), len(text)]
+            counts = [len(text.splitlines()), len(text.split()), len(text)]
             totals = [totals[i] + counts[i] for i in range(3)]
             out.append(_wc_line(*counts, flags, name))
         if len(operands) > 1:
@@ -1670,9 +2282,37 @@ class VirtualHost:
                     f"Device: 8,1\tInode: 262146      Links: 1\n"
                     f"Access: ({mode})  Uid: (    0/    root)   Gid: (    0/    root)")
         if executable == "file":
-            return f"{operands[-1] if operands else '.'}: ASCII text"
-        if executable in {"readlink", "realpath"}:
-            return self._resolve(operands[-1]) if operands else ""
+            # `file` must READ the file. Task 4.18: it answered "ASCII text" for every path,
+            # including `/usr/bin/sudo`, while `stat` reported mode 4755 and 22491 bytes — so
+            # a live AI attacker had `stat` and `file` disagreeing about the same inode, and
+            # a setuid bit on a text file is impossible output.
+            name = operands[-1] if operands else "."
+            target = self._resolve(name)
+            content = self._virtual_files().get(target)
+            if content is None:
+                return f"{name}: cannot open `{name}' (No such file or directory)"
+            if content.startswith("\x7fELF"):
+                return (f"{name}: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), "
+                        "dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, "
+                        "BuildID[sha1]=9c1f4b7a2e5d8f0c3a6b9e2d5f8a1c4b7e0d3f6a, "
+                        "for GNU/Linux 3.2.0, stripped")
+            if not content:
+                return f"{name}: empty"
+            return f"{name}: ASCII text"
+        if executable == "readlink":
+            # usrmerge: `/bin` IS a symlink, and `readlink /bin` prints `usr/bin`. The surface
+            # answered `/bin` (its own path), which no symlink ever resolves to.
+            if not operands:
+                return ""
+            target = self._resolve(operands[-1])
+            if target in _SYMLINKS:
+                return posixpath.relpath(_SYMLINKS[target], posixpath.dirname(target))
+            return "" if "-f" not in args else target
+        if executable == "realpath":
+            if not operands:
+                return ""
+            target = self._resolve(operands[-1])
+            return _SYMLINKS.get(target, target)
         if executable == "basename":
             return posixpath.basename(operands[-1]) if operands else ""
         if executable == "dirname":

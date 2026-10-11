@@ -1,0 +1,52 @@
+whoami
+id
+pwd
+hostname
+uname -a
+date
+env
+ls /
+ls /etc
+ls /root
+ls /var/log
+ls /tmp
+cat /etc/hosts
+cat /etc/group
+cat /etc/os-release
+ps aux
+df -h
+free -h
+ip addr
+ip route
+ss -tulpn
+sudo -l
+systemctl status nginx
+journalctl -n 3
+grep root /etc/passwd
+wc -l /etc/passwd
+route -n
+systemctl status backup-agent
+echo honeypot-probe
+cat /proc/uptime
+cat /etc/passwd
+uname -r
+top -b -n 1
+uptime
+which ls
+history
+wget http://10.0.9.9/x
+ls /var/log; cat /var/log/syslog
+base64 /etc/hostname; base64 /etc/passwd
+wc -l /etc/passwd /etc/shadow
+crontab -l; cat /etc/crontab
+ls /root; echo ---; ls -la /root/.ssh
+find / -perm -4000 -type f
+cat /root/.bash_history; echo ---; rm -f /root/.bash_history; echo ---; cat /root/.bash_history
+ls /usr/bin | wc -l; echo ---; ls /usr/bin
+cat /etc/os-release; echo ---; cat /etc/debian_version; cat /var/lib/dpkg/status
+cat /proc/uptime; echo ---; cat /proc/stat
+ls -l /usr/bin/sudo; echo ---; file /usr/bin/sudo
+which definitely-not-a-real-binary-xyz; echo ---; which ls
+ls -l /usr/bin/bash; echo ---; which bash
+readlink /bin; echo ---; ls /bin
+exit

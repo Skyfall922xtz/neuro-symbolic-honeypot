@@ -437,6 +437,54 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       an intruder. Shown on the dashboard as a `SESSION POSTURE` card with a malice gauge;
       the old card is relabelled `PER-COMMAND TACTIC` so the two claims are not confused.
 
+- [x] **4.18** **The pipeline, the distro metadata, and `LISTED ⇒ ANSWERABLE`** *(2026-10-11)*
+      — `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
+      `scripts/65_build_live_battery.py`, `scripts/66_verify_task_4_18.py` *(gate 76/76)*.
+      **Source: a SECOND live AI attacker, run blind.** Seven findings, six reproduced.
+      * **`ls /usr/bin | wc -l` returned 0** while `ls /usr/bin` listed 91 entries. The listing
+        was a terminal-shaped string with no trailing newline, so the pipe's reader counted
+        zero — the host contradicting its own pipe. Fixed with a named boundary, `_stream()`,
+        applied between stages only, plus a `piped` flag threaded into the command table
+        because real tools behave differently to a pipe (`ls` switches to one-per-line).
+        **This exposed a second-order bug**: once the boundary existed, `cat F | wc -l` and
+        `wc -l F` disagreed by one for any file without a trailing newline, so `_wc` now
+        counts with `splitlines()`. The gate asserts the agreement for four files.
+      * **Ubuntu with no Debian behind it.** `/etc/os-release` claimed Ubuntu while
+        `/etc/debian_version` and the whole dpkg database were absent. Ubuntu IS Debian, so
+        the host asserted an identity its own files denied. Both files added, plus
+        `/var/lib/dpkg/status` and a `dpkg -l` **generated from that database** so the listing
+        cannot drift from what it claims to read.
+      * **A split kernel view.** `/proc/uptime` was readable while `/proc/stat`,
+        `/proc/net/tcp` and `/proc/1/cmdline` did not exist. A live kernel exposes all or
+        none. `_PROC_FILES` went from 6 entries to ~20, and `ls /proc` lists its own pids.
+      * **Tools disagreeing about one inode.** `stat` reported a 22491-byte setuid file while
+        `file` answered `ASCII text` — `file` was hardcoded. It now reads the file it
+        describes and reports ELF from the magic.
+      * **`which bash` resolved `/usr/bin/bash`; `bash --version` answered "command not
+        found"; `ls -l` showed `-rw-r--r-- deploy deploy`.** The generalisation is the
+        invariant **`LISTED ⇒ ANSWERABLE`**: anything the host names must answer *something*.
+        `bash`/`sh` are now real interpreters (`-c` runs through the same table, which is how
+        `bash -c "cat /etc/passwd | nc …"` works), `_VERSION_BANNERS` answers `--version` for
+        24 tools, `_unknown_binary()` is the honest last resort, and `which`/`type` read the
+        same table so existence claims cannot disagree with each other. The gate iterates
+        every entry of `ls /usr/bin` and requires a non-"not found" reply.
+      * **The authenticated account did not exist.** `grep honeypot /etc/passwd` answered
+        nothing while a live session ran as `honeypot`. The account is now in `/etc/passwd`,
+        `/etc/group` and `/etc/shadow` — all three, or the account-table probe fires.
+      * **`readlink /bin` returned `/bin`** — the link's own path, which no symlink resolves
+        to. usrmerge symlinks are now modelled: `ls /bin` follows into `/usr/bin`, `ls -l /`
+        shows `bin -> usr/bin`.
+      **The instrument: 27 → 29 command probes (+5 transport).** Seven cross-command probes,
+      each requiring BOTH halves. Live re-capture from the guest: **29/29 probe coverage,
+      0 of 34 fired**, resistance 1.000, identification `OpenSSH_8.9p1`.
+      **Two corrections to the attacker's report, recorded because a report that is 6/7 right
+      still needs the seventh named.** `/bin`/`/sbin`: the agent concluded "No such file" was
+      *correct* on usrmerge Ubuntu and excluded it as a false positive — backwards, since
+      usrmerge made them symlinks, so the tell was real and is now a probe. `bash`'s size: the
+      mode and owner were genuine; the size claim is weaker and is left as a residual,
+      because materialising realistic bodies for ~110 binaries per command would cost ~50 MB
+      of string building per keystroke.
+
 - [x] **4.15** **Surface fidelity — and a probe suite that did not go blind** *(2026-10-11)* —
       `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
       `scripts/60_verify_task_4_15.py` *(gate 40/40)*.
@@ -595,7 +643,10 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
 | 2026-10-11 | **The per-command tactic was never "intent", and reporting it as such was a modelling error rather than a classifier error.** A single short command genuinely does not determine a technique — there are fourteen tactics and the evidence is not in one line — so `cat /etc/shadow` reading as *discovery* while `whoami` reads as *stealth* is the estimator behaving correctly on the wrong question. The operator question is three-way and session-level: *is this hostile?* `disposition.py` answers that separately, and the two quantities need **opposite** statistics — the tactic posterior decays because the attacker's phase changes, the disposition is cumulative because "he read `/etc/shadow`" is a fact that does not un-happen. Both are now reported, and the gate asserts they disagree on at least one command, because that disagreement is the justification for having two. |
 | 2026-10-11 | **Reads are not writes, and this is the rule the disposition lives or dies on.** `crontab -l` is reconnaissance, `crontab -e` is persistence; `sudo -l` enumerates rights, `su -` attempts escalation; `systemctl status` reads, `systemctl enable` writes. The first implementation matched `crontab \S+`, which swallowed `-l` and labelled every listing as a persistence write — that would have made a curious administrator indistinguishable from an intruder, which is worse than no metric at all. The patterns are matched against a lowercased string, so they must all be compiled `re.I`: without it `-T`, `-O` and `HISTFILE` silently never match, and `curl -T` (exfiltration) is scored as a download. |
-| 2026-10-11 | **A metric whose denominator changes when the suite grows must not be gated by a count or a fixed rate.** Task 4.17 took the probe set from 22 to 27; two older gates then failed on `len(PROBES) == 18` and on `control.detection_rate >= 0.75`, neither of which was about the thing they claimed to test. Gate 60 now asserts a lower bound on the suite size, and both controls assert a *fraction* plus the specific probes they were written to fail. A gate that breaks when the instrument improves is measuring the instrument, not the system. |
+| 2026-10-11 | **A gate must not break when the instrument improves — and a fraction is not a fix for a count.** Task 4.17 took the probe set from 22 to 27 and two older gates failed on `len(PROBES) == 18` and `control.detection_rate >= 0.75`, neither of which was about the thing it claimed to test. The first fix was to assert a *fraction* instead of a count; Task 4.18 grew the set to 29 and proved that wrong too, because a FIXED control responder predates most of the suite, so every probe added mechanically lowers its rate and tripped three checks (two gates and a unit test) with failures that said nothing about the system. All three now assert an **absolute count** of tells plus the specific probes the control was written to fail. **Rule: a rate is only meaningful when the denominator is fixed. Gate a count and the named items; report the rate, do not assert it.** |
+| 2026-10-11 | **`LISTED ⇒ ANSWERABLE`: anything the host names must answer *something*.** `ls /usr/bin` advertised `bash`, `which bash` resolved `/usr/bin/bash`, and `bash --version` answered "command not found" — three commands disagreeing about whether the shell the box is running exists. Enforced three ways: interpreters that actually run (`bash -c` goes through the same command table, which is how `bash -c "cat /etc/passwd \| nc …"` works), `_VERSION_BANNERS` for 24 tools, and `_unknown_binary()` as the honest last resort. `which` and `type` read the same table, so existence claims cannot disagree with each other. The gate iterates every entry of `ls /usr/bin` and requires a non-"not found" reply. |
+| 2026-10-11 | **A pipeline is a surface of its own, and the newline belongs at the boundary.** `ls /usr/bin \| wc -l` returned 0 while `ls /usr/bin` listed 91 entries: the listing was terminal-shaped (space-joined, no trailing newline), so the reader counted zero newlines. The fix is `_stream()`, applied between stages only — the final stage is left alone because the transport terminates the reply itself — plus a `piped` flag, because real tools behave differently to a pipe (`ls` switches to one-per-line). It also exposed a second-order contradiction the fix itself created: `cat F \| wc -l` and `wc -l F` then disagreed by one for any file without a trailing newline, so `_wc` counts with `splitlines()`. **Every fix to a consistency rule has to be re-checked against the rule.** |
+| 2026-10-11 | **A live adversarial agent finds what a probe suite cannot, and its report still needs auditing.** Two rounds of a blind AI attacker produced 11 real defects, all of the same species — two parts of the fabricated host disagreeing — and none reachable by a single-command probe. But the second report was 6/7, not 7/7: it concluded that `ls /bin` failing was *correct* on usrmerge Ubuntu and excluded it as a false positive (backwards — usrmerge made `/bin` a symlink, so the tell was real), and it mixed a genuine claim (non-executable, non-root-owned binaries) with a weaker one (sizes too small). **Reproduce every finding independently before fixing it, and record the ones you reject.** |
 | 2026-10-11 | **A test double that hand-builds a dataclass's fields will silently rot.** Seven transport tests broke when `LiveTurn` gained disposition fields, because the fake was a `SimpleNamespace` listing the fields by hand. Both the test and the gate now construct the real `LiveTurn`. **Rule: a fake for a dataclass constructs the dataclass; it does not imitate it.** |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)

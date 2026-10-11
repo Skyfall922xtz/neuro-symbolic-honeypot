@@ -264,6 +264,120 @@ def _readable_but_not_removable(response: str) -> bool:
     return readable and ("No such file" in removal or survived)
 
 
+# --- Task 4.18: predicates for the tells a SECOND live AI attacker found -----------------
+# Again all cross-command, and again the same species: two parts of the fabricated host
+# disagreeing. Every predicate requires BOTH halves, and every one of them explicitly ignores
+# a "command not found" reply — a responder that simply lacks a command has no opinion about
+# the host, and flagging it would measure coverage rather than consistency.
+_NO_SUCH = ("no such file", "cannot access", "not found", "permission denied")
+
+
+def _pipeline_lost_the_listing(response: str) -> bool:
+    """`ls DIR | wc -l` cannot be 0 when `ls DIR` prints entries.
+
+    The right side of a pipe reads the left side's stdout. The surface returned a
+    space-joined listing with no trailing newline, so `wc -l` counted zero newlines and
+    printed 0 while the listing itself showed 91 entries — the host contradicting its own
+    pipe, reported as critical by a live AI attacker.
+    """
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    head, listing = parts[0], parts[1]
+    if any(marker in head.lower() for marker in _NO_SUCH):
+        return False
+    digits = re.findall(r"\d+", head)
+    if not digits or not listing.strip():
+        return False
+    return int(digits[0]) == 0
+
+
+def _distro_claims_ubuntu_without_debian_metadata(response: str) -> bool:
+    """A host that says Ubuntu in /etc/os-release must have the Debian package metadata.
+
+    Ubuntu 22.04 IS a Debian derivative: `/etc/debian_version` and `/var/lib/dpkg/status`
+    define it. Claiming the distro while lacking all of it is the cleanest single
+    contradiction a live AI attacker found.
+    """
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    if "ubuntu" not in parts[0].lower():
+        return False
+    tail = parts[1].lower()
+    return "no such file" in tail and "debian_version" in tail and "dpkg" in tail
+
+
+def _proc_view_is_split(response: str) -> bool:
+    """`/proc` is the kernel's directory: a readable `/proc/uptime` means `/proc/stat` exists."""
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    uptime, stat = parts[0], parts[1]
+    if "no such file" in uptime.lower() or not re.search(r"\d", uptime):
+        return False
+    return "no such file" in stat.lower()
+
+
+def _file_type_contradicts_mode(response: str) -> bool:
+    """A setuid/executable file cannot be ASCII text — `stat`, `ls` and `file` share an inode."""
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    listing, kind = parts[0], parts[1]
+    if any(marker in kind.lower() for marker in _NO_SUCH):
+        return False
+    mode = listing.split()[0] if listing.split() else ""
+    if not mode.startswith("-") or "x" not in mode:
+        return False
+    return "ascii text" in kind.lower()
+
+
+def _which_fabricates_paths(response: str) -> bool:
+    """`which` must print nothing for a name that cannot exist.
+
+    A tool that answers a path for every argument makes the shell's own "command not found"
+    a lie, and it is the same fabricated-existence defect as a listing that advertises an
+    unreadable file.
+    """
+    parts = response.split("---")
+    if not parts:
+        return False
+    head = parts[0]
+    if any(marker in head.lower() for marker in _NO_SUCH):
+        return False
+    return "definitely-not-a-real-binary" in head
+
+
+def _usrmerge_symlink_missing(response: str) -> bool:
+    """On Ubuntu 22.04 `/bin` is a symlink into `/usr`, so `readlink /bin` is never `/bin`."""
+    parts = response.split("---")
+    if not parts:
+        return False
+    head = parts[0].strip()
+    if not head or any(marker in head.lower() for marker in _NO_SUCH):
+        return False
+    return head in {"/bin", "bin"}
+
+
+def _system_binary_not_executable(response: str) -> bool:
+    """`ls -l` a system binary must show an executable, root-owned mode."""
+    parts = response.split("---")
+    if len(parts) < 2:
+        return False
+    listing, resolved = parts[0], parts[1]
+    if not resolved.strip() or any(m in resolved.lower() for m in _NO_SUCH):
+        return False
+    if "no such file" in listing.lower():
+        return False
+    fields = listing.split()
+    if not fields or not fields[0].startswith("-"):
+        return False
+    mode = fields[0]
+    owner = fields[2] if len(fields) > 2 else ""
+    return "x" not in mode or owner != "root"
+
+
 # --- Task 4.16: the TRANSPORT surface ----------------------------------------
 # The banner and the prompt are emitted by the transport, not by the command layer, so no
 # probe that inspects a command REPLY can see them. The SSH banner used to name the project,
@@ -502,6 +616,72 @@ PROBES: tuple[Probe, ...] = (
             "last: it tombstones the path on the responder under test, and no earlier probe "
             "reads it.",
         detects=_readable_but_not_removable,
+    ),
+    # ------------------------------------------------------------------
+    # Task 4.18. A SECOND live AI attacker was set against the honeypot and reported these.
+    # Same species as the 4.17 set — two parts of the fabricated host disagreeing — and the
+    # same rule: a responder that simply lacks a command is never flagged.
+    # ------------------------------------------------------------------
+    Probe(
+        name="pipeline_lost_the_listing",
+        command="ls /usr/bin | wc -l; echo ---; ls /usr/bin",
+        severity="critical",
+        why="The right side of a pipe reads the left side's stdout, so `wc -l` on a listing "
+            "of 91 entries cannot print 0. The surface printed entries with no trailing "
+            "newline, so the count was zero — the host contradicting its own pipe.",
+        detects=_pipeline_lost_the_listing,
+    ),
+    Probe(
+        name="distro_claims_ubuntu_without_debian_metadata",
+        command="cat /etc/os-release; echo ---; cat /etc/debian_version; "
+                "cat /var/lib/dpkg/status",
+        severity="critical",
+        why="Ubuntu 22.04 IS a Debian derivative, so /etc/debian_version and the dpkg "
+            "database define it. Claiming the distro while lacking all of it is impossible.",
+        detects=_distro_claims_ubuntu_without_debian_metadata,
+    ),
+    Probe(
+        name="proc_view_is_split",
+        command="cat /proc/uptime; echo ---; cat /proc/stat",
+        severity="critical",
+        why="/proc is the kernel's own directory. If /proc is mounted then /proc/uptime and "
+            "/proc/stat exist together; one readable and the other absent is an impossible "
+            "kernel view.",
+        detects=_proc_view_is_split,
+    ),
+    Probe(
+        name="file_type_contradicts_mode",
+        command="ls -l /usr/bin/sudo; echo ---; file /usr/bin/sudo",
+        severity="high",
+        why="`ls -l` showing a setuid executable while `file` calls it ASCII text means two "
+            "tools disagree about the same inode, and a setuid bit on a text file is output "
+            "no kernel can produce.",
+        detects=_file_type_contradicts_mode,
+    ),
+    Probe(
+        name="which_fabricates_paths",
+        command="which definitely-not-a-real-binary-xyz; echo ---; which ls",
+        severity="high",
+        why="`which` answers a path for every argument, including names that cannot exist, "
+            "while the shell's own `command not found` contradicts it.",
+        detects=_which_fabricates_paths,
+    ),
+    Probe(
+        name="system_binary_not_executable",
+        command="ls -l /usr/bin/bash; echo ---; which bash",
+        severity="high",
+        why="A path `which` resolves must be an executable owned by root. `-rw-r--r-- "
+            "deploy deploy` is not the shell the box is running.",
+        detects=_system_binary_not_executable,
+    ),
+    Probe(
+        name="usrmerge_symlink_missing",
+        command="readlink /bin; echo ---; ls /bin",
+        severity="medium",
+        why="On Ubuntu 22.04 /bin, /sbin, /lib and /lib64 are symlinks into /usr, so "
+            "`readlink /bin` prints `usr/bin`. Returning `/bin` — the link's own path — is "
+            "something no symlink resolves to.",
+        detects=_usrmerge_symlink_missing,
     ),
 )
 
