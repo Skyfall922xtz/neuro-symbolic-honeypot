@@ -1,6 +1,6 @@
 # Task 4.13 — deception metrics and fingerprinting resistance
 
-Generated 2026-10-10T22:55:48+00:00 by `scripts/57_deception_study.py`.
+Generated 2026-10-11T09:58:27+00:00 by `scripts/57_deception_study.py`.
 
 ## 1. Fingerprinting resistance
 
@@ -9,8 +9,8 @@ reply that **no real system could produce**. `fingerprinting_resistance = 1 - we
 
 | responder | probes | tells | detection rate | detection confidence | fingerprinting resistance |
 |---|---|---|---|---|---|
-| VirtualHost (static, no inference) | 18 | 0 | 0.0% | 0.000 | 1.000 |
-| live engine (adaptive, granular+KG) | 18 | 0 | 0.0% | 0.000 | 1.000 |
+| VirtualHost (static, no inference) | 22 | 0 | 0.0% | 0.000 | 1.000 |
+| live engine (adaptive, granular+KG) | 22 | 0 | 0.0% | 0.000 | 1.000 |
 
 Median detection confidence across responders: **0.000**.
 
@@ -32,7 +32,7 @@ Median detection confidence across responders: **0.000**.
 
 ## 3. Cost asymmetry (defender side)
 
-- defender per command: **4.9964 ms** over 18 measured commands (granular + KG, semantic arm off)
+- defender per command: **5.107 ms** over 18 measured commands (granular + KG, semantic arm off)
 - attacker cost model: **absent** — the attacker side needs an LLM attacker, which is Project 3's deliverable, so no ratio is reported
 
 ## 4. Reading

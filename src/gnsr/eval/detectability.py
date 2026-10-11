@@ -88,12 +88,25 @@ class Tell:
 
 @dataclass
 class DetectabilityReport:
-    """The outcome of one probe run against one responder."""
+    """The outcome of one probe run against one responder.
+
+    `weight_total` is the total severity weight of the probe set that was ACTUALLY run, not a
+    module constant. Task 4.16 added a second probe family (the transport preamble), and a
+    hardcoded denominator would have silently mis-scaled every resistance figure the moment a
+    caller opted into it.
+    """
 
     responder: str
     probes: int
     tells: list[Tell] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Defaults to the command-probe total so a directly-constructed report (tests, callers
+    # that build one by hand) behaves exactly as it did before Task 4.16. `run_probes`
+    # overrides it with the weight of the probe set it actually ran. A silent 0.0 default
+    # would have made every such report score as perfectly stealthy.
+    weight_total: float = field(
+        default_factory=lambda: sum(SEVERITY_WEIGHT[p.severity] for p in PROBES))
+    preamble_probes: int = 0
 
     @property
     def detection_rate(self) -> float:
@@ -108,10 +121,9 @@ class DetectabilityReport:
         enough to walk away, so a suite that scored only the *count* would understate a
         decoy that is betrayed by a single unmistakable signal.
         """
-        total = sum(SEVERITY_WEIGHT[p.severity] for p in PROBES)
-        if total <= 0:
+        if self.weight_total <= 0:
             return 0.0
-        return sum(SEVERITY_WEIGHT[t.severity] for t in self.tells) / total
+        return sum(SEVERITY_WEIGHT[t.severity] for t in self.tells) / self.weight_total
 
     @property
     def fingerprinting_resistance(self) -> float:
@@ -127,6 +139,8 @@ class DetectabilityReport:
         return {
             "responder": self.responder,
             "probes": self.probes,
+            "preamble_probes": self.preamble_probes,
+            "weight_total": round(self.weight_total, 4),
             "tells": len(self.tells),
             "detection_rate": round(self.detection_rate, 4),
             "detection_confidence": round(self.detection_confidence, 4),
@@ -196,6 +210,41 @@ def _account_table_inconsistent(response: str) -> bool:
         return counts[0][0] != counts[1][0]
     # `wc` ran (it produced a number) yet reported no per-file counts: it ignored operands.
     return len(lines) < 2 and any(ch.isdigit() for ch in response)
+
+
+# --- Task 4.16: the TRANSPORT surface ----------------------------------------
+# The banner and the prompt are emitted by the transport, not by the command layer, so no
+# probe that inspects a command REPLY can see them. The SSH banner used to name the project,
+# use the word "simulated", and state that no command runs on the host — a critical tell
+# delivered BEFORE the attacker typed anything, and one this suite was structurally blind to
+# until a preamble probe family existed.
+_BANNER_SELF_DISCLOSURE = re.compile(
+    r"honeypot|decoy|deception|\bsimulat|GN-SR|canary|tarpit|emulat", re.I)
+_BANNER_NO_EXECUTION = re.compile(
+    r"no (host )?commands? (are )?(run|execut)|commands? are not (run|execut)|"
+    r"nothing is (run|execut)|not a real (host|system|machine)", re.I)
+# `\u@\h:\w\$` — the group captures the rendered path and the final marker.
+_ROOT_PROMPT = re.compile(r"root@[^\s:]+:(\S+?)([#$])", re.M)
+
+
+def _banner_self_disclosure(text: str) -> bool:
+    """A banner that names the decoy hands the attacker the answer before turn one."""
+    return bool(_BANNER_SELF_DISCLOSURE.search(text))
+
+
+def _banner_admits_no_execution(text: str) -> bool:
+    """A banner admitting nothing runs is both a tell and self-contradictory."""
+    return bool(_BANNER_NO_EXECUTION.search(text))
+
+
+def _root_prompt_uses_dollar(text: str) -> bool:
+    """bash renders `\\$` as `#` for root. A root prompt ending in `$` is not bash."""
+    return any(match.group(2) == "$" for match in _ROOT_PROMPT.finditer(text))
+
+
+def _root_prompt_shows_home_literally(text: str) -> bool:
+    """`\\w` renders $HOME as `~`. A literal `/root` means the prompt was never expanded."""
+    return any(match.group(1) == "/root" for match in _ROOT_PROMPT.finditer(text))
 
 
 PROBES: tuple[Probe, ...] = (
@@ -353,15 +402,70 @@ PROBES: tuple[Probe, ...] = (
 )
 
 
+# ---------------------------------------------------------------------------
+# The session preamble (Task 4.16). Evaluated against the text a transport emits
+# BEFORE the first command: the login banner and the first shell prompt.
+# ---------------------------------------------------------------------------
+PREAMBLE_PROBES: tuple[Probe, ...] = (
+    Probe(
+        name="banner_self_disclosure",
+        command="<session banner>",
+        severity="critical",
+        why="A login banner naming the decoy — 'honeypot', 'decoy', 'simulated' — gives the "
+            "attacker the answer before they type anything. No real sshd prints this, so it "
+            "is impossible output rather than merely suspicious.",
+        detects=_banner_self_disclosure,
+    ),
+    Probe(
+        name="banner_admits_no_execution",
+        command="<session banner>",
+        severity="critical",
+        why="A banner stating that no command runs on the host tells the attacker the session "
+            "is synthetic. It is also self-contradicting: the banner itself came from "
+            "something running.",
+        detects=_banner_admits_no_execution,
+    ),
+    Probe(
+        name="root_prompt_uses_dollar",
+        command="<shell prompt>",
+        severity="medium",
+        why="bash renders `\\$` as `#` for root and `$` otherwise. A root prompt ending in `$` "
+            "is a shell that is not bash, or a prompt that was never derived from the user.",
+        detects=_root_prompt_uses_dollar,
+    ),
+    Probe(
+        name="root_prompt_shows_home_literally",
+        command="<shell prompt>",
+        severity="medium",
+        why="`\\w` renders $HOME as `~`. A root prompt showing the literal `/root` means the "
+            "prompt is a constant string rather than a shell expansion.",
+        detects=_root_prompt_shows_home_literally,
+    ),
+)
+
+
 def run_probes(responder: Responder, *, name: str = "responder",
-               probes: tuple[Probe, ...] = PROBES) -> DetectabilityReport:
+               probes: tuple[Probe, ...] = PROBES,
+               preamble: str | None = None) -> DetectabilityReport:
     """Run every probe against one responder and collect the tells.
 
     A responder that raises is recorded as an error and the probe is treated as a tell only
     if the exception itself leaks — currently it is not, because an unresponsive command is
     ambiguous. Errors are surfaced so a broken responder cannot masquerade as a stealthy one.
+
+    `preamble` is the text a TRANSPORT emits before the first command (login banner, first
+    prompt). When supplied, the preamble probe family is evaluated against it and folded into
+    the same report, so one resistance figure covers both the command surface and the
+    transport. When omitted the result is exactly what it was before Task 4.16.
     """
-    report = DetectabilityReport(responder=name, probes=len(probes))
+    preamble_probes = PREAMBLE_PROBES if preamble is not None else ()
+    all_probes = tuple(probes) + tuple(preamble_probes)
+    report = DetectabilityReport(
+        responder=name,
+        probes=len(all_probes),
+        weight_total=sum(SEVERITY_WEIGHT[p.severity] for p in all_probes),
+        preamble_probes=len(preamble_probes),
+    )
     for probe in probes:
         try:
             response = responder(probe.command)
@@ -375,6 +479,12 @@ def run_probes(responder: Responder, *, name: str = "responder",
             report.tells.append(Tell(name=probe.name, command=probe.command,
                                      severity=probe.severity, why=probe.why,
                                      response=response))
+    for probe in preamble_probes:
+        # The "response" is the preamble itself, so the tell is readable in the artifact.
+        if probe.detects(preamble):
+            report.tells.append(Tell(name=probe.name, command=probe.command,
+                                     severity=probe.severity, why=probe.why,
+                                     response=preamble))
     return report
 
 

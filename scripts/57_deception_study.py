@@ -37,10 +37,16 @@ from gnsr.eval.closed_loop import (  # noqa: E402
     run_session,
 )
 from gnsr.eval.deception import from_closed_loop, summarize  # noqa: E402
-from gnsr.eval.detectability import PROBES, compare_reports, run_probes  # noqa: E402
+from gnsr.eval.detectability import (  # noqa: E402
+    PREAMBLE_PROBES,
+    PROBES,
+    compare_reports,
+    run_probes,
+)
 from gnsr.eval.replay import load_sessions  # noqa: E402
 from gnsr.granular.behavior_table import to_decision_row  # noqa: E402
 from gnsr.honeypot.live_session import LiveSessionEngine, VirtualHost  # noqa: E402
+from gnsr.honeypot.ssh_server import session_banner, shell_prompt  # noqa: E402
 from gnsr.honeypot.response import FamilyProfiles  # noqa: E402
 from gnsr.reasoning.granular_engine import KnowledgeGraphView  # noqa: E402
 
@@ -56,10 +62,24 @@ def load_train_rows() -> list[dict]:
     return [to_decision_row(r) for r in raw if r.get("split") == "train"]
 
 
+def transport_preamble() -> str:
+    """The bytes the SSH transport emits BEFORE the first command.
+
+    Built from the same functions the server calls, so the probe and the transport cannot
+    drift apart. This is the text Task 4.13's suite was structurally blind to: the login
+    banner and the shell prompt are emitted by the transport, not by the command layer, so no
+    probe that inspects a command reply can ever see them. Both responders below are served
+    over that same transport, so both carry it.
+    """
+    host = VirtualHost()
+    return session_banner(host) + shell_prompt(host.user, host.hostname, host.cwd)
+
+
 def probe_static() -> tuple:
     """Probe the static fake shell with no inference in the loop."""
     host = VirtualHost()
-    return run_probes(host.run, name="VirtualHost (static, no inference)")
+    return run_probes(host.run, name="VirtualHost (static, no inference)",
+                      preamble=transport_preamble())
 
 
 def probe_adaptive() -> tuple:
@@ -81,7 +101,8 @@ def probe_adaptive() -> tuple:
         latencies.append((time.perf_counter() - started) * 1000.0)
         return turn.response
 
-    report = run_probes(responder, name="live engine (adaptive, granular+KG)")
+    report = run_probes(responder, name="live engine (adaptive, granular+KG)",
+                        preamble=transport_preamble())
     return report, latencies
 
 
@@ -125,6 +146,13 @@ def write_report(payload: dict) -> None:
         "A probe is a command a competent attacker issues early, paired with a predicate for a",
         "reply that **no real system could produce**. `fingerprinting_resistance = 1 - "
         "weighted detection confidence` (IJNSA 18(1), 2026).",
+        "",
+        f"Two probe families are run. **{len(PROBES)} command probes** inspect the reply to a "
+        "command. **" + str(len(PREAMBLE_PROBES)) + " transport probes** inspect the text the "
+        "transport emits *before the first command* — the login banner and the shell prompt. "
+        "The second family exists because the first is structurally blind to them: a banner is "
+        "not a command reply, and the old banner announced the honeypot in the very first "
+        "bytes an attacker saw.",
         "",
         "| responder | probes | tells | detection rate | detection confidence | fingerprinting resistance |",
         "|---|---|---|---|---|---|",
@@ -279,6 +307,7 @@ def main() -> int:
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "probe_count": len(PROBES),
+        "preamble_probe_count": len(PREAMBLE_PROBES),
         "detectability": compare_reports([static_report, adaptive_report]),
         "deception": deception,
         "cost_asymmetry": {
@@ -294,7 +323,7 @@ def main() -> int:
     OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     write_report(payload)
 
-    print(f"[4.13] probes: {len(PROBES)}")
+    print(f"[4.13] probes: {len(PROBES)} command + {len(PREAMBLE_PROBES)} transport")
     for r in payload["detectability"]["responders"]:
         print(f"[4.13] {r['responder']:44s} tells {r['tells']:2d}/{r['probes']} "
               f"detection_conf {r['detection_confidence']:.3f} "

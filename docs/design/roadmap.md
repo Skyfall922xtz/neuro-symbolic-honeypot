@@ -351,6 +351,32 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       `[intent]` line was glued to the response last line. That last one produced a **false 100%
       adaptation rate** and is now asserted against by the gate.
 
+- [x] **4.16** **Transport-layer fidelity — the banner, the prompt, and a telemetry leak**
+      *(2026-10-11)* — `src/gnsr/honeypot/ssh_server.py`, `src/gnsr/eval/detectability.py`,
+      `scripts/61_verify_task_4_16.py` *(gate 44/44)*.
+      Tasks 4.13/4.15 measured the **command surface** and reported resistance 1.000. The SSH
+      **transport** is a different surface, emitted *before the first command exists*, and no
+      command probe could ever see it. Reading it found four tells, two critical:
+      the login banner named the project, said `simulated`, and stated `No command runs on the
+      host`; and the defender's `[intent]`/`[defender]` reasoning was written to the **client's
+      terminal** unconditionally — the attacker could read the inferred tactic, its confidence,
+      the chosen action and whether deception was applied. Plus a prompt of `root@web-01:/root$`
+      (bash renders `#` for root and `~` for `$HOME`) and an exec request refused with a message
+      naming the simulation.
+      Fixes: a real Ubuntu MOTD consistent with the synthetic host (`ps`/`df`/`ip` agree);
+      **telemetry is now opt-in and OFF by default** (the dashboard hub still receives it, and
+      the flag survives for the Cowrie comparison, where the lines are the measurement channel);
+      a `shell_prompt` implementing `\u@\h:\w\$` correctly; exec **served** through the same
+      engine rather than refused; and no gate on terminal type, since real sshd accepts any.
+      **The instrument was extended again — 18 → 22 probes** — with a transport family evaluated
+      against the session preamble. Both responders: 0/22, resistance 1.000. The control (the
+      pre-4.16 transport) still fires all four, and a preamble-less run keeps Task 4.13's exact
+      probe count and denominator.
+      **The generalisable lesson, third time:** *the instrument defines the finding.* A perfect
+      score on a surface the attacker never has to reach is worse than a mediocre score on a
+      wide one, because it invites confidence it has not earned. Live validation over the real
+      wire (SSH identification string, echo, CR/LF, KEX) is still outstanding.
+
 - [x] **4.15** **Surface fidelity — and a probe suite that did not go blind** *(2026-10-11)* —
       `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
       `scripts/60_verify_task_4_15.py` *(gate 40/40)*.
@@ -501,6 +527,10 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **Deception has a measurable fingerprint, and it is the deception's own.** With the credential surface live, `wc -l` on `/etc/passwd` and `/etc/shadow` differed by one: the **breadcrumb** — the intelligence payload, the point of the deception — was appended as a new line, changing the file's shape. The lead is not negotiable, so the fix is to make it shape-neutral: it now rides on the file's existing last line. Generalising, any deception that mutates a structured artefact must be checked for the trace it leaves in that artefact's *shape*, not only in its content. |
 | 2026-10-11 | **Consistency beats count on a fake surface.** An `/etc` listing of ~120 real Debian filenames of which only ~20 were readable is a *harder* tell than a lean `/etc`: an unreadable advertised file is a direct self-contradiction an attacker trips over in two commands, whereas a reduced `/etc` is a soft "probably a container" signal. The listing now carries only entries the host can serve, and the same rule is applied to every gated surface — a file that is readable must also be listed, and vice versa. |
 | 2026-10-11 | **The attacker protocol is a wire, not an agent, and the boundary is enforced mechanically.** `run_session(attacker=...)` accepts anything with `next_command(history, last_response, objective)`; `StdioAttacker` implements it as JSON over a pipe so Project 3's agent stays a separate process with its own dependencies. The gate asserts the boundary on the **import graph and class set** of `attacker.py` rather than on prose, because the module legitimately *discusses* the agent it must not contain. `ScriptedAttacker` remains the default, so `closed_loop.json` regenerates byte-identical (`82892b7e9c6728f1`) and every Phase 4 figure measured through the old one-line expression still stands. |
+| 2026-10-11 | **The instrument defines the finding, and this is the third time it has bitten.** 4.13 measured command replies (14 probes); 4.15 fixed the surface and extended the suite (18); 4.16 read the *transport* and found the login banner announcing the honeypot and the defender's own reasoning written to the client's terminal. A perfect score on a surface the attacker never has to reach is **worse** than a mediocre score on a wide one, because it invites confidence it has not earned. Rule: before quoting a resistance figure, enumerate the surfaces the attacker actually touches — command reply, session preamble, transport bytes, timing — and say which ones are covered. |
+| 2026-10-11 | **Defender telemetry must never reach the client, and "opt-in" is the honest way to keep a measurement instrument.** The `[intent]`/`[defender]` lines were written to the attacker's terminal unconditionally — a total compromise of the deception, and the *same* unterminated-line defect Task 4.11 fixed in Cowrie, found twice in two transports because the fix was applied to one. `operator_telemetry` now defaults to False on both the handler and the server, `--operator-telemetry` warns when enabled, and the dashboard hub receives the identical payload either way so nothing is lost. The flag survives only because the Cowrie comparison uses those lines as its measurement channel — a research endpoint, not a deployment, and that distinction must travel with its numbers. |
+| 2026-10-11 | **A denial is a fingerprint.** `ssh host 'whoami'` was refused with *"Only an interactive simulated PTY shell is supported."* — a tell (the message names the simulation) and an invitation to keep probing. Exec is now served through the same engine, so classification and deception apply unchanged and only the response is written. The same reasoning removed the terminal-type gate: real sshd accepts any `TERM`, so rejecting `xterm-kitty`, `screen` or `tmux` was itself a fingerprint. The only refusals left are a subsystem request and a channel with no PTY, and both answer the way sshd does. |
+| 2026-10-11 | **A metric's denominator must come from the set actually run.** Adding a second probe family (the transport preamble) would have silently mis-scaled every resistance figure if `detection_confidence` kept dividing by the module-level command-probe total. `DetectabilityReport.weight_total` is now carried on the report and set by `run_probes`, defaulting to the command-probe total so a hand-built report cannot score as perfectly stealthy by omission. |
 | 2026-10-11 | **Honest non-results are reported, not dropped.** TTP entropy is ~5.38 bits for every controller (spread 0.008) and interaction depth is uniformly ~1.4–1.5 commands per session, because both are properties of the frozen corpus rather than of the response policy. The diversity metric the 2026 literature recommends is not informative on this harness, and saying so is the finding. |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)

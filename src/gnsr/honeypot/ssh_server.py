@@ -5,8 +5,12 @@ Safety posture:
 - The default listener is loopback-only; non-loopback binds require explicit opt-in.
 - Non-loopback clients must match an explicit IPv4 allowlist.
 - Authentication is public-key-only, using the configured authorized-keys file.
-- Only an interactive PTY shell is emulated; exec, subsystems, and forwarding are denied.
+- Interactive PTY shells and non-interactive exec requests are both served from the
+  synthetic host; subsystems and forwarding are denied.
 - No external command, process, host path, real filesystem, or real network action is run.
+- Defender telemetry is published to the dashboard event hub and is NOT written to the
+  attacker's terminal unless `operator_telemetry=True` is passed explicitly.
+
 """
 
 from __future__ import annotations
@@ -24,11 +28,82 @@ LOG = logging.getLogger(__name__)
 DEFAULT_BIND_HOST = "127.0.0.1"
 DEFAULT_PORT = 2222
 MAX_SESSIONS = 2
+# Kept for callers that pass an explicit set, but no longer used to REFUSE a client: real
+# sshd accepts any terminal type, so rejecting an unusual TERM (xterm-kitty, screen, tmux)
+# was itself a fingerprint. The only refusal left is "no PTY was requested at all".
 ACCEPTED_SHELL_TERMINALS = frozenset({"xterm", "xterm-256color", "vt100"})
 _PRIVATE_NETWORKS = tuple(
     ipaddress.ip_network(network)
     for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
+
+
+# ---------------------------------------------------------------------------
+# The TRANSPORT surface (Task 4.16).
+#
+# The banner and the prompt are emitted by the transport, not by the command layer, so
+# Task 4.13's probe suite — which only ever inspects command REPLIES — could not see either
+# of them. Task 4.16 found that both were tells:
+#
+#   * the session banner named the project, used the word "simulated", and stated that no
+#     command runs on the host. That is a CRITICAL tell, and it was emitted BEFORE the
+#     attacker typed anything;
+#   * the prompt used `$` for root (bash renders `#`) and printed `/root` where bash
+#     prints `~`.
+#
+# Both are module-level functions so the probe suite can assert on the exact bytes offline,
+# and so the transport and the probe cannot drift apart.
+# ---------------------------------------------------------------------------
+def shell_prompt(user: str, hostname: str, cwd: str) -> str:
+    """The bash prompt a real Ubuntu host renders: `\\u@\\h:\\w\\$`.
+
+    Two details that are easy to get wrong and that an experienced attacker reads instantly:
+    `\\$` renders as `#` for root and `$` otherwise, and `\\w` renders the home directory as
+    `~` (including a subdirectory of it as `~/sub`).
+    """
+    home = "/root" if user == "root" else f"/home/{user}"
+    if cwd == home:
+        display = "~"
+    elif cwd.startswith(home + "/"):
+        display = "~" + cwd[len(home):]
+    else:
+        display = cwd
+    return f"{user}@{hostname}:{display}{'#' if user == 'root' else '$'} "
+
+
+def session_banner(host) -> str:
+    """The login banner a real Ubuntu 22.04 host prints.
+
+    This is the genuine MOTD, and every figure in it is consistent with the synthetic host
+    the command layer serves (`ps aux` reports the same process count, `df -h` the same disk
+    usage, `ip addr` the same address). An inconsistency between the banner and the shell
+    would be exactly the kind of cross-command tell Task 4.15 added probes for.
+    """
+    hostname = getattr(host, "hostname", "web-01")
+    return (
+        "Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-1031-azure x86_64)\r\n"
+        "\r\n"
+        " * Documentation:  https://help.ubuntu.com\r\n"
+        " * Management:     https://landscape.canonical.com\r\n"
+        " * Support:        https://ubuntu.com/advantage\r\n"
+        "\r\n"
+        "  System information as of Sun Oct 11 14:32:07 UTC 2026\r\n"
+        "\r\n"
+        "  System load:  0.08               Processes:             118\r\n"
+        "  Usage of /:   24.3% of 38.72GB   Users logged in:       1\r\n"
+        "  Memory usage: 18%                IPv4 address for eth0: 10.0.0.12\r\n"
+        "  Swap usage:   0%\r\n"
+        "\r\n"
+        "Expanded Security Maintenance for Applications is not enabled.\r\n"
+        "\r\n"
+        "0 updates can be applied immediately.\r\n"
+        "\r\n"
+        "The list of available updates is more than a week old.\r\n"
+        "To check for new updates run: sudo apt update\r\n"
+        "\r\n"
+        "Last login: Sat Oct 10 09:02:11 2026 from 10.0.0.5\r\n"
+    )
+
 
 
 def _require_asyncssh():
@@ -266,6 +341,97 @@ def _publish_dashboard_event(event_hub, event_type: str, data: dict[str, Any]) -
         LOG.warning("Dashboard event dropped (%s)", type(exc).__name__)
 
 
+def _command_event(turn, remote_ip: str) -> dict:
+    """The dashboard payload for one processed command. One definition, two callers."""
+    return {
+        "session_id": turn.session_id,
+        "turn": turn.index + 1,
+        "remote_ip": remote_ip,
+        "command": turn.command,
+        "response": turn.response,
+        "action": turn.action,
+        "mode": turn.mode,
+        "verdict": turn.verdict,
+        "confidence": turn.confidence,
+        "candidate_count": turn.candidate_count,
+        "top_candidates": turn.top_candidates,
+        "uncertainty": turn.uncertainty,
+        "survivors": turn.survivors,
+        "latency_ms": turn.latency_ms,
+        "tactic": turn.tactic,
+        "tactic_label": turn.tactic_label,
+        "ttp": turn.ttp,
+        "ttp_name": turn.ttp_name,
+        "deception_applied": turn.deception_applied,
+        "semantic_used": turn.semantic_used,
+        "slm_used": turn.slm_used,
+    }
+
+
+def _write_operator_telemetry(process, turn) -> None:
+    """Write the defender's reasoning to the CLIENT's terminal — opt-in only.
+
+    Intent is reported FIRST and separately: it is a different KIND of claim from the rest.
+    It is the SESSION belief, accumulated over every command so far, not a reading of this
+    one command.
+
+    Both lines are terminated. An unterminated line appends the defender's telemetry to the
+    command's own output — the leak Task 4.11 had to fix in the Cowrie backend, where it
+    produced a false 100% adaptation rate.
+    """
+    ttp = f"{turn.ttp} {turn.ttp_name}" if turn.ttp else "-"
+    process.stdout.write(
+        f"[intent] tactic={turn.tactic_label or '-'} "
+        f"conf={turn.intent_confidence:.2f} margin={turn.intent_margin:.2f} "
+        f"support={turn.intent_support} phase_age={turn.phase_age} "
+        f"transitions={turn.tactic_transitions} "
+        f"| session estimate: {turn.session_tactic or '-'}\r\n"
+    )
+    process.stdout.write(
+        f"[defender] action={turn.action} mode={turn.mode} ttp={ttp} "
+        f"verdict={turn.verdict} confidence={turn.confidence:.3f} "
+        f"survivors={turn.survivors} candidates={turn.candidate_count} "
+        f"deception={'yes' if turn.deception_applied else 'no'} "
+        f"semantic={'yes' if turn.semantic_used else 'no'} "
+        f"latency={turn.latency_ms:.1f}ms\r\n"
+    )
+
+
+async def _exec_once(process, engine_factory, command: str, event_hub) -> None:
+    """Serve one non-interactive exec request through the same engine.
+
+    `ssh host 'cat /etc/shadow'` takes the identical path an interactive command does, so the
+    classification and the deception apply unchanged and only the response is written: no
+    banner, no prompt, no telemetry. That is what a real sshd does for an exec request, and it
+    is why this is a separate function rather than a branch inside the shell loop.
+    """
+    peer = process.get_extra_info("peername") if hasattr(process, "get_extra_info") else None
+    remote_ip = str(peer[0]) if peer else "local client"
+    if len(command) > MAX_COMMAND_LENGTH:
+        process.stderr.write(
+            f"Input rejected: command exceeds {MAX_COMMAND_LENGTH} characters\r\n"
+        )
+        process.exit(1)
+        return
+    engine = engine_factory()
+    _publish_dashboard_event(event_hub, "session_started",
+                             {"session_id": engine.session_id, "remote_ip": remote_ip,
+                              "transport": "ssh-exec"})
+    try:
+        turn = engine.process(command)
+    except (TypeError, ValueError, RuntimeError) as exc:
+        process.stderr.write(f"Input rejected: {exc}\r\n")
+        process.exit(1)
+        return
+    _publish_dashboard_event(event_hub, "command_observed", _command_event(turn, remote_ip))
+    if turn.response:
+        process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
+    _publish_dashboard_event(event_hub, "session_ended",
+                             {"session_id": engine.session_id, "remote_ip": remote_ip,
+                              "turns": 1, "reason": "exec_complete"})
+    process.exit(0)
+
+
 async def _interactive_process(
     process,
     engine_factory,
@@ -273,14 +439,40 @@ async def _interactive_process(
     max_turns: int,
     accepted_shells: frozenset[str] = ACCEPTED_SHELL_TERMINALS,
     event_hub=None,
+    operator_telemetry: bool = False,
 ) -> None:
-    """Handle an SSH shell channel as independent lines of synthetic input."""
+    """Handle one SSH channel: an interactive PTY shell, or a single non-interactive exec.
+
+    `operator_telemetry` is OFF by default, and that default is load-bearing. When on, the
+    defender's `[intent]`/`[defender]` lines are written to the CLIENT's terminal — which is
+    how the Task 4.9/4.11 Cowrie comparison tells the adaptive endpoint apart from stock
+    Cowrie. That is a measurement instrument, not honeypot behaviour: an attacker who can
+    read the inferred tactic, its confidence, and whether deception was applied has no reason
+    to keep playing. The same data reaches the operator through the dashboard event hub
+    either way, so nothing is lost by leaving it off.
+    """
     async with semaphore:
         command = getattr(process, "command", None)
         subsystem = getattr(process, "subsystem", None)
         term_type = getattr(process, "term_type", None)
-        if command or subsystem or term_type not in accepted_shells:
-            process.stderr.write("Only an interactive simulated PTY shell is supported.\r\n")
+
+        # A subsystem request (sftp and friends) is the one thing genuinely not served.
+        # Answer it the way sshd does, without naming the simulation.
+        if subsystem:
+            process.stderr.write(f"subsystem request for {subsystem} failed\r\n")
+            process.exit(1)
+            return
+
+        # `ssh host 'whoami'` is one of the first probes an attacker issues, so it is SERVED
+        # rather than refused. Refusing it with a message about a simulation was both a tell
+        # and an invitation to keep probing.
+        if command:
+            await _exec_once(process, engine_factory, command, event_hub)
+            return
+
+        if not term_type:
+            # No PTY was requested. Real sshd answers exactly this.
+            process.stderr.write("PTY allocation request failed on channel 0\r\n")
             process.exit(1)
             return
 
@@ -292,14 +484,13 @@ async def _interactive_process(
             "session_started",
             {"session_id": engine.session_id, "remote_ip": remote_ip, "transport": "ssh"},
         )
-        process.stdout.write("GN-SR isolated simulated honeypot\r\n")
-        process.stdout.write(
-            "Granular (rough/fuzzy) + semantic + ATT&CK KG. SLM ranking is offline.\r\n"
-        )
-        process.stdout.write("No command runs on the host. Type help for commands.\r\n")
+        # The MOTD a real Ubuntu host prints. The previous banner announced the honeypot.
+        process.stdout.write(session_banner(engine.host))
         turns = 0
         while turns < max_turns and not engine.closed:
-            process.stdout.write(f"{engine.host.user}@{engine.host.hostname}:{engine.host.cwd}$ ")
+            process.stdout.write(
+                shell_prompt(engine.host.user, engine.host.hostname, engine.host.cwd)
+            )
             try:
                 raw, over_limit, empty = await _read_bounded_line(
                     process.stdin,
@@ -329,55 +520,12 @@ async def _interactive_process(
                 process.stdout.write(f"Input rejected: {exc}\r\n")
                 continue
 
-            _publish_dashboard_event(
-                event_hub,
-                "command_observed",
-                {
-                    "session_id": turn.session_id,
-                    "turn": turn.index + 1,
-                    "remote_ip": remote_ip,
-                    "command": turn.command,
-                    "response": turn.response,
-                    "action": turn.action,
-                    "mode": turn.mode,
-                    "verdict": turn.verdict,
-                    "confidence": turn.confidence,
-                    "candidate_count": turn.candidate_count,
-                    "top_candidates": turn.top_candidates,
-                    "uncertainty": turn.uncertainty,
-                    "survivors": turn.survivors,
-                    "latency_ms": turn.latency_ms,
-                    "tactic": turn.tactic,
-                    "tactic_label": turn.tactic_label,
-                    "ttp": turn.ttp,
-                    "ttp_name": turn.ttp_name,
-                    "deception_applied": turn.deception_applied,
-                    "semantic_used": turn.semantic_used,
-                    "slm_used": turn.slm_used,
-                },
-            )
+            _publish_dashboard_event(event_hub, "command_observed",
+                                     _command_event(turn, remote_ip))
             if turn.response:
                 process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
-            ttp = f"{turn.ttp} {turn.ttp_name}" if turn.ttp else "-"
-            # Intent is reported FIRST and separately: it is a different KIND of claim from
-            # the rest. It is the SESSION belief, accumulated over every command so far, not
-            # a reading of this one command. `this command alone` sits beside it so the
-            # operator can see exactly when a single command would have misled them.
-            process.stdout.write(
-                f"[intent] tactic={turn.tactic_label or '-'} "
-                f"conf={turn.intent_confidence:.2f} margin={turn.intent_margin:.2f} "
-                f"support={turn.intent_support} phase_age={turn.phase_age} "
-                f"transitions={turn.tactic_transitions} "
-                f"| session estimate: {turn.session_tactic or '-'}"
-            )
-            process.stdout.write(
-                f"[defender] action={turn.action} mode={turn.mode} ttp={ttp} "
-                f"verdict={turn.verdict} confidence={turn.confidence:.3f} "
-                f"survivors={turn.survivors} candidates={turn.candidate_count} "
-                f"deception={'yes' if turn.deception_applied else 'no'} "
-                f"semantic={'yes' if turn.semantic_used else 'no'} "
-                f"latency={turn.latency_ms:.1f}ms\r\n"
-            )
+            if operator_telemetry:
+                _write_operator_telemetry(process, turn)
             turns += 1
         if turns >= max_turns and not engine.closed:
             process.stdout.write("Demo session turn limit reached.\r\n")
@@ -406,8 +554,15 @@ async def start_server_async(
     max_turns: int = 40,
     event_hub=None,
     slm_reasoner=None,
+    operator_telemetry: bool = False,
 ) -> ServerRuntime:
-    """Start an opt-in SSH service; no network listener exists until called."""
+    """Start an opt-in SSH service; no network listener exists until called.
+
+    `operator_telemetry` defaults to False: the defender's reasoning is published to the
+    dashboard and is NOT written to the client's terminal. Turn it on only for a measured
+    comparison or an in-band demo — an attacker who can read the inference has nothing left
+    to be deceived about.
+    """
     if not (1 <= port <= 65535):
         raise ValueError("port must be in 1..65535")
     if not (1 <= max_turns <= 200):
@@ -445,6 +600,7 @@ async def start_server_async(
             max_turns,
             ACCEPTED_SHELL_TERMINALS,
             event_hub,
+            operator_telemetry,
         )
 
     def server_factory():
