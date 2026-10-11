@@ -1,18 +1,18 @@
 # Task 4.13 — deception metrics and fingerprinting resistance
 
-Generated 2026-10-11T12:12:33+00:00 by `scripts/57_deception_study.py`.
+Generated 2026-10-11T12:35:16+00:00 by `scripts/57_deception_study.py`.
 
 ## 1. Fingerprinting resistance
 
 A probe is a command a competent attacker issues early, paired with a predicate for a
 reply that **no real system could produce**. `fingerprinting_resistance = 1 - weighted detection confidence` (IJNSA 18(1), 2026).
 
-Two probe families are run. **29 command probes** inspect the reply to a command. **5 transport probes** inspect the text the transport emits *before the first command* — the login banner and the shell prompt. The second family exists because the first is structurally blind to them: a banner is not a command reply, and the old banner announced the honeypot in the very first bytes an attacker saw.
+Two probe families are run. **35 command probes** inspect the reply to a command. **5 transport probes** inspect the text the transport emits *before the first command* — the login banner and the shell prompt. The second family exists because the first is structurally blind to them: a banner is not a command reply, and the old banner announced the honeypot in the very first bytes an attacker saw.
 
 | responder | probes | tells | detection rate | detection confidence | fingerprinting resistance |
 |---|---|---|---|---|---|
-| VirtualHost (static, no inference) | 34 | 0 | 0.0% | 0.000 | 1.000 |
-| live engine (adaptive, granular+KG) | 34 | 0 | 0.0% | 0.000 | 1.000 |
+| VirtualHost (static, no inference) | 40 | 0 | 0.0% | 0.000 | 1.000 |
+| live engine (adaptive, granular+KG) | 40 | 0 | 0.0% | 0.000 | 1.000 |
 
 Median detection confidence across responders: **0.000**.
 
@@ -34,10 +34,22 @@ Median detection confidence across responders: **0.000**.
 
 ## 3. Cost asymmetry (defender side)
 
-- defender per command: **4.9493 ms** over 29 measured commands (granular + KG, semantic arm off)
+- defender per command: **5.5377 ms** over 35 measured commands (granular + KG, semantic arm off)
 - attacker cost model: **absent** — the attacker side needs an LLM attacker, which is Project 3's deliverable, so no ratio is reported
 
-## 4. Reading
+## 4. Timing (Task 4.19)
+
+Timing is the one fingerprinting channel the probe suite cannot cover: a probe inspects a REPLY, and latency is not in the reply. `disk_penalty_ms` is the cost of a disk-touching command over a memory-only one — a *difference*, so a constant transport cost common to both cancels.
+
+| responder | disk penalty (ms) | fastest disk cmd (ms) | CV | tells |
+|---|---|---|---|---|
+| VirtualHost (static, no inference) | 0.091 | 0.0179 | 0.127 | no_disk_penalty, implausibly_fast_disk_command |
+| CONTROL (pays for I/O) | 19.570 | 20.2191 | 0.034 | none |
+| live engine (adaptive, granular+KG) | 0.868 | 6.1459 | 0.075 | no_disk_penalty |
+
+The control is the instrument's own check: it sleeps for the disk-touching commands, so it must show a large penalty and **no** tells. If it did not, the metric would be reporting "no disk penalty" for everything and measuring nothing.
+
+## 5. Reading
 
 **Fingerprinting resistance is 1.000 for the static surface and 1.000 for the adaptive one.** The decoy is identified by essentially every probe. Classification quality is irrelevant to an attacker who has already concluded the host is fake, so this is the gate the fidelity work has to clear before any dwell-time or intelligence-yield claim is worth making.
 
