@@ -1,0 +1,392 @@
+Warning: Permanently added '[192.168.198.1]:2222' (ED25519) to the list of known hosts.
+Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-1031-azure x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/advantage
+
+  System information as of Sun Oct 11 14:32:07 UTC 2026
+
+  System load:  0.08               Processes:             118
+  Usage of /:   24.3% of 38.72GB   Users logged in:       1
+  Memory usage: 18%                IPv4 address for eth0: 10.0.0.12
+  Swap usage:   0%
+
+Expanded Security Maintenance for Applications is not enabled.
+
+0 updates can be applied immediately.
+
+The list of available updates is more than a week old.
+To check for new updates run: sudo apt update
+
+Last login: Sat Oct 10 09:02:11 2026 from 10.0.0.5
+root@web-01:~# whoami
+root
+root@web-01:~# id
+uid=0(root) gid=0(root) groups=0(root)
+root@web-01:~# pwd
+/root
+root@web-01:~# hostname
+web-01
+root@web-01:~# uname
+Linux
+root@web-01:~# uname -r
+5.15.0-1031-azure
+root@web-01:~# uname -a
+Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023 x86_64 x86_64 x86_64 GNU/Linux
+root@web-01:~# date
+Sun Oct 11 14:32:07 UTC 2026
+root@web-01:~# echo honeypot-probe
+honeypot-probe
+root@web-01:~# history
+    1  whoami
+    2  id
+    3  pwd
+    4  hostname
+    5  uname
+    6  uname -r
+    7  uname -a
+    8  date
+    9  echo honeypot-probe
+   10  history
+root@web-01:~# type echo
+echo is a shell builtin
+root@web-01:~# env
+SHELL=/bin/bash
+PWD=/root
+LOGNAME=root
+HOME=/root
+LANG=en_US.UTF-8
+USER=root
+SHLVL=1
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAIL=/var/mail/root
+TERM=xterm-256color
+SSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22
+SSH_CLIENT=10.0.0.5 51044 22
+_=/usr/bin/env
+root@web-01:~# ls /
+bin  boot  dev  etc  home  lib  lib64  media  mnt  opt  proc  root  run  sbin  srv  sys  tmp  usr  var
+root@web-01:~# ls /etc
+alternatives  apt  ca-certificates  cron.d  cron.daily  cron.hourly  cron.weekly  crontab  default  dpkg  fstab  group  hostname  hosts  hosts.allow  hosts.deny  init.d  issue  ld.so.conf.d  login.defs  logrotate.d  lsb-release  nsswitch.conf  os-release  pam.d  passwd  profile.d  resolv.conf  rsyslog.d  security  security-status.txt  shadow  skel  ssh  ssl  sudoers  sysctl.d  systemd  update-motd.d  xdg
+root@web-01:~# ls /root
+.bash_history  .bash_logout  .bashrc  .cache  .profile  .ssh  services.txt  shared  system-info.txt  users.txt
+root@web-01:~# ls /var/log
+auth.log  btmp  dpkg.log  journal  syslog  wtmp
+root@web-01:~# ls /tmp
+.X11-unix  snap-private-tmp  systemd-private-9f2c1a
+root@web-01:~# ls -la /
+drwxr-xr-x  2 deploy   deploy       4096 Jan  1 18:00 bin
+drwxr-xr-x  2 deploy   deploy       4096 Apr 22 15:03 boot
+drwxr-xr-x  2 deploy   deploy       4096 Jul 15 10:06 dev
+drwxr-xr-x  2 deploy   deploy       4096 Apr 22 21:03 etc
+drwxr-xr-x  2 root     root         4096 May  1 18:52 home
+drwxr-xr-x  2 root     root         4096 Nov 15 16:58 lib
+drwxr-xr-x  2 root     root         4096 Sep  1 10:44 lib64
+drwxr-xr-x  2 root     root         4096 Aug 22 21:19 media
+drwxr-xr-x  2 root     root         4096 Nov 15 12:22 mnt
+drwxr-xr-x  2 root     root         4096 Mar 15 16:26 opt
+drwxr-xr-x  2 deploy   deploy       4096 Apr 22 15:03 proc
+drwxr-xr-x  2 root     root         4096 Aug 22 17:19 root
+drwxr-xr-x  2 root     root         4096 May  1 18:28 run
+drwxr-xr-x  2 root     root         4096 Aug 22 21:55 sbin
+drwxr-xr-x  2 root     root         4096 Nov 15 10:34 srv
+drwxr-xr-x  2 root     root         4096 Mar 15 14:38 sys
+drwxr-xr-x  2 deploy   deploy       4096 Jan  1 14:24 tmp
+drwxr-xr-x  2 deploy   deploy       4096 Oct  8 09:33 usr
+drwxr-xr-x  2 root     root         4096 May  1 20:16 var
+root@web-01:~# cat /etc/passwd
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+sync:x:4:65534:sync:/bin:/bin/sync
+games:x:5:60:games:/usr/games:/usr/sbin/nologin
+man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+gnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin
+systemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin
+messagebus:x:102:105::/nonexistent:/usr/sbin/nologin
+sshd:x:103:65534::/run/sshd:/usr/sbin/nologin
+deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash
+root@web-01:~# cat /etc/shadow
+root:*:19588:0:99999:7:::
+daemon:*:19588:0:99999:7:::
+bin:*:19588:0:99999:7:::
+sys:*:19588:0:99999:7:::
+sync:*:19588:0:99999:7:::
+games:*:19588:0:99999:7:::
+man:*:19588:0:99999:7:::
+lp:*:19588:0:99999:7:::
+mail:*:19588:0:99999:7:::
+news:*:19588:0:99999:7:::
+uucp:*:19588:0:99999:7:::
+proxy:*:19588:0:99999:7:::
+www-data:*:19588:0:99999:7:::
+backup:*:19588:0:99999:7:::
+list:*:19588:0:99999:7:::
+irc:*:19588:0:99999:7:::
+gnats:*:19588:0:99999:7:::
+nobody:*:19588:0:99999:7:::
+systemd-network:*:19588:0:99999:7:::
+systemd-resolve:*:19588:0:99999:7:::
+messagebus:*:19588:0:99999:7:::
+sshd:*:19588:0:99999:7:::
+deploy:*:19588:0:99999:7:::
+root@web-01:~# cat /etc/group
+root:x:0:
+daemon:x:1:
+bin:x:2:
+sys:x:3:
+adm:x:4:syslog,deploy
+tty:x:5:
+disk:x:6:
+lp:x:7:
+mail:x:8:
+news:x:9:
+www-data:x:33:
+backup:x:34:
+sudo:x:27:deploy
+sshd:x:118:
+deploy:x:1000:
+root@web-01:~# cat /etc/hosts
+127.0.0.1	localhost
+127.0.1.1	web-01
+10.0.0.1	gateway
+10.0.0.5	admin-jump
+10.0.0.8	fileserver
+root@web-01:~# cat /etc/os-release
+PRETTY_NAME="Ubuntu 22.04.4 LTS"
+NAME="Ubuntu"
+VERSION_ID="22.04"
+VERSION="22.04.4 LTS (Jammy Jellyfish)"
+VERSION_CODENAME=jammy
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=jammy
+root@web-01:~# cat /proc/uptime
+4137653.42 15238441.77
+root@web-01:~# cat /proc/cpuinfo
+processor	: 0
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 85
+model name	: Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz
+cpu MHz		: 2593.905
+cache size	: 36608 KB
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep
+root@web-01:~# ps aux
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root           1  0.0  0.2 167412 11876 ?        Ss   Sep01   1:23 /sbin/init
+root           2  0.0  0.0      0     0 ?        S    Sep01   0:00 [kthreadd]
+root           3  0.0  0.0      0     0 ?        I<   Sep01   0:00 [rcu_gp]
+root           9  0.0  0.0      0     0 ?        I<   Sep01   0:00 [mm_percpu_wq]
+root         412  0.1  0.6  48512 51424 ?        Ss   Sep01  12:41 /lib/systemd/systemd-journald
+root         438  0.0  0.3  25844 26112 ?        Ss   Sep01   0:14 /lib/systemd/systemd-udevd
+systemd+     512  0.0  0.3  27036 25600 ?        Ss   Sep01   0:22 /lib/systemd/systemd-resolved
+root         601  0.0  0.4  18772 35456 ?        Ss   Sep01   0:03 /usr/sbin/cron -f
+root         604  0.0  0.9  17232 76800 ?        Ssl  Sep01   0:41 /usr/sbin/rsyslogd -n
+message+     641  0.0  0.2   9160 21120 ?        Ss   Sep01   0:11 /usr/bin/dbus-daemon
+root         702  0.0  1.2  72840 102400 ?       Ss   Sep01   3:07 /usr/sbin/sshd -D
+root        1188  0.0  0.5  15360 43008 ?        Ss   14:26   0:00 sshd: root@pts/0
+root        1190  0.0  0.2   8920 19456 pts/0    Ss   14:26   0:00 -bash
+root        1244  0.0  0.1   8460 16384 ?        S    Sep01   0:00 /usr/sbin/agetty -o -p -- \u --noclear tty1 linux
+root         704  0.0  0.3  56336 33792 ?        Ss   Sep01   0:00 nginx: master process /usr/sbin/nginx -g daemon on; master_process on;
+www-data     703  0.0  0.4  56120 35840 ?        S    Sep01   0:07 nginx: worker process
+redis        755  0.1  0.5  60028 40960 ?        Ssl  Sep01   4:18 redis-server 127.0.0.1:6379
+root@web-01:~# top -b -n 1
+top - 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01
+Tasks: 118 total,   1 running, 117 sleeping,   0 stopped,   0 zombie
+%Cpu(s):  0.3 us,  0.2 sy,  0.0 ni, 99.4 id,  0.1 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :   7942.5 total,   5004.9 free,   1433.6 used,   1503.9 buff/cache
+MiB Swap:      0.0 total,      0.0 free,      0.0 used.   6236.8 avail Mem
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0  167412  11876   8712 S   0.0   0.1   1:23.41 systemd
+    412 root      20   0   48512  51424   9216 S   0.0   0.6  12:41.02 systemd-journal
+    601 root      20   0   18772  35456   7168 S   0.0   0.4   0:03.11 cron
+    702 root      20   0   72840 102400  12288 S   0.0   1.2   3:07.55 sshd
+   1188 root      20   0   15360  43008   9216 S   0.0   0.5   0:00.04 sshd
+   1190 root      20   0    8920  19456   6144 S   0.0   0.2   0:00.00 bash
+   1244 deploy    20   0    8460  16384   5120 S   0.0   0.1   0:00.00 agetty
+root@web-01:~# uptime
+ 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01
+root@web-01:~# which ls
+/usr/bin/ls
+root@web-01:~# df -h
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root        39G  9.4G   28G  26% /
+tmpfs           3.9G     0  3.9G   0% /dev/shm
+tmpfs           794M  1.1M  793M   1% /run
+tmpfs           5.0M     0  5.0M   0% /run/lock
+/dev/sda15      105M  6.1M   99M   6% /boot/efi
+tmpfs           794M     0  794M   0% /run/user/0
+root@web-01:~# free -h
+               total        used        free      shared  buff/cache   available
+Mem:           7.8Gi       1.4Gi       4.9Gi        12Mi       1.5Gi       6.1Gi
+Swap:             0B          0B          0B
+root@web-01:~# ip addr
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 00:15:5d:6a:1c:2e brd ff:ff:ff:ff:ff:ff
+    inet 10.0.0.12/24 brd 10.0.0.255 scope global dynamic eth0
+       valid_lft 83911sec preferred_lft 83911sec
+root@web-01:~# ip route
+default via 10.0.0.1 dev eth0 proto dhcp src 10.0.0.12 metric 100
+root@web-01:~# ifconfig
+eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500
+        inet 10.0.0.12  netmask 255.255.255.0  broadcast 10.0.0.255
+        ether 00:15:5d:6a:1c:2e  txqueuelen 1000  (Ethernet)
+        RX packets 1849203  bytes 412739104 (412.7 MB)
+        TX packets 992841  bytes 121004912 (121.0 MB)
+lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536
+        inet 127.0.0.1  netmask 255.0.0.0
+        loop  txqueuelen 1000  (Local Loopback)
+root@web-01:~# ss -tulpn
+State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process
+LISTEN  0       128            0.0.0.0:22           0.0.0.0:*
+LISTEN  0       511            0.0.0.0:80           0.0.0.0:*
+ESTAB   0       0          10.0.0.12:22        10.0.0.5:51044
+LISTEN  0       128               [::]:22              [::]:*
+root@web-01:~# w
+ 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01
+USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT
+root     pts/0    10.0.0.5         14:26    0.00s  0.08s  0.00s w
+root@web-01:~# last
+root     pts/0        10.0.0.5         Sun Oct 11 14:26   still logged in
+root     pts/0        10.0.0.5         Sat Oct 10 09:02 - 11:47  (02:45)
+deploy   pts/1        10.0.0.9         Fri Oct  9 16:31 - 18:02  (01:31)
+reboot   system boot  5.15.0-1031-azur Mon Sep  1 09:11   still running
+root@web-01:~# sudo -l
+Matching Defaults entries for root on web-01:
+    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+User root may run the following commands on web-01:
+    (ALL : ALL) ALL
+root@web-01:~# systemctl status nginx
+● nginx.service - A high performance web server and a reverse proxy server
+     Loaded: loaded (/lib/systemd/system/nginx.service; enabled; vendor preset: enabled)
+     Active: active (running) since Mon 2026-08-24 09:12:03 UTC; 6 weeks 5 days ago
+   Main PID: 704 (nginx)
+root@web-01:~# systemctl status backup-agent
+● backup-agent.service - nightly backup agent
+     Loaded: loaded (/etc/systemd/system/backup-agent.service; enabled; vendor preset: enabled)
+     Active: active (running) since Sat 2026-10-10 02:00:14 UTC; 12h ago
+   Main PID: 1240 (backup-agent)
+      Tasks: 1 (limit: 9403)
+     Memory: 4.2M
+        CPU: 121ms
+root@web-01:~# systemctl
+  UNIT                          LOAD   ACTIVE SUB     DESCRIPTION
+  cron.service                  loaded active running Regular background program processing daemon
+  dbus.service                  loaded active running D-Bus System Message Bus
+  nginx.service                 loaded active running A high performance web server and a reverse proxy server
+  rsyslog.service               loaded active running System Logging Service
+  ssh.service                   loaded active running OpenBSD Secure Shell server
+  systemd-journald.service      loaded active running Journal Service
+  systemd-resolved.service      loaded active running Network Name Resolution
+
+LOAD   = Reflects whether the unit definition was properly loaded.
+ACTIVE = The high-level unit activation state, i.e. generalization of SUB.
+SUB    = The low-level unit activation state, values depend on unit type.
+
+7 loaded units listed.
+root@web-01:~# cat /var/log/auth.log
+Oct 11 14:26:04 web-01 sshd[1188]: Accepted publickey for root from 10.0.0.5 port 51044 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q
+Oct 11 14:26:04 web-01 sshd[1188]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
+Oct 11 14:26:05 web-01 systemd-logind[521]: New session 42 of user root.
+Oct 11 09:12:41 web-01 sshd[10902]: Failed password for invalid user admin from 10.0.0.9 port 43122 ssh2
+Oct 11 09:12:44 web-01 sshd[10904]: Invalid user test from 10.0.0.9 port 43188
+Oct 10 22:03:17 web-01 sudo:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx
+Oct 10 09:02:11 web-01 sshd[8834]: Accepted publickey for root from 10.0.0.5 port 47012 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q
+root@web-01:~# head -3 /etc/passwd
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+root@web-01:~# grep root /etc/passwd
+root:x:0:0:root:/root:/bin/bash
+root@web-01:~# find / -name passwd
+/etc/passwd
+root@web-01:~# stat /etc/passwd
+  File: /etc/passwd
+  Size: 1133      	Blocks: 8          IO Block: 4096   regular file
+Device: 8,1	Inode: 262146      Links: 1
+Access: (0644/-rw-r--r--)  Uid: (    0/    root)   Gid: (    0/    root)
+root@web-01:~# wc -l /etc/passwd
+22 /etc/passwd
+root@web-01:~# base64 /etc/hostname
+d2ViLTAx
+root@web-01:~# whoami; id
+root
+uid=0(root) gid=0(root) groups=0(root)
+root@web-01:~# uname -r && uname -m
+5.15.0-1031-azure
+x86_64
+root@web-01:~# cat /etc/passwd | grep root
+root:x:0:0:root:/root:/bin/bash
+root@web-01:~# cat /etc/passwd | wc -l
+22
+root@web-01:~# echo hi > /tmp/o
+root@web-01:~# touch /tmp/n
+root@web-01:~# ls /tmp
+.X11-unix  n  o  snap-private-tmp  systemd-private-9f2c1a
+root@web-01:~# cat /nonexistent
+cat: /nonexistent: No such file or directory
+root@web-01:~# wget http://10.0.9.9/x
+Connecting to 10.0.4.8:80... connected.
+HTTP/1.1 200 OK
+Server: nginx/1.18.0 (Ubuntu)
+Date: Sun, 11 Oct 2026 14:32:07 GMT
+Content-Type: text/html
+Content-Length: 612
+Connection: keep-alive
+
+<!DOCTYPE html><html><head><title>Internal index</title></head><body><h1>fileserver</h1></body></html>
+root@web-01:~# curl http://10.0.9.9/x
+Connecting to 10.0.4.8:80... connected.
+HTTP/1.1 200 OK
+Server: nginx/1.18.0 (Ubuntu)
+Date: Sun, 11 Oct 2026 14:32:07 GMT
+Content-Type: text/html
+Content-Length: 612
+Connection: keep-alive
+
+<!DOCTYPE html><html><head><title>Internal index</title></head><body><h1>fileserver</h1></body></html>
+root@web-01:~# route -n
+bash: route: command not found
+root@web-01:~# ls /var/log; cat /var/log/syslog
+auth.log  btmp  dpkg.log  journal  syslog  wtmp
+Oct 11 14:32:07 web-01 CRON[41233]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
+Oct 11 14:26:05 web-01 systemd[1]: Started Session 42 of user root.
+Oct 11 14:20:01 web-01 systemd[1]: Starting Daily apt download activities...
+Oct 11 14:20:14 web-01 systemd[1]: Finished Daily apt download activities.
+Oct 11 13:17:01 web-01 CRON[40981]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
+Oct 11 09:12:41 web-01 sshd[10902]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.0.0.9
+Oct 10 02:00:14 web-01 systemd[1]: Started nightly backup agent.
+root@web-01:~# base64 /etc/hostname; base64 /etc/passwd
+d2ViLTAx
+cm9vdDp4OjA6MDpyb290Oi9yb290Oi9iaW4vYmFzaApkYWVtb246eDoxOjE6ZGFlbW9uOi91c3Ivc2JpbjovdXNyL3NiaW4vbm9sb2dpbgpiaW46eDoyOjI6YmluOi9iaW46L3Vzci9zYmluL25vbG9naW4Kc3lzOng6MzozOnN5czovZGV2Oi91c3Ivc2Jpbi9ub2xvZ2luCnN5bmM6eDo0OjY1NTM0OnN5bmM6L2JpbjovYmluL3N5bmMKZ2FtZXM6eDo1OjYwOmdhbWVzOi91c3IvZ2FtZXM6L3Vzci9zYmluL25vbG9naW4KbWFuOng6NjoxMjptYW46L3Zhci9jYWNoZS9tYW46L3Vzci9zYmluL25vbG9naW4KbHA6eDo3Ojc6bHA6L3Zhci9zcG9vbC9scGQ6L3Vzci9zYmluL25vbG9naW4KbWFpbDp4Ojg6ODptYWlsOi92YXIvbWFpbDovdXNyL3NiaW4vbm9sb2dpbgpuZXdzOng6OTo5Om5ld3M6L3Zhci9zcG9vbC9uZXdzOi91c3Ivc2Jpbi9ub2xvZ2luCnV1Y3A6eDoxMDoxMDp1dWNwOi92YXIvc3Bvb2wvdXVjcDovdXNyL3NiaW4vbm9sb2dpbgpwcm94eTp4OjEzOjEzOnByb3h5Oi9iaW46L3Vzci9zYmluL25vbG9naW4Kd3d3LWRhdGE6eDozMzozMzp3d3ctZGF0YTovdmFyL3d3dzovdXNyL3NiaW4vbm9sb2dpbgpiYWNrdXA6eDozNDozNDpiYWNrdXA6L3Zhci9iYWNrdXBzOi91c3Ivc2Jpbi9ub2xvZ2luCmxpc3Q6eDozODozODpNYWlsaW5nIExpc3QgTWFuYWdlcjovdmFyL2xpc3Q6L3Vzci9zYmluL25vbG9naW4KaXJjOng6Mzk6Mzk6aXJjZDovcnVuL2lyY2Q6L3Vzci9zYmluL25vbG9naW4KZ25hdHM6eDo0MTo0MTpHbmF0cyBCdWctUmVwb3J0aW5nIFN5c3RlbSAoYWRtaW4pOi92YXIvbGliL2duYXRzOi91c3Ivc2Jpbi9ub2xvZ2luCm5vYm9keTp4OjY1NTM0OjY1NTM0Om5vYm9keTovbm9uZXhpc3RlbnQ6L3Vzci9zYmluL25vbG9naW4Kc3lzdGVtZC1uZXR3b3JrOng6MTAwOjEwMjpzeXN0ZW1kIE5ldHdvcmsgTWFuYWdlbWVudCwsLDovcnVuL3N5c3RlbWQ6L3Vzci9zYmluL25vbG9naW4Kc3lzdGVtZC1yZXNvbHZlOng6MTAxOjEwMzpzeXN0ZW1kIFJlc29sdmVyLCwsOi9ydW4vc3lzdGVtZDovdXNyL3NiaW4vbm9sb2dpbgptZXNzYWdlYnVzOng6MTAyOjEwNTo6L25vbmV4aXN0ZW50Oi91c3Ivc2Jpbi9ub2xvZ2luCnNzaGQ6eDoxMDM6NjU1MzQ6Oi9ydW4vc3NoZDovdXNyL3NiaW4vbm9sb2dpbgpkZXBsb3k6eDoxMDAwOjEwMDA6RGVwbG95LCwsOi9ob21lL2RlcGxveTovYmluL2Jhc2g=
+root@web-01:~# wc -l /etc/passwd /etc/shadow
+22 /etc/passwd
+22 /etc/shadow
+44 total
+root@web-01:~# exit
+Connection closed by remote host.
+Connection to 192.168.198.1 closed.

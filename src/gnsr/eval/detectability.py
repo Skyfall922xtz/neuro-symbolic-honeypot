@@ -247,6 +247,16 @@ def _root_prompt_shows_home_literally(text: str) -> bool:
     return any(match.group(1) == "/root" for match in _ROOT_PROMPT.finditer(text))
 
 
+# Frameworks that announce themselves in the SSH identification string.
+_FRAMEWORK_SIGNATURES = re.compile(
+    r"AsyncSSH|paramiko|libssh|Twisted|Cowrie|dropbear|Golang|crypto/ssh", re.I)
+
+
+def _identification_string_discloses_framework(text: str) -> bool:
+    """The identification string must name a real sshd, not the framework behind it."""
+    return bool(_FRAMEWORK_SIGNATURES.search(text))
+
+
 PROBES: tuple[Probe, ...] = (
     Probe(
         name="simulated_marker",
@@ -407,6 +417,17 @@ PROBES: tuple[Probe, ...] = (
 # BEFORE the first command: the login banner and the first shell prompt.
 # ---------------------------------------------------------------------------
 PREAMBLE_PROBES: tuple[Probe, ...] = (
+    Probe(
+        name="identification_string_discloses_framework",
+        command="<SSH identification string>",
+        severity="critical",
+        why="The SSH identification string is sent BEFORE authentication and before the "
+            "banner. A framework that announces itself there — `AsyncSSH_2.24.1` rather than "
+            "`OpenSSH_8.9p1` — identifies the honeypot to any client running `ssh -v`. This "
+            "was found only by the live validation: no offline probe could see it, because "
+            "the library emits the string rather than the honeypot code.",
+        detects=_identification_string_discloses_framework,
+    ),
     Probe(
         name="banner_self_disclosure",
         command="<session banner>",

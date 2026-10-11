@@ -20,6 +20,7 @@ What this gate exists to catch:
 from __future__ import annotations
 
 import ast
+import json
 import asyncio
 import sys
 from pathlib import Path
@@ -36,6 +37,7 @@ from gnsr.eval.detectability import (  # noqa: E402
 )
 from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
 from gnsr.honeypot.ssh_server import (  # noqa: E402
+    SERVER_VERSION,
     _interactive_process,
     session_banner,
     shell_prompt,
@@ -44,8 +46,14 @@ from gnsr.honeypot.ssh_server import (  # noqa: E402
 
 SOURCE = ROOT / "src" / "gnsr" / "honeypot" / "ssh_server.py"
 REPORT = ROOT / "reports" / "task_4_16_transport.md"
+PROCESSED = ROOT / "data" / "processed"
+LIVE_JSON = PROCESSED / "live_transport.json"
+LIVE_TRANSCRIPT = PROCESSED / "live_transport_transcript.txt"
 
 OLD_TRANSPORT = (
+    # Historically accurate: AsyncSSH announced itself here until this task set
+    # `server_version`, and that was found only by the live validation.
+    "SSH-2.0-AsyncSSH_2.24.1\r\n"
     "GN-SR isolated simulated honeypot\r\n"
     "Granular (rough/fuzzy) + semantic + ATT&CK KG. SLM ranking is offline.\r\n"
     "No command runs on the host. Type help for commands.\r\n"
@@ -136,7 +144,7 @@ def _run(process, *, operator_telemetry=False, hub=None) -> str:
 
 def main() -> int:
     # --- the family exists and is well-formed --------------------------------
-    add(len(PREAMBLE_PROBES) == 4, "the transport probe family has 4 probes",
+    add(len(PREAMBLE_PROBES) == 5, "the transport probe family has 5 probes",
         str(len(PREAMBLE_PROBES)))
     add({p.severity for p in PREAMBLE_PROBES} == {"critical", "medium"},
         "the transport family uses the severity bands it claims",
@@ -144,13 +152,29 @@ def main() -> int:
     add(all(p.command.startswith("<") for p in PREAMBLE_PROBES),
         "transport probes are labelled as transport, not as commands")
 
+    # --- the identification string names a real sshd -------------------------
+    add(SERVER_VERSION.startswith("OpenSSH_"),
+        "the SSH identification string names OpenSSH", SERVER_VERSION)
+    add(not any(f in SERVER_VERSION.lower() for f in
+                ("asyncssh", "paramiko", "libssh", "twisted", "cowrie", "golang")),
+        "the identification string names no honeypot framework")
+    id_probe = next(p for p in PREAMBLE_PROBES
+                    if p.name == "identification_string_discloses_framework")
+    add(id_probe.detects("SSH-2.0-AsyncSSH_2.24.1") is True,
+        "the identification probe catches the framework default")
+    add(id_probe.detects(f"SSH-2.0-{SERVER_VERSION}") is False,
+        "the identification probe accepts what we actually send")
+    add("server_version" in SOURCE.read_text(encoding="utf-8"),
+        "the server actually passes server_version to AsyncSSH")
+
     # --- the control: the instrument catches the OLD transport ---------------
     old = run_probes(lambda command: "root", name="old transport", preamble=OLD_TRANSPORT)
     fired = {t.name for t in old.tells}
     expected = {p.name for p in PREAMBLE_PROBES}
     add(expected <= fired, "the transport family catches the pre-4.16 transport",
         str(sorted(expected - fired)))
-    add(old.preamble_probes == 4 and old.probes == len(PROBES) + 4,
+    add(old.preamble_probes == len(PREAMBLE_PROBES)
+        and old.probes == len(PROBES) + len(PREAMBLE_PROBES),
         "the report widens to include the transport family",
         f"{old.probes} probes")
     add(old.weight_total == sum(
@@ -219,9 +243,13 @@ def main() -> int:
     add("simulated" not in "".join(refused.stderr.writes).lower(),
         "the subsystem refusal does not name the simulation")
 
-    no_pty = _Process("", term_type=None)
-    _run(no_pty)
-    add(no_pty.exit_status == 1, "a channel with no PTY is refused")
+    no_pty = _Process("whoami\r\n", term_type=None)
+    no_pty_out = _run(no_pty)
+    add(no_pty.exit_status == 0, "a shell with no PTY is SERVED, as sshd does",
+        str(no_pty.exit_status))
+    add("root" in no_pty_out, "a shell with no PTY is still answered")
+    add("PTY allocation" not in no_pty_out and not no_pty.stderr.writes,
+        "no offline-invented PTY refusal is emitted")
 
     # --- no self-disclosing literal survives in the source -------------------
     # Checked over STRING LITERALS, not raw text: the comments legitimately quote the old
@@ -248,10 +276,50 @@ def main() -> int:
     add(plain.weight_total == sum(SEVERITY_WEIGHT[p.severity] for p in PROBES),
         "a preamble-less run keeps Task 4.13's denominator")
 
+    # --- the LIVE capture ----------------------------------------------------
+    # Everything above is asserted against the banner and prompt FUNCTIONS. That is not the
+    # same as the bytes on the wire, and the difference caught two real defects: AsyncSSH
+    # announcing itself in the identification string, and an offline-written PTY refusal.
+    if LIVE_JSON.exists():
+        live = json.loads(LIVE_JSON.read_text(encoding="utf-8"))
+        facts = live.get("transport", {})
+        add(not facts.get("identification_names_framework"),
+            "the LIVE identification string names no framework",
+            str(facts.get("identification")))
+        add(facts.get("identification", "").startswith("OpenSSH_"),
+            "the LIVE identification string names OpenSSH")
+        add(facts.get("crlf_line_endings") is True,
+            "the LIVE transport sends CRLF line endings")
+        add(facts.get("all_prompts_root_marker") is True,
+            "every LIVE prompt uses `#` for root",
+            str(facts.get("prompt_cwds")))
+        add(facts.get("telemetry_leaked") is False,
+            "no defender telemetry reached the LIVE client")
+        add(facts.get("self_disclosure_in_transcript") is False,
+            "the LIVE transcript contains no self-disclosure")
+        add(facts.get("probe_commands_captured") == len(PROBES),
+            "the capture exercises every command probe",
+            f"{facts.get('probe_commands_captured')}/{len(PROBES)}")
+        add(facts.get("prompt_count", 0) > 30,
+            "the LIVE session ran a substantial command count",
+            str(facts.get("prompt_count")))
+        live_report = live["detectability"]["responders"][0]
+        add(live_report["tells"] == 0,
+            "the LIVE capture fires on NO probe", str(live_report["tells"]))
+        add(live_report["fingerprinting_resistance"] == 1.0,
+            "the LIVE fingerprinting resistance is 1.000",
+            str(live_report["fingerprinting_resistance"]))
+        add(LIVE_TRANSCRIPT.exists() and LIVE_TRANSCRIPT.stat().st_size > 5000,
+            "the raw transcript is committed as evidence",
+            f"{LIVE_TRANSCRIPT.stat().st_size if LIVE_TRANSCRIPT.exists() else 0} bytes")
+    else:
+        add(False, "the live capture exists", str(LIVE_JSON))
+
     # --- the report states the finding --------------------------------------
     text = REPORT.read_text(encoding="utf-8").lower() if REPORT.exists() else ""
     add(bool(text), "the task report exists")
-    for phrase in ("banner", "prompt", "telemetry", "opt-in", "exec", "transport"):
+    for phrase in ("banner", "prompt", "telemetry", "opt-in", "exec", "transport",
+                   "identification", "live"):
         add(phrase in text, f"report states: {phrase}")
 
     return _emit(checks)

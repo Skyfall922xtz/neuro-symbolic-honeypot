@@ -1,0 +1,47 @@
+{
+ "task": "4.16",
+ "source": "live SSH session captured from the ParrotOS guest (192.168.198.128) against the honeypot on the host (192.168.198.1:2222)",
+ "transport": {
+  "identification": "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10",
+  "identification_names_framework": false,
+  "crlf_line_endings": true,
+  "prompt_count": 63,
+  "commands_parsed": 62,
+  "all_prompts_root_marker": true,
+  "prompt_cwds": [
+   "~"
+  ],
+  "telemetry_leaked": false,
+  "self_disclosure_in_transcript": false,
+  "probe_commands_captured": 18,
+  "probe_commands_missing": []
+ },
+ "detectability": {
+  "responders": [
+   {
+    "responder": "live SSH transport (ParrotOS over VMnet8)",
+    "probes": 23,
+    "preamble_probes": 5,
+    "weight_total": 59.0,
+    "tells": 0,
+    "detection_rate": 0.0,
+    "detection_confidence": 0.0,
+    "fingerprinting_resistance": 1.0,
+    "by_severity": {
+     "critical": 0,
+     "high": 0,
+     "medium": 0,
+     "low": 0
+    },
+    "fired": [],
+    "errors": []
+   }
+  ],
+  "best_fingerprinting_resistance": "live SSH transport (ParrotOS over VMnet8)",
+  "median_detection_confidence": 0.0
+ },
+ "suite": {
+  "command_probes": 18,
+  "transport_probes": 5
+ }
+}

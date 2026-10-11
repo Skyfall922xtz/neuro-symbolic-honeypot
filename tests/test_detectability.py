@@ -23,7 +23,11 @@ from gnsr.eval.detectability import (  # noqa: E402
     run_probes,
 )
 from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
-from gnsr.honeypot.ssh_server import session_banner, shell_prompt  # noqa: E402
+from gnsr.honeypot.ssh_server import (  # noqa: E402
+    SERVER_VERSION,
+    session_banner,
+    shell_prompt,
+)
 
 
 def _by_name(name: str) -> Probe:
@@ -36,11 +40,14 @@ def _preamble_by_name(name: str) -> Probe:
 
 def _transport_preamble() -> str:
     host = VirtualHost()
-    return session_banner(host) + shell_prompt(host.user, host.hostname, host.cwd)
+    return (f"SSH-2.0-{SERVER_VERSION}\r\n"
+            + session_banner(host)
+            + shell_prompt(host.user, host.hostname, host.cwd))
 
 
 # --- Task 4.16: the transport probe family -----------------------------------
 _OLD_TRANSPORT = (
+    "SSH-2.0-AsyncSSH_2.24.1\r\n"
     "GN-SR isolated simulated honeypot\r\n"
     "Granular (rough/fuzzy) + semantic + ATT&CK KG. SLM ranking is offline.\r\n"
     "No command runs on the host. Type help for commands.\r\n"
@@ -48,13 +55,24 @@ _OLD_TRANSPORT = (
 )
 
 
-def test_the_transport_probes_fire_on_the_old_banner() -> None:
+def test_the_transport_probes_fire_on_the_old_transport() -> None:
     """The control for the second probe family: it must catch what Task 4.16 fixed."""
     report = run_probes(lambda command: "root", name="old transport",
                         preamble=_OLD_TRANSPORT)
     fired = {t.name for t in report.tells}
-    assert {"banner_self_disclosure", "banner_admits_no_execution",
-            "root_prompt_uses_dollar", "root_prompt_shows_home_literally"} <= fired
+    assert {"identification_string_discloses_framework", "banner_self_disclosure",
+            "banner_admits_no_execution", "root_prompt_uses_dollar",
+            "root_prompt_shows_home_literally"} <= fired
+
+
+def test_the_identification_string_probe_accepts_openssh() -> None:
+    """Found only by the live validation — AsyncSSH emits the string, not our code."""
+    probe = _preamble_by_name("identification_string_discloses_framework")
+    assert probe.detects(f"SSH-2.0-{SERVER_VERSION}") is False
+    assert probe.detects("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10") is False
+    for framework in ("SSH-2.0-AsyncSSH_2.24.1", "SSH-2.0-paramiko_3.4.0",
+                      "SSH-2.0-libssh_0.10.6", "SSH-2.0-dropbear_2022.83"):
+        assert probe.detects(framework) is True, framework
 
 
 def test_the_real_transport_preamble_is_clean() -> None:
