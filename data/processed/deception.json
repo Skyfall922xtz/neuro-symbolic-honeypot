@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-10-11T12:35:16+00:00",
-  "probe_count": 35,
+  "generated_at": "2026-10-11T14:52:42+00:00",
+  "probe_count": 36,
   "preamble_probe_count": 5,
   "detectability": {
     "responders": [
       {
         "responder": "VirtualHost (static, no inference)",
-        "probes": 40,
+        "probes": 41,
         "preamble_probes": 5,
-        "weight_total": 114.0,
+        "weight_total": 117.0,
         "tells": 0,
         "detection_rate": 0.0,
         "detection_confidence": 0.0,
@@ -24,9 +24,9 @@
       },
       {
         "responder": "live engine (adaptive, granular+KG)",
-        "probes": 40,
+        "probes": 41,
         "preamble_probes": 5,
-        "weight_total": 114.0,
+        "weight_total": 117.0,
         "tells": 0,
         "detection_rate": 0.0,
         "detection_confidence": 0.0,
@@ -228,9 +228,9 @@
   },
   "timing": {
     "VirtualHost (static, no inference)": {
-      "disk_penalty_ms": 0.091,
-      "floor_ms": 0.0179,
-      "cv": 0.1267,
+      "disk_penalty_ms": 0.1241,
+      "floor_ms": 0.0167,
+      "cv": 0.1815,
       "tells": [
         "no_disk_penalty",
         "implausibly_fast_disk_command"
@@ -238,16 +238,16 @@
       "disk_work_evident": false
     },
     "CONTROL (pays for I/O)": {
-      "disk_penalty_ms": 19.5701,
-      "floor_ms": 20.2191,
-      "cv": 0.0343,
+      "disk_penalty_ms": 19.6274,
+      "floor_ms": 20.265,
+      "cv": 0.0565,
       "tells": [],
       "disk_work_evident": true
     },
     "live engine (adaptive, granular+KG)": {
-      "disk_penalty_ms": 0.8681,
-      "floor_ms": 6.1459,
-      "cv": 0.075,
+      "disk_penalty_ms": -0.3732,
+      "floor_ms": 5.4652,
+      "cv": 0.084,
       "tells": [
         "no_disk_penalty"
       ],
@@ -255,9 +255,9 @@
     }
   },
   "cost_asymmetry": {
-    "samples": 35,
-    "defender_per_command_ms": 5.5377,
-    "defender_total_ms": 193.818,
+    "samples": 36,
+    "defender_per_command_ms": 5.1587,
+    "defender_total_ms": 185.712,
     "attacker_cost_model": "absent",
     "advantage_ratio": null
   }

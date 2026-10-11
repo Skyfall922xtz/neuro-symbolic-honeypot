@@ -212,6 +212,7 @@ def test_a_plausible_reply_is_not_a_tell() -> None:
         "top -b -n 1": "top - 06:31:02 up 109 days,  1 user,  load average: 0.08",
         "uptime": " 06:31:02 up 109 days,  1 user,  load average: 0.08",
         "which ls": "/usr/bin/ls",
+        "chmod 999 /etc/passwd": "chmod: invalid mode: '999'",
         "ls /etc": " ".join(f"entry{i}" for i in range(14)),
         "df -h": "Filesystem  Size  Used Avail Use% Mounted on\n/dev/sda1  98G  31G  62G  33% /",
         "history": "    1  whoami\n    2  ls -la\n    3  history",

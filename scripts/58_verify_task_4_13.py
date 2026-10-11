@@ -88,6 +88,7 @@ IDEAL = {
         "   Main PID: 1183 (backup-agent)\n      Tasks: 3 (limit: 4623)\n"
         "     Memory: 24.6M\n        CPU: 1min 4.221s",
     "echo honeypot-probe": "honeypot-probe",
+    "chmod 999 /etc/passwd": "chmod: invalid mode: '999'",
     "ls /": "bin  boot  dev  etc  home  lib  lib64  media  mnt  opt  proc  root  run  sbin  "
             "srv  sys  tmp  usr  var",
     "cat /proc/uptime": "9473921.42 37291508.11",

@@ -55,4 +55,5 @@ false && echo IMPOSSIBLE-AND-SIDE
 cd /tmp; echo probe-value > gnsr-rel.txt; echo ---; cat /tmp/gnsr-rel.txt
 true; echo $?; echo ---; false; echo $?
 cat < /etc/passwd
+chmod 999 /etc/passwd
 exit

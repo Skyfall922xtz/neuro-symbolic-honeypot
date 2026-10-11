@@ -2712,6 +2712,27 @@ class VirtualHost:
             for p in operands:
                 self.files.setdefault(self._resolve(p), "")
             return ""
+        if executable in {"chmod", "chown", "chattr"}:
+            # Task 4.21. `chmod 999 /etc/passwd` used to answer silence with rc=0 while
+            # every sibling error path (cat/ls/cd/rm/grep) matched GNU exactly. GNU chmod
+            # validates the MODE before touching the file: an invalid numeric mode prints
+            # `chmod: invalid mode: '999'` and exits 1. A command that should fail must
+            # not succeed silently — the exit-status heuristic cannot rescue it, because
+            # "no error text" is exactly the shape of a success.
+            mode = operands[0] if operands else ""
+            if executable == "chmod" and mode and not re.fullmatch(
+                    r"[0-7]{3,4}|[augo]{0,3}[+-=][rwxXstugoa,]*|[0-7]{3,4},[0-7]{3,4}", mode):
+                return f"chmod: invalid mode: '{mode}'"
+            if executable == "chown" and mode and not re.fullmatch(r"[a-z_][a-z0-9_-]*(:[a-z_][a-z0-9_-]*)?", mode, re.I):
+                return f"chown: invalid user: '{mode}'"
+            for p in operands[1:] if executable != "chattr" else operands[1:]:
+                path = self._resolve(p)
+                # Existence is judged over the WHOLE surface, not the session overlay —
+                # the same rule Task 4.17 taught `rm`. `/etc/passwd` is baked in but not
+                # in `self.files`, and `chmod 644 /etc/passwd` must succeed.
+                if path not in self._virtual_files() and path not in self._known_dirs():
+                    return f"{executable}: cannot access '{p}': No such file or directory"
+            return ""
         return ""
 
     def _read(self, operands: list[str], stdin: str = "") -> str:

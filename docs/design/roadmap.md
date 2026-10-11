@@ -468,6 +468,27 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       read-back said "command not found", i.e. it flagged a responder whose `cd` was simply
       unimplemented — the write half must have SUCCEEDED before the read is evidence.
 
+- [x] **4.21** **A command that should fail must not succeed silently** *(2026-10-11)* —
+      `src/gnsr/honeypot/live_session.py`, `src/gnsr/eval/detectability.py`,
+      `scripts/69_verify_task_4_21.py` *(gate 15/15)*. **THE FREEZE ROUND: round 3's only
+      live-reproduced defect, and after this fix the surface stops growing.**
+      Source: the round-3 live report. `chmod 999 /etc/passwd` answered silence with rc=0
+      while every sibling error path (cat/ls/cd/rm/grep) matched GNU exactly — the exit-status
+      heuristic cannot rescue it, because a silent reply has no error-shaped text to infer from.
+      Fix: `chmod`/`chown`/`chattr` validate the mode/owner first (`chmod: invalid mode: '999'`,
+      exit 1 — GNU's exact string) and judge existence over the WHOLE surface, the Task 4.17
+      rule that `rm`/`cat`/`ls` already follow. The first cut consulted only the session overlay
+      and failed `chmod 644 /etc/passwd` on a file `cat` reads — the convention keeps
+      re-deriving itself, and is now pinned by the gate as a rule rather than a per-command fix.
+      **The report's critical Finding 1 (literal `$HOME`/`$((2+2))`/`$(whoami)`) did NOT
+      reproduce** — in-process or over the live transport — and its own quoted replies (`\4`,
+      `\root`) show the agent's probes were self-escaped: it measured its own quoting. Findings
+      3–7 re-annotated several round-3 operator claims as consistent on live. Reproduce every
+      finding before fixing it; the round ended **1 confirmed (fixed) + 1 rejected (evidenced)**.
+      **The instrument: 35 → 36 command probes.** Live re-capture: 41/41, 0 tells, resistance
+      1.000. Under the locked stopping rule this round is clean enough: **the surface is FROZEN
+      at 36 + 5 probes; remaining work goes to the inference layer, not more surface.**
+
 - [x] **4.19** **Timing as a fingerprinting channel** *(2026-10-11)* — `src/gnsr/eval/timing.py`,
       `scripts/57_deception_study.py`, `scripts/67_verify_task_4_19.py` *(gate 33/33)*.
       Tasks 4.13–4.18 closed every **semantic** tell; the probe suite is 29 command + 5
