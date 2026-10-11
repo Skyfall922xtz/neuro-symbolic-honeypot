@@ -360,6 +360,28 @@ def _publish_dashboard_event(event_hub, event_type: str, data: dict[str, Any]) -
         LOG.warning("Dashboard event dropped (%s)", type(exc).__name__)
 
 
+def _renderer_state(engine) -> dict | None:
+    """The live renderer's state for the dashboard, or None when no model is wired.
+
+    Reports the Denial-of-Wallet budget as consumed/available, because that is the
+    quantity an attacker can move and the one the Filter/Router exists to bound.
+    """
+    renderer = getattr(engine, "renderer", None)
+    if renderer is None:
+        return None
+    router = getattr(renderer, "router", None)
+    cap = getattr(router, "MAX_CALLS_PER_SESSION", 0) if router else 0
+    used = router.calls.get(engine.session_id, 0) if router else 0
+    return {
+        "model": getattr(renderer, "model", "?"),
+        "cap": cap,
+        "calls_used": used,
+        "rendered_turns": getattr(engine, "rendered_turns", 0),
+        "generated_turns": getattr(engine, "generated_turns", 0),
+        "generative": bool(getattr(engine, "generative", False)),
+    }
+
+
 def _command_event(turn, remote_ip: str, engine=None) -> dict:
     """The dashboard payload for one processed command. One definition, two callers."""
     payload = {
@@ -385,6 +407,14 @@ def _command_event(turn, remote_ip: str, engine=None) -> dict:
         "semantic_used": turn.semantic_used,
         "slm_used": turn.slm_used,
         "llm_used": turn.llm_used,
+        # Task 5.2. Which KIND of model reply this was: copy-mode rendering rephrases a
+        # reply the host already computed, generative mode composes one for a command
+        # the canned surface cannot answer at all. The operator needs to tell them
+        # apart, because only the second one is the model inventing text.
+        "llm_generated": bool(turn.llm_used and getattr(turn, "llm_generated", False)),
+        # Task 5.1/5.2. Session-level renderer state, so the dashboard can show the
+        # Denial-of-Wallet budget actually consumed rather than the per-turn flag alone.
+        "renderer": _renderer_state(engine),
         # Task 4.17. The session-level judgement travels with every event, because the
         # dashboard's job is to answer "is this hostile?" and the per-command tactic cannot.
         "posture": turn.posture,
@@ -394,18 +424,6 @@ def _command_event(turn, remote_ip: str, engine=None) -> dict:
         "disposition_reasons": turn.disposition_reasons,
         "indicators": turn.indicators,
     }
-    # Task 5.1 / P1 renderer telemetry (optional): model, per-session Denial-of-Wallet
-    # budget usage, and running rendered-turn count, so the operator can see the LLM
-    # rendering layer live. Absent when no renderer is wired.
-    if engine is not None and getattr(engine, "renderer", None) is not None:
-        r = engine.renderer
-        sid = engine.session_id
-        payload["renderer"] = {
-            "model": r.model,
-            "cap": r.router.MAX_CALLS_PER_SESSION,
-            "calls_used": r.router.calls.get(sid, 0),
-            "rendered_turns": engine.rendered_turns,
-        }
     return payload
 
 

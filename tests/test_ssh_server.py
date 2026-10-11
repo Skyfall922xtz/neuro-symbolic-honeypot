@@ -463,3 +463,73 @@ def test_real_server_rejects_unauthorized_key_and_wrong_username(tmp_path: Path)
         return failures
 
     assert asyncio.run(scenario()) == ["unauthorized key", "wrong username"]
+
+
+# --- P1 renderer telemetry (Task 5.1 / 5.2) -----------------------------------
+
+def _turn(**kw) -> LiveTurn:
+    base = dict(session_id="s1", index=0, command="whoami", response="root",
+                action="observe", mode="baseline", verdict="certain", confidence=1.0,
+                candidate_count=1, top_candidates=[], uncertainty=0.0, survivors=0,
+                latency_ms=1.0)
+    base.update(kw)
+    return LiveTurn(**base)
+
+
+def test_command_event_reports_renderer_state_and_generated_flag() -> None:
+    from gnsr.honeypot.ssh_server import _command_event, _renderer_state
+
+    class _Router:
+        MAX_CALLS_PER_SESSION = 40
+        calls = {"s1": 7}
+
+    class _Engine:
+        session_id = "s1"
+        renderer = SimpleNamespace(model="m", router=_Router())
+        rendered_turns = 3
+        generated_turns = 1
+        generative = True
+
+    ev = _command_event(_turn(llm_used=True, llm_generated=True), "10.0.0.9",
+                        engine=_Engine())
+    assert ev["llm_used"] is True
+    assert ev["llm_generated"] is True
+    assert ev["renderer"] == {"model": "m", "cap": 40, "calls_used": 7,
+                              "rendered_turns": 3, "generated_turns": 1,
+                              "generative": True}
+
+
+def test_command_event_distinguishes_copy_rendering_from_generation() -> None:
+    """Copy mode phrases a reply the host computed; generative mode composes one.
+
+    The operator must be able to tell them apart, because only the second is the
+    model inventing text — so the flag is asserted in both directions.
+    """
+    from gnsr.honeypot.ssh_server import _command_event
+
+    class _Engine:
+        session_id = "s1"
+        renderer = SimpleNamespace(model="m", router=SimpleNamespace(
+            MAX_CALLS_PER_SESSION=40, calls={}))
+
+    engine = _Engine()
+    engine.rendered_turns = engine.generated_turns = 0
+    engine.generative = False
+    copied = _command_event(_turn(llm_used=True, llm_generated=False), "10.0.0.9",
+                            engine=engine)
+    generated = _command_event(_turn(llm_used=True, llm_generated=True), "10.0.0.9",
+                               engine=engine)
+    assert copied["llm_used"] is True and copied["llm_generated"] is False
+    assert generated["llm_generated"] is True
+
+
+def test_command_event_omits_renderer_when_none_is_wired() -> None:
+    from gnsr.honeypot.ssh_server import _command_event
+
+    class _Engine:
+        session_id = "s1"
+        renderer = None
+
+    ev = _command_event(_turn(), "10.0.0.9", engine=_Engine())
+    assert ev["llm_used"] is False and ev["llm_generated"] is False
+    assert ev.get("renderer") is None
