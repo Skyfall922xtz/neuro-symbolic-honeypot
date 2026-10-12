@@ -1,6 +1,8 @@
 # Task 5.2 / P1 chunk 2 — generative render mode (coverage scale path)
 
-Generative mode composes a reply for a command the canned surface cannot answer, lifting advertised-binary coverage without adding recipes. It ships OFF by default; this gate pins the safety contract and records the measurement behind that decision.
+Generative mode composes a reply for a command the canned surface cannot answer, lifting advertised-binary coverage without adding recipes. It ships ON by default; this gate pins the safety contract and records the measurement behind that decision, including the residual risk it accepts.
+
+> **Default history.** This mode was once shipped OFF; the earlier default-OFF was WRONG (commit `a388ceb`). There is no correct canned output to compare against for the 43 advertised-but-silent tools — the alternative is SILENCE, which is also unproducible output (100% wrong instead of ~15% wrong). `GNSR_GENERATIVE=0` restores the canned-only path; the trade is recorded in `renderer.py` beside `GENERATIVE_DEFAULT`.
 
 ## Result
 

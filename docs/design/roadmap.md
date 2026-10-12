@@ -554,14 +554,21 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       frozen-surface contact — the probe set is read out of `gnsr.eval.detectability`, so a
       frozen probe can never be generated over even by accident). Gate 75 re-probes the frozen
       36-command surface with generative mode *on* and the model actually answering: **0 tells**.
-      **Ships OFF by default (`GNSR_GENERATIVE=1`), and the reason is measured:** the residual
-      15% is a reply class this project refuses to ship since Task 4.13 — output a real host
-      cannot produce. `sort`/`sed`/`xargs` read stdin and print nothing bare, but the model
-      emits a usage error for them. The operand class is reproduced with exact GNU wording.
-      The stdin/operand distinction is deterministic tool knowledge a 3B model applies
-      unreliably, and hard-coding it would be the recipe this architecture exists to avoid — so
-      the mode is implemented, measured, and held behind an explicit opt-in until an accuracy
-      gate passes. **Decision from evidence, not caution.**
+      **Ships ON by default (`GENERATIVE_DEFAULT = "1"`, commit `a388ceb`); the earlier
+      default-OFF was WRONG.** The residual 15% is a reply class this project once refused to
+      ship since Task 4.13 — output a real host cannot produce. `sort`/`sed`/`xargs` read stdin
+      and print nothing bare, but the model emits a usage error for them. The operand class is
+      reproduced with exact GNU wording. The stdin/operand distinction is deterministic tool
+      knowledge a 3B model applies unreliably, and hard-coding it would be the recipe this
+      architecture exists to avoid. **But withholding the capability is the wrong response to
+      it:** for these 43 tools the alternative is SILENCE, which is *also* unproducible output
+      (100% wrong instead of ~15% wrong), is a *stronger* fingerprint (the host advertises 98
+      binaries and answers 44 bare, so 55% of what it names returns nothing), and violates the
+      `LISTED ⇒ ANSWERABLE` invariant (Task 4.18). The Task 4.13 rule is about **substitution** —
+      never replace a correct reply with a wrong one — and it does not apply where there is
+      nothing to substitute for. So the residual is a **bounded, documented risk** rather than a
+      reason to withhold. `GNSR_GENERATIVE=0` restores the canned-only path, so every pre-5.2
+      coverage number stays reproducible. **Decision from evidence, not caution.**
       Guard contract (stricter than copy mode): bare invocation only (no attacker argument
       reaches the prompt, so there is no injection channel by construction); the tool must be
       one the host ADVERTISES (a tool the host does not list is genuinely absent, and
@@ -816,6 +823,8 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-13 | **The default judge stays local and offline even though it does not clear the sensitivity floor.** The floors are cleared by `gpt-oss:120b-cloud` (sens 0.90) and `nemotron-3-super:cloud` (sens 0.90), but making a cloud endpoint the *default* would change what the project is — hermetic and offline — and that is not a decision an environment variable's default may make quietly. The default remains the local 3B; the gate **states in its output that the default is not usable as a fidelity judge**, and a run that needs a calibrated fidelity channel sets `OLLAMA_JUDGE_MODEL` explicitly. **Rule: a weak default is acceptable only if the weakness is recorded; a weak default presented as adequate is not.** |
 | 2026-10-13 | **A cloud judge is a shared remote service, so its score is a distribution and not a number.** `gpt-oss:120b-cloud` measured sensitivity 0.95 in one sitting and 0.76 in another; three back-to-back runs gave 0.90 / 0.90 / 0.90. A single run presented as "the judge's sensitivity" would be a point estimate masquerading as a property, and the gate now checks the spread across repeats. **Rule: anything measured through a service you do not control is reported with a range, and the range is measured, not assumed.** |
 | 2026-10-13 | **A judge that flags a truncated reply as implausible is behaving CORRECTLY — fix the input, not the judge.** The strong judges were scored for false alarms on captured positives until inspection showed the harness was cutting `ps aux` at 1200 characters. The judge saw incomplete output and said so. The reply window was widened and truncation is now marked as an explicit harness note the judge is told not to judge the host on. **Rule: when a good instrument disagrees with a label, suspect the label's provenance before the instrument.** |
+| 2026-10-13 | **Generative render mode ships ON by default (`GENERATIVE_DEFAULT = "1"`, commit `a388ceb`) — the earlier default-OFF was the bug.** The default-OFF rested on "correct canned output vs. model output that might be wrong", but for the 43 advertised-but-silent tools there IS no correct canned output: the alternative is SILENCE. Silence is *also* unproducible output (100% wrong instead of the measured ~15% wrong), it is a **stronger fingerprint** (the host advertises 98 binaries and answers 44 bare, so 55% of what it names returns nothing), and it violates the `LISTED ⇒ ANSWERABLE` invariant committed to at Task 4.18. The Task 4.13 rule ("never ship a reply a real host cannot produce") is a rule about **substitution** and does not apply where there is nothing to substitute for. The residual miss class (a usage error for a stdin-reading tool) is retained as a **bounded, documented risk**, not a reason to withhold the capability. **Rule: when a "safe" default produces a stronger tell than the risky one, the default is not the safe choice — and the trade must be recorded next to the constant.** |
+| 2026-10-13 | **Documentation of a default must be derivable from the constant, not maintained beside it.** This contradiction was real and load-bearing: `renderer.py` set `GENERATIVE_DEFAULT = "1"` while a stale comment above it, the Task 5.2 report, the P1 ablation report, the Task 5.2 gate's docstring AND its emitted output, and a test comment all still said "ships OFF by default" — the change in `a388ceb` was never propagated. A reader consulting the docs would have configured the opposite of the shipped behaviour. All six sites now read ON, and the gate's emitted report is generated from the same source as its docstring. **Rule: when a default changes, grep for the old description everywhere it was written — a comment that disagrees with the constant is a defect, not a stale note.** |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 

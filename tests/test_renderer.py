@@ -218,8 +218,10 @@ def test_live_render_injection_cannot_succeed() -> None:
 #
 # Generative mode is the scale path: the canned surface ADVERTISES 98 binaries and
 # answers 55 bare (scripts/74), and the model composes the rest. It is gated far
-# harder than copy mode because it invents text, and it ships OFF by default because
-# its measured residual error is a class this project does not ship.
+# harder than copy mode because it invents text, and it ships ON by default
+# (GENERATIVE_DEFAULT = "1") because the alternative for the advertised-but-silent
+# tools is SILENCE — which is also unproducible output and a stronger fingerprint.
+# Its measured residual error is a bounded, documented risk, not a reason to withhold.
 
 def test_frozen_probe_surface_can_never_be_generated_over() -> None:
     """The structural guarantee: no frozen probe may reach the generative path.

@@ -68,16 +68,27 @@ surface (which is excluded structurally, by reading the probe set out of the
 evaluation module). Gate 75 re-probes the frozen 36-command surface with generative
 mode *on* and the model actually answering: **0 tells**.
 
-**Why it nevertheless ships OFF by default.** The residual 15% is a reply class this
-project has refused to ship since Task 4.13 — output a real host cannot produce:
+**Why it ships ON by default anyway.** The residual 15% is a reply class this
+project once refused to ship since Task 4.13 — output a real host cannot produce:
 `sort`, `sed` and `xargs` read stdin and print nothing bare, but the model emits a
 usage error for them. The operand class, by contrast, is reproduced with exact GNU
 wording (`rm`, `chmod`, `mkdir`, `basename`, `dirname` all emit
 `X: missing operand` + `Try 'X --help' for more information.`). The stdin/operand
 distinction is deterministic tool knowledge a 3B model applies unreliably, and
-hard-coding it would be exactly the recipe this architecture exists to avoid. So
-the mode is implemented, measured, and held behind an explicit `GNSR_GENERATIVE=1`
-until an accuracy gate passes — a decision from evidence, not caution.
+hard-coding it would be exactly the recipe this architecture exists to avoid.
+
+The Task 4.13 rule ("never ship a reply a real host cannot produce") is a rule about
+**substitution** — do not replace a correct reply with a wrong one. It does not apply
+where there is nothing to substitute for. For these 43 tools the alternative is
+SILENCE, which is *also* unproducible output (100% wrong instead of ~15% wrong), is a
+stronger fingerprint (the host advertises 98 binaries and answers 44 bare, so 55% of
+what it names returns nothing), and violates the `LISTED => ANSWERABLE` invariant the
+project committed to at Task 4.18. So the mode ships **ON** (`GENERATIVE_DEFAULT =
+"1"`, commit `a388ceb`), with the residual miss class recorded as a **bounded,
+documented risk** rather than used to withhold the capability. `GNSR_GENERATIVE=0`
+restores the canned-only path so every pre-5.2 coverage number stays reproducible, and
+the joint P2/P3 experiment (`scripts/80`) is where an adversary gets to try to exploit
+the residual.
 
 Full measurement: `scripts/74_generative_audit.py`, gate `scripts/75_verify_generative_render.py`.
 

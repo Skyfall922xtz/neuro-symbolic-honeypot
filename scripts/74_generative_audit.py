@@ -96,8 +96,9 @@ def main() -> int:
         eng = LiveSessionEngine.from_artifacts(
             PROCESSED, semantic=False, session_id=f"audit-{start // BATCH}",
             renderer=Renderer(filter_router=FilterRouter(budget_ms=8000)),
-            # Opt in explicitly: the engine defaults generative mode OFF, and the
-            # audit exists to measure the mode the default refuses to enable.
+            # Passed explicitly for clarity even though generative is now the engine
+            # default (GENERATIVE_DEFAULT = "1"): the audit must measure the mode it
+            # names regardless of what the default is set to later.
             generative=True)
         for name in chunk:
             turn = eng.process(name)
