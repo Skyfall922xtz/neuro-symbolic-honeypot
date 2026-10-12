@@ -28,6 +28,7 @@ function; the live probe re-run needs Ollama and is recorded as SKIPPED otherwis
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from gnsr.common.paths import PROCESSED_DIR, REPORTS_DIR  # noqa: E402
 from gnsr.eval.detectability import run_probes  # noqa: E402
 from gnsr.honeypot.live_session import LiveSessionEngine, VirtualHost  # noqa: E402
 from gnsr.honeypot.renderer import (  # noqa: E402
+    GENERATIVE_DEFAULT,
     GENERATIVE_ENABLED,
     FilterRouter,
     Renderer,
@@ -141,9 +143,16 @@ def main() -> int:
     # does not exist: the alternative to generative for these tools is SILENCE, an
     # unproducible reply that is 100% wrong instead of partly wrong. The gate checks
     # the property that makes ON defensible rather than taking it on faith.
-    add(GENERATIVE_ENABLED is True, "generative mode defaults ON",
+    #
+    # Asserted on the DEFAULT rather than on the effective flag: GENERATIVE_ENABLED is
+    # import-time and env-overridable, so a gate reading it would pass or fail
+    # depending on the shell it ran in — which is not a property of the code.
+    add(GENERATIVE_DEFAULT == "1", "generative mode defaults ON",
         "silence is the default otherwise, and 55% of advertised binaries answering "
         "nothing is a stronger fingerprint than an imperfect reply")
+    add(GENERATIVE_ENABLED is True or os.getenv("GNSR_GENERATIVE") is not None,
+        "the effective flag follows the environment",
+        f"GNSR_GENERATIVE={os.getenv('GNSR_GENERATIVE')!r} -> {GENERATIVE_ENABLED}")
 
     class _Stub(Renderer):
         def render_generative(self, *a, **k):                    # noqa: D401

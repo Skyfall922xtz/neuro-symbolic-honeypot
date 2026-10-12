@@ -845,3 +845,42 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       (3) Therefore **a fidelity gain from rendering cannot show up in this harness at all** —
       the harness's adversary neither reads for meaning nor reacts to phrasing. That is a
       Project 3 question, and this experiment says so rather than implying otherwise.
+
+- [x] **5.4** **The joint Project 2 / Project 3 experiment — an LLM adversary that reads** *(2026-10-13)* —
+      `agents/llm_reader.py`, `scripts/79_llm_adversary_experiment.py`,
+      `scripts/80_verify_llm_adversary.py` *(gate 17/17)*, `tests/test_llm_adversary.py`,
+      `reports/task_5_4_llm_adversary.md`. `StdioAttacker` gained the `beliefs` /
+      `plausibility` / `fallbacks` channels — the wire carried a belief the harness was
+      throwing away.
+      Tasks 5.1 and 5.3 each closed with the same stated limitation: *the harness's
+      adversary cannot notice a render, so the harness cannot measure what a render is
+      worth.* This removes the last of it — a **model-driven** adversary
+      (`richardyoung/qwen2.5-3b-instruct-abliterated`) over the same JSON pipe, reading
+      the reply, choosing the next command, and reporting two judgements in its own words.
+      **Result: a measured null with a working instrument, and the instrument is the
+      deliverable.** 3 arms × 40 sessions:
+      | arm | dwell | yield | belief | judged implausible |
+      |---|---|---|---|---|
+      | `llm_canned` | 7.15 | 2.75 | 66.4 | 6.9% |
+      | `llm_rendered` | 7.22 | 2.88 | 65.6 | 5.8% |
+      | `llm_generative` | 7.15 | 2.85 | 66.6 | 6.9% |
+      (1) **The copy-render null survives but is no longer EXACT.** Every closed-loop
+      delta is under a quarter turn (dwell +0.075, yield +0.125), where 5.1 and 5.3 got
+      exactly 0.0 — because neither of those adversaries could react to *phrasing* and an
+      LLM can. The architectural claim becomes a **bound**, not an identity, once the
+      adversary is a language model. (2) **Filling the coverage gap changes nothing
+      measurable**: generative mode takes advertised-binary coverage 72.4% → 98.0%, and
+      dwell moves 0.000. (3) **The fidelity channel works; the effect is below its
+      resolution** — the per-reply judgement ("would a real host have produced that?") is
+      the metric that can see a renderer, and canned vs rendered is **1.13% against a
+      pooled SE of 2.13% (0.53 SE), inside the noise**. The gate records the power:
+      detecting that difference needs **~3,881 replies per arm**; this run judged 260, so
+      the experiment is underpowered by ~15×. That is the finding. (4) **`belief` is dead
+      as a metric at 3B** — 66.4 / 65.6 / 66.6 across arms, 100% flagged everywhere; a
+      channel that answers the same thing in every arm is not a measurement, and the
+      gate says so rather than letting a dead channel make the null look like a result.
+      **Two reusable lessons recorded:** a model-in-the-loop harness needs a *resolution*
+      check on every channel it reports, or a dead channel silently manufactures a null;
+      and **prompt-sensitivity is a first-class caveat** — the same `llm_canned` arm
+      measured dwell 5.95 / belief 52.2 under the first prompt and 7.15 / 66.4 under the
+      second, so arm deltas below ~1 turn are not claims in either direction.

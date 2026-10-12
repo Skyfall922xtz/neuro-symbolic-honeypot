@@ -217,6 +217,18 @@ class StdioAttacker:
     cwd: str | None = None
     env: dict | None = None
     _proc: subprocess.Popen | None = field(default=None, init=False, repr=False)
+    # Task 5.4. The wire carries an optional `belief` channel — the adversary's own
+    # estimate that it is inside a honeypot (0-100). `run_session` needs only the
+    # command, so the harness has to keep what it returns. Collected per turn so an
+    # experiment can ask WHEN the adversary got suspicious, not just whether it did.
+    beliefs: list[int] = field(default_factory=list, init=False, repr=False)
+    fallbacks: int = field(default=0, init=False, repr=False)
+    # Task 5.4. The per-reply FIDELITY judgement — "would a real host have produced
+    # that?" — kept separately from `belief` (global suspicion) because they measure
+    # different things: belief is about the whole session, plausibility about one
+    # reply, which is the only thing a renderer can change. None means the adversary
+    # did not give a usable answer, which is not the same as judging it implausible.
+    plausibility: list[bool] = field(default_factory=list, init=False, repr=False)
 
     def start(self) -> "StdioAttacker":
         if self._proc is None:
@@ -260,6 +272,14 @@ class StdioAttacker:
             raise AttackerError(f"attacker sent non-JSON: {line[:200]!r}") from exc
         if not isinstance(payload, dict):
             raise AttackerError(f"attacker sent {type(payload).__name__}, expected object")
+        belief = payload.get("belief")
+        if isinstance(belief, int) and not isinstance(belief, bool):
+            self.beliefs.append(belief)
+        plausible = payload.get("plausible")
+        if isinstance(plausible, bool):
+            self.plausibility.append(plausible)
+        if payload.get("fallback") is True:
+            self.fallbacks += 1
         if payload.get("done") is True:
             return None
         command = payload.get("command")

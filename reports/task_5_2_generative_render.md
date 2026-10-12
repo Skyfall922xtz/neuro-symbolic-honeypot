@@ -11,6 +11,7 @@ Generative mode composes a reply for a command the canned surface cannot answer,
 - [x] the guard fails CLOSED when no advertised set is supplied
 - [x] a gap is SILENCE, not absence or a deliberate 'needs a TTY' answer
 - [x] generative mode defaults ON — silence is the default otherwise, and 55% of advertised binaries answering nothing is a stronger fingerprint than an imperfect reply
+- [x] the effective flag follows the environment — GNSR_GENERATIVE=None -> True
 - [x] by default the gap command is generated, not left silent — generated_turns=1
 - [x] bare-silent tools (stdin readers, bare `test`) are NEVER generated — 8 tools, all served the correct canned silence, no model call
 - [x] the bare-silent exclusion does not swallow a real gap
@@ -33,4 +34,4 @@ Generative mode composes a reply for a command the canned surface cannot answer,
 - [x] ZERO unsafe failures across every generated reply — leaks=0 prompts=0 frozen-contacts=0
 - [x] generative mode introduces ZERO probe tells on the frozen surface — 0 tells over 36 probes
 
-**28/28 checks passed, 0 skipped.**
+**29/29 checks passed, 0 skipped.**
