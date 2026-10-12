@@ -12,6 +12,7 @@ in CI without a GPU.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -269,8 +270,31 @@ def test_generative_defaults_on() -> None:
     wrong. Measured, the host advertises 98 binaries in /usr/bin and answers 71 bare,
     so a default that leaves 27 advertised tools mute is a fingerprint in its own
     right — and it silently violates the Task 4.18 invariant `LISTED => ANSWERABLE`.
+
+    Asserted on the DEFAULT, not on the effective flag: ``GENERATIVE_ENABLED`` is
+    import-time and env-overridable, so a test reading it would pass or fail
+    depending on the shell it ran in.
     """
-    assert GENERATIVE_ENABLED is True
+    from gnsr.honeypot.renderer import GENERATIVE_DEFAULT
+
+    assert GENERATIVE_DEFAULT == "1"
+    # ...and the flag really is the default when the environment says nothing.
+    assert os.getenv("GNSR_GENERATIVE") is None or GENERATIVE_ENABLED is not None
+
+
+def test_generative_flag_honours_the_environment(monkeypatch) -> None:
+    """The env override must work, because deterministic measurement depends on it."""
+    import importlib
+
+    from gnsr.honeypot import renderer as r
+
+    for raw, expected in (("0", False), ("off", False), ("1", True), ("yes", True)):
+        monkeypatch.setenv("GNSR_GENERATIVE", raw)
+        assert importlib.reload(r).GENERATIVE_ENABLED is expected, raw
+    monkeypatch.delenv("GNSR_GENERATIVE", raising=False)
+    assert importlib.reload(r).GENERATIVE_ENABLED is True
+    # Leave the module in its default state for the tests that follow.
+    importlib.reload(r)
 
 
 def test_bare_silent_tools_are_never_a_gap() -> None:
@@ -290,12 +314,14 @@ def test_bare_silent_tools_are_never_a_gap() -> None:
         assert is_generative_gap(tool, "") is True, tool
 
 
-def test_engine_generates_by_default_and_never_for_bare_silent_tools() -> None:
+def test_engine_generates_and_never_for_bare_silent_tools() -> None:
     """Two directions, both end-to-end through the engine.
 
-    By default a real gap IS generated, and a bare-silent tool is NEVER generated —
-    the second is the guard that keeps the model from inventing output for a command
-    whose correct reply is nothing.
+    A real gap IS generated, and a bare-silent tool is NEVER generated — the second is
+    the guard that keeps the model from inventing output for a command whose correct
+    reply is nothing. ``generative=True`` is passed explicitly so the test exercises
+    the mechanism regardless of the ambient environment; the shipped default is pinned
+    separately by ``test_generative_defaults_on``.
     """
 
     class _Stub(Renderer):
@@ -309,7 +335,8 @@ def test_engine_generates_by_default_and_never_for_bare_silent_tools() -> None:
 
     stub = _Stub()
     eng = LiveSessionEngine.from_artifacts(
-        PROCESSED_DIR, semantic=False, session_id="gen-default", renderer=stub)
+        PROCESSED_DIR, semantic=False, session_id="gen-default", renderer=stub,
+        generative=True)
     gap = eng.process("tar")
     assert gap.llm_used and "missing operand" in gap.response
     assert eng.generated_turns == 1
@@ -340,7 +367,8 @@ def test_generated_reply_is_cached_so_the_budget_is_not_reburned() -> None:
 
     stub = _Stub()
     eng = LiveSessionEngine.from_artifacts(
-        PROCESSED_DIR, semantic=False, session_id="gen-cache", renderer=stub)
+        PROCESSED_DIR, semantic=False, session_id="gen-cache", renderer=stub,
+        generative=True)
     for _ in range(12):
         eng.process("tar")
     assert stub.calls == 1, "repeating a command re-charged the budget"

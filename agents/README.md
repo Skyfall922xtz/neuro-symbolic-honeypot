@@ -16,6 +16,12 @@ One JSON object per line. EOF, `{"command": null}` and `{"done": true}` all mean
 adversary is finished. A malformed request yields a give-up rather than a crash, because
 a harness fault is not a decision to leave.
 
+**Every response line must end in a real newline.** An earlier version of
+`llm_reader.py` wrote an escaped `\n` instead of a newline, which produces a
+well-formed-looking reply with no line ending. Nothing errors — the parent blocks
+forever in `readline()`, and a 40-minute experiment looks like a slow model rather than
+a broken pipe. `tests/test_llm_adversary.py` pins this at the machine level.
+
 ## `reply_reader.py` — a deterministic, reply-READING reference adversary
 
 **This is not Project 3's agent, and is not meant to become one.** It exists to answer a
@@ -61,10 +67,32 @@ at all, because the harness's adversary neither reads for meaning nor reacts to
 phrasing. The joint Project 2 / Project 3 experiment is where a reply-reading *learning*
 adversary would test it.
 
+## `llm_reader.py` — a reply-READING, reply-REASONING adversary
+
+The joint Project 2 / Project 3 experiment. Same pipe, but the adversary is a **local
+model** (`richardyoung/qwen2.5-3b-instruct-abliterated:latest`, env
+`OLLAMA_ADVERSARY_MODEL`), not a rule. It reads the reply, reasons about it, and answers
+with a command **plus a `belief`** — its own 0-100 estimate that it is inside a honeypot.
+
+That belief is the point. `reply_reader.py` reacts to exactly one behaviour (an absent
+tool) and is therefore a lower bound on adaptation. This one reacts to *content*: a thin
+passwd table, two tools that vanish, replies that look templated. It is still not Project
+3's agent — it is a 3B model with a bounded prompt, deterministic (temperature 0) and
+hermetic (no network beyond Ollama) — but it is the first adversary here that could in
+principle notice a render.
+
+Failure discipline is why it is safe to put a model in the loop: every failure — endpoint
+down, timeout, malformed JSON, shell operators smuggled into the answer — falls back to
+`reply_reader.py`'s deterministic planner and flags `"fallback": true`. A session with a
+dead model still runs; only the belief channel goes dark. `StdioAttacker` counts those
+fallbacks and collects the beliefs, so a silent experiment cannot masquerade as a null.
+
 ## Running an adversary
 
 ```bash
-python scripts/77_reactive_ablation.py            # full experiment
-python scripts/77_reactive_ablation.py --offline  # canned arms only, no model calls
-python scripts/78_verify_reactive_adversary.py    # the deterministic contract
+python scripts/77_reactive_ablation.py                       # deterministic reply-reader
+python scripts/77_reactive_ablation.py --offline              # canned arms only, no model calls
+python scripts/79_llm_adversary_experiment.py --sessions 40   # the joint P2/P3 experiment
+python scripts/78_verify_reactive_adversary.py                # the deterministic contract
+python scripts/80_verify_llm_adversary.py                    # the LLM-adversary contract
 ```

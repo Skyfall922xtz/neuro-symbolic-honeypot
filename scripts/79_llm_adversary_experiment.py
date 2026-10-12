@@ -1,0 +1,244 @@
+"""Task 5.4 — the joint P2/P3 experiment: an LLM adversary that READS.
+
+The question this answers
+-------------------------
+Canned vs rendered was settled at Tasks 5.1/5.3 with a decision-preserving null: the
+renderer sits BEHIND the inference layer, so it changes no deception dynamic — max
+|delta| = 0.0 across 11 metrics over 253 sessions, and still 0.0 with a
+reply-reading adversary watching. That result is real but has a limitation recorded
+with it: **the harness's adversary cannot notice a render, so the harness cannot
+measure what a render is worth.**
+
+This closes it. A model-driven adversary (agents/llm_reader.py) runs as a separate
+process over the same JSON pipe Task 4.14 built and Task 5.3 proved works. It reads
+the reply, reasons about it, and reports a `belief` — its own estimate that it is
+inside a honeypot. That belief is a metric this harness has never had.
+
+The arms
+--------
+    llm_canned      LLM adversary + canned surface (72.4% advertised-binary coverage)
+    llm_rendered    LLM adversary + copy-rendered surface (decision-preserving)
+    llm_generative  LLM adversary + generative mode ON (98.0% coverage)
+
+`llm_rendered` vs `llm_canned` re-tests the null under an adversary that can read:
+copy mode preserves reply CONTENT, so it should stay 0. `llm_generative` is the new
+comparison — it changes what the host WILL answer, not how it phrases it.
+
+The honest framing
+------------------
+Whether a dwell lift appears is not assumed. Generative mode was defaulted ON for a
+measured reason (55% of advertised binaries answering nothing is a fingerprint); this
+asks whether an adversary reacts to that. If it does not, that is the result.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for p in (ROOT / "src", ROOT):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from gnsr.eval.attacker import AttackerError, StdioAttacker       # noqa: E402
+from gnsr.eval.closed_loop import run_session                     # noqa: E402
+from gnsr.eval.replay import load_sessions                        # noqa: E402
+from gnsr.honeypot.live_session import LiveSessionEngine           # noqa: E402
+from gnsr.honeypot.renderer import Renderer, FilterRouter          # noqa: E402
+
+AGENT = ROOT / "agents" / "llm_reader.py"
+PROCESSED = ROOT / "data" / "processed"
+OUT = PROCESSED / "llm_adversary_ablation.json"
+
+ARMS = (
+    ("llm_canned",     dict(generative=False)),
+    ("llm_rendered",   dict(generative=False)),
+    ("llm_generative", dict(generative=True)),
+)
+SESSIONS_PER_ARM = 40      # each turn is a model call, so this is the cost knob
+
+
+def _entropy_bits(counts: Counter) -> float:
+    total = sum(counts.values())
+    if total <= 0 or len(counts) <= 1:
+        return 0.0
+    return -sum((n / total) * math.log2(n / total) for n in counts.values())
+
+
+def build_controller(processed_dir: Path):
+    """The same controller construction scripts/77 uses, so arms are comparable."""
+    import csv
+
+    from gnsr.eval.closed_loop import GranularController
+    from gnsr.granular.behavior_table import to_decision_row
+    from gnsr.honeypot.response import FamilyProfiles
+    from gnsr.reasoning.granular_engine import KnowledgeGraphView
+
+    with (processed_dir / "behavior_dataset.csv").open(encoding="utf-8", newline="") as fh:
+        raw = list(csv.DictReader(fh))
+    train = [to_decision_row(r) for r in raw if r.get("split") == "train"]
+    kg = KnowledgeGraphView.load(processed_dir)
+    profiles = FamilyProfiles.build(train)
+    return lambda: _prepared(GranularController(profiles, kg), train)
+
+
+def _prepared(controller, train):
+    controller.prepare(train)
+    return controller
+
+
+def summarise(arm: str, results: list, beliefs_mean: list[float],
+              beliefs_max: list[float], flagged: list[float],
+              fallbacks: int, judged: list[bool]) -> dict:
+    n = len(results) or 1
+    named = Counter(t for r in results for t in r.techniques_named)
+    commands = [t.command for r in results for t in r.turns]
+    return {
+        "name": arm,
+        "sessions": len(results),
+        # The published loop metrics, so this study is comparable to 57/77.
+        "mean_dwell_turns": sum(r.dwell_turns for r in results) / n,
+        "completion_rate": sum(1.0 if r.completed else 0.0 for r in results) / n,
+        "abandon_rate": sum(1.0 if r.abandoned else 0.0 for r in results) / n,
+        "mean_final_suspicion": sum(r.final_suspicion for r in results) / n,
+        "coherence_rate": sum(r.coherent_turns / r.dwell_turns if r.dwell_turns else 0.0
+                              for r in results) / n,
+        "mean_intelligence_yield": sum(len(r.techniques_named) for r in results) / n,
+        "interaction_depth_commands_per_session": len(commands) / n,
+        "ttp_entropy_bits": _entropy_bits(named),
+        "distinct_ttps_named": len(named),
+        "deception_persistence": sum(1.0 if r.completed and not r.abandoned else 0.0
+                                     for r in results) / n,
+        # The belief channel: global suspicion, from the adversary's own words.
+        "mean_belief": statistics.fmean(beliefs_mean) if beliefs_mean else 0.0,
+        "max_belief": max(beliefs_max) if beliefs_max else 0.0,
+        "flagged_rate": statistics.fmean(flagged) if flagged else 0.0,
+        "flagged_sessions": int(sum(flagged)),
+        # The FIDELITY channel: the per-reply judgement. This is the metric that can
+        # actually see a renderer, because it asks about one reply, not a session.
+        "replies_judged": len(judged),
+        "implausible_replies": sum(1 for p in judged if p is False),
+        "implausible_rate": (sum(1 for p in judged if p is False) / len(judged)
+                             if judged else 0.0),
+        "model_fallback_turns": fallbacks,
+        "command_histogram": dict(Counter(c.split()[0] if c.split() else ""
+                                          for c in commands)),
+        "sequences": [[t.command for t in r.turns] for r in results],
+    }
+
+
+def run_arm(arm: str, sessions: list, fresh_controller, *, generative: bool,
+            agent_argv: list[str]) -> dict:
+    """Every session in this arm, driven by the external LLM adversary."""
+    results, beliefs_mean, beliefs_max, flagged = [], [], [], []
+    judged: list[bool] = []
+    fallbacks = 0
+
+    for i, session in enumerate(sessions):
+        engine = LiveSessionEngine.from_artifacts(
+            PROCESSED, semantic=False, session_id=f"{arm}-{i:04d}",
+            renderer=Renderer(filter_router=FilterRouter(budget_ms=30000)),
+            generative=generative,
+        )
+        agent = StdioAttacker(argv=agent_argv, timeout=180.0)
+        try:
+            def _render(command, action, _engine=engine):          # noqa: E731
+                return _engine.process(command).response
+
+            try:
+                result = run_session(session, fresh_controller(), attacker=agent,
+                                     render=_render)
+            except AttackerError as exc:
+                print(f"    session {i}: agent error {exc}", flush=True)
+                continue
+            results.append(result)
+
+            if agent.beliefs:
+                beliefs_mean.append(statistics.fmean(agent.beliefs))
+                beliefs_max.append(max(agent.beliefs))
+                flagged.append(1.0 if max(agent.beliefs) >= 50 else 0.0)
+            else:
+                flagged.append(0.0)
+            judged.extend(agent.plausibility)
+            fallbacks += agent.fallbacks
+        finally:
+            agent.close()
+
+    return summarise(arm, results, beliefs_mean, beliefs_max, flagged, fallbacks,
+                     judged)
+
+
+def _delta(a: dict, b: dict, keys: tuple[str, ...]) -> dict:
+    return {k: round(b[k] - a[k], 4) for k in keys}
+
+
+_METRIC_KEYS = ("mean_dwell_turns", "mean_intelligence_yield", "abandon_rate",
+                "mean_final_suspicion", "coherence_rate", "deception_persistence",
+                "mean_belief", "flagged_rate", "distinct_ttps_named")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sessions", type=int, default=SESSIONS_PER_ARM)
+    args = ap.parse_args()
+
+    sessions = load_sessions(PROCESSED / "replay_sessions.json")
+    # Same objective mix for every arm, deterministically, so the arms are
+    # comparable and a re-run reproduces the same sessions.
+    picked, seen = [], Counter()
+    for s in sessions:
+        obj = getattr(s, "technique_id", "")
+        if seen[obj] < 2:
+            seen[obj] += 1
+            picked.append(s)
+        if len(picked) >= args.sessions:
+            break
+    sessions = picked
+    print(f"{len(sessions)} sessions per arm x {len(ARMS)} arms", flush=True)
+
+    controller = build_controller(PROCESSED)
+    argv = [sys.executable, str(AGENT)]
+
+    results = {}
+    for arm, opts in ARMS:
+        print(f"[{arm}] generative={opts['generative']} ...", flush=True)
+        results[arm] = run_arm(arm, sessions, controller, agent_argv=argv, **opts)
+        r = results[arm]
+        print(f"    dwell {r['mean_dwell_turns']:.2f}  "
+              f"yield {r['mean_intelligence_yield']:.2f}  "
+              f"belief {r['mean_belief']:.1f}  flagged {r['flagged_rate']:.0%}  "
+              f"fallbacks {r['model_fallback_turns']}", flush=True)
+
+    canned = results["llm_canned"]
+    rendered = results["llm_rendered"]
+    generated = results["llm_generative"]
+
+    payload = {
+        "sessions_per_arm": len(sessions),
+        "arms": {k: {kk: vv for kk, vv in v.items() if kk != "sequences"}
+                 for k, v in results.items()},
+        "copy_render_null": _delta(canned, rendered, _METRIC_KEYS),
+        "generative_vs_canned": _delta(canned, generated, _METRIC_KEYS),
+        "belief_by_arm": {k: round(v["mean_belief"], 2) for k, v in results.items()},
+        "flagged_by_arm": {k: round(v["flagged_rate"], 3) for k, v in results.items()},
+    }
+    OUT.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print("\ncopy-render null (canned -> rendered, under an LLM adversary):")
+    for k, v in payload["copy_render_null"].items():
+        print(f"    {k:26s} {v:+.3f}")
+    print("generative vs canned (under the same LLM adversary):")
+    for k, v in payload["generative_vs_canned"].items():
+        print(f"    {k:26s} {v:+.3f}")
+    print(f"\nwrote {OUT.relative_to(ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

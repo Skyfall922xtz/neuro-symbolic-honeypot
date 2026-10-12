@@ -66,7 +66,8 @@ DEFAULT_RENDER_MODEL = os.getenv(
 # operand-required would close it, but that is 43 more recipes in a different shape —
 # exactly the recipe growth this architecture exists to avoid. So the joint P2/P3
 # experiment (scripts/80) is where an adversary gets to try to exploit it.
-GENERATIVE_ENABLED = os.getenv("GNSR_GENERATIVE", "1").strip().lower() in {
+GENERATIVE_DEFAULT = "1"
+GENERATIVE_ENABLED = os.getenv("GNSR_GENERATIVE", GENERATIVE_DEFAULT).strip().lower() in {
     "1", "true", "yes", "on"}
 
 # The whole call is inside the turn's latency budget. The canned reply is ~0.1 ms and the
