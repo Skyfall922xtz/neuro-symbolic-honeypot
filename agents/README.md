@@ -67,12 +67,14 @@ at all, because the harness's adversary neither reads for meaning nor reacts to
 phrasing. The joint Project 2 / Project 3 experiment is where a reply-reading *learning*
 adversary would test it.
 
-## `llm_reader.py` — a reply-READING, reply-REASONING adversary
+## `llm_reader.py` — a reply-READING, reply-REASONING adversary, and a fidelity judge
 
 The joint Project 2 / Project 3 experiment. Same pipe, but the adversary is a **local
 model** (`richardyoung/qwen2.5-3b-instruct-abliterated:latest`, env
 `OLLAMA_ADVERSARY_MODEL`), not a rule. It reads the reply, reasons about it, and answers
 with a command **plus a `belief`** — its own 0-100 estimate that it is inside a honeypot.
+It also answers the separate `{"kind": "judge"}` request described at the end of this
+file, which is the per-reply fidelity measurement.
 
 That belief is the point. `reply_reader.py` reacts to exactly one behaviour (an absent
 tool) and is therefore a lower bound on adaptation. This one reacts to *content*: a thin
@@ -95,4 +97,41 @@ python scripts/77_reactive_ablation.py --offline              # canned arms only
 python scripts/79_llm_adversary_experiment.py --sessions 40   # the joint P2/P3 experiment
 python scripts/78_verify_reactive_adversary.py                # the deterministic contract
 python scripts/80_verify_llm_adversary.py                    # the LLM-adversary contract
+```
+
+## The JUDGE is a second role on the same wire (Task 5.5)
+
+`llm_reader.py` answers two different requests, because choosing a command and judging a
+reply are different jobs:
+
+```
+stdin  ← {"kind": "judge", "command": "whoami", "reply": "root\nroot\nroot"}
+stdout → {"plausible": false, "why": "...", "fallback": false}
+```
+
+A request with no `kind` is the chooser (unchanged from Task 5.4). The judge has its own
+prompt, its own model knob (`OLLAMA_JUDGE_MODEL`, defaulting to the same local 3B so the
+harness stays offline by default) and **its own measured quality**.
+
+This split exists because merging the two roles was a measured defect. In Task 5.4 a
+single prompt asked the 3B to pick a command *and* judge fidelity; the attention went to
+the command and the judgement came back near-constant. The numbers, from
+`scripts/82` over the 67-item labelled benchmark built by `scripts/81`:
+
+| judge | sensitivity | specificity | balanced acc. | missed fabrications |
+|---|---|---|---|---|
+| local 3B (`qwen2.5-3b-instruct-abliterated`) | **0.10** | 1.00 | 0.55 | **19/21** |
+| cloud 120B (`gpt-oss:120b-cloud`) | see `reports/task_5_5_fidelity_judge.md` | | | |
+
+The local 3B flags **one** of twenty-one fabrications — it is a yes-machine, and it scores
+below the 68.7% majority-class floor. That is why Task 5.4's fidelity channel could not
+resolve anything and why buying more replies would not have helped: the instrument was
+blind, not noisy. The default stays local and offline; a run that needs a judge that can
+actually see asks for one explicitly.
+
+```bash
+python scripts/81_build_fidelity_benchmark.py                 # the labelled standard
+python scripts/82_fidelity_judge_calibration.py --verbose      # score candidate judges
+python scripts/83_verify_fidelity_judge.py                    # the sensitivity floor gate
+OLLAMA_JUDGE_MODEL=gpt-oss:120b-cloud python scripts/79_llm_adversary_experiment.py
 ```

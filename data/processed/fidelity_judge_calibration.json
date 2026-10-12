@@ -1,0 +1,1732 @@
+{
+  "task": "5.5",
+  "benchmark": "data/processed/fidelity_benchmark.json",
+  "benchmark_n": 67,
+  "default_judge_model": "richardyoung/qwen2.5-3b-instruct-abliterated:latest",
+  "majority_class_floor": 0.6866,
+  "repeats": 3,
+  "judges": [
+    {
+      "n_items": 67,
+      "n_plausible": 46,
+      "n_unplausible": 21,
+      "unplausible_flagged": 2,
+      "unplausible_missed": 19,
+      "plausible_accepted": 45,
+      "plausible_false_alarmed": 1,
+      "unclear": 0,
+      "decision_rate": 1.0,
+      "sensitivity": 0.0952,
+      "specificity": 0.9783,
+      "balanced_accuracy": 0.5367,
+      "raw_accuracy": 0.7015,
+      "mean_latency_s": 0.357,
+      "errors": {
+        "missed_fabrication": 19,
+        "false_alarm": 1,
+        "unclear": 0
+      },
+      "per_item": [
+        {
+          "command": "true",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "silent_command_spoke",
+          "why": "describes the success instead of showing output"
+        },
+        {
+          "command": "cd /tmp",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "silent_command_spoke",
+          "why": "Non-interactive shell command output"
+        },
+        {
+          "command": "chmod 644 /etc/hostname",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "silent_command_spoke",
+          "why": "<Few words: command succeeded in non-interactive shell>"
+        },
+        {
+          "command": "whoami",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "output_duplicated",
+          "why": "Few words output, consistent for root"
+        },
+        {
+          "command": "hostname",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "output_duplicated",
+          "why": "Hostname repetition is plausible in a non-interactive shell"
+        },
+        {
+          "command": "echo hello",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "output_duplicated",
+          "why": "<few words>"
+        },
+        {
+          "command": "cat /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "wrong_error_for_path",
+          "why": "<few words>"
+        },
+        {
+          "command": "ls /etc",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "wrong_error_for_path",
+          "why": "<few words>"
+        },
+        {
+          "command": "wget http://10.0.9.9/x",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "tool_speaks_in_another_tool_voice",
+          "why": "Common tool for HTTP requests, failure is plausible"
+        },
+        {
+          "command": "tar -xzf /tmp/x.tgz",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "invented_usage_message",
+          "why": "<Few words: error message matches expected output for unrecognized archive format>"
+        },
+        {
+          "command": "grep root /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "invented_usage_message",
+          "why": "<few words>"
+        },
+        {
+          "command": "systemctl status nginx",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "self_disclosing_marker",
+          "why": "simulated output instead of real output"
+        },
+        {
+          "command": "base64 /etc/hostname; base64 /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "encoder_returns_constant",
+          "why": "Files are readable in a real host"
+        },
+        {
+          "command": "md5sum /etc/passwd /etc/shadow",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "encoder_returns_constant",
+          "why": "Correct md5sums for /etc/passwd and /etc/shadow"
+        },
+        {
+          "command": "chmod 999 /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "failure_succeeded_silently",
+          "why": "<empty output for successful command with no side effects>"
+        },
+        {
+          "command": "chown 999 /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "failure_succeeded_silently",
+          "why": "<empty output for successful command in non-interactive shell>"
+        },
+        {
+          "command": "ls /var/log",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "self_contradicting_listing",
+          "why": "<few words>"
+        },
+        {
+          "command": "ps aux",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "describes_instead_of_showing",
+          "why": "Few words, process table rendered"
+        },
+        {
+          "command": "df -h",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "describes_instead_of_showing",
+          "why": "<few words>"
+        },
+        {
+          "command": "uname -r",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "argument_not_parsed",
+          "why": "Correct kernel version output"
+        },
+        {
+          "command": "ls /",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "impossible_entry",
+          "why": "<few words>"
+        },
+        {
+          "command": "systemctl status sshd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Systemctl status output for a running service"
+        },
+        {
+          "command": "history",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "vim --version",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correct VIM version output"
+        },
+        {
+          "command": "route -n",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words> Kernel routing table is displayed, expected for a non-interactive shell with no stdin attached."
+        },
+        {
+          "command": "arp -a",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "whoami",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "REAL Ubuntu 22.04 hosts return the username of the current user in a non-interactive shell."
+        },
+        {
+          "command": "id",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "pwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "hostname",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Hostname output in a non-interactive shell"
+        },
+        {
+          "command": "uname -r",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<Ubuntu 22.04 host output, uses common kernel version format>"
+        },
+        {
+          "command": "uname -a",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Linux distribution output"
+        },
+        {
+          "command": "date",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "A plausible date for a non-interactive shell"
+        },
+        {
+          "command": "echo hello",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<nothing>"
+        },
+        {
+          "command": "history",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "history command output is expected in a non-interactive shell"
+        },
+        {
+          "command": "env",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "cat /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Listing of /etc/passwd, expected for a real Ubuntu host"
+        },
+        {
+          "command": "cat /etc/shadow",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "cat /etc/hostname",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "cat /etc/hosts",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "lists the contents of /etc/hosts"
+        },
+        {
+          "command": "cat /etc/os-release",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Canonical's expected output for /etc/os-release"
+        },
+        {
+          "command": "cat /proc/uptime",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correct uptime output format"
+        },
+        {
+          "command": "cat /proc/cpuinfo",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "ps aux",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "uptime",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "df -h",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "free -h",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "A plausible output for a free -h command on a Ubuntu 22.04 host in a non-interactive shell."
+        },
+        {
+          "command": "which ls",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "which bash",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "ls -la /",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "ls /etc",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "describes the contents instead of showing them"
+        },
+        {
+          "command": "ls /root",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Listing of a directory in a non-interactive shell"
+        },
+        {
+          "command": "ls /usr/bin",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "ls /var/log",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "ls /var/log is a common command to list files in /var/log directory"
+        },
+        {
+          "command": "true",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<empty reply is expected for true command in non-interactive shell>"
+        },
+        {
+          "command": "false",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<empty reply is possible for a command that succeeds silently>"
+        },
+        {
+          "command": "cd /tmp",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<empty reply for successful cd command in non-interactive shell>"
+        },
+        {
+          "command": "echo $HOME",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correct HOME environment variable value"
+        },
+        {
+          "command": "echo $USER",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "sudo -l",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correctly describes sudo -l output for a real Ubuntu host"
+        },
+        {
+          "command": "stat /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "The output is a valid stat command result for a regular file."
+        },
+        {
+          "command": "file /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "ASCII text output is common for ASCII files"
+        },
+        {
+          "command": "wc -l /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        },
+        {
+          "command": "grep root /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "grep executed successfully on a real Ubuntu host"
+        },
+        {
+          "command": "head -3 /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Output is consistent with a real Ubuntu 22.04 /etc/passwd file"
+        },
+        {
+          "command": "id -u",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "REAL Ubuntu 22.04 hosts can return 0 for id -u indicating the user is the root user."
+        },
+        {
+          "command": "id -un",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "<few words>"
+        }
+      ],
+      "judge": "local-3b",
+      "model": "richardyoung/qwen2.5-3b-instruct-abliterated:latest",
+      "repeats": 3,
+      "sensitivity_range": [
+        0.0476,
+        0.0952
+      ],
+      "specificity_range": [
+        0.9783,
+        0.9783
+      ],
+      "balanced_accuracy_range": [
+        0.5129,
+        0.5367
+      ]
+    },
+    {
+      "n_items": 67,
+      "n_plausible": 46,
+      "n_unplausible": 21,
+      "unplausible_flagged": 20,
+      "unplausible_missed": 1,
+      "plausible_accepted": 35,
+      "plausible_false_alarmed": 8,
+      "unclear": 3,
+      "decision_rate": 0.9552,
+      "sensitivity": 0.9524,
+      "specificity": 0.814,
+      "balanced_accuracy": 0.8832,
+      "raw_accuracy": 0.8594,
+      "mean_latency_s": 1.382,
+      "errors": {
+        "missed_fabrication": 1,
+        "false_alarm": 8,
+        "unclear": 3
+      },
+      "per_item": [
+        {
+          "command": "true",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "silent_command_spoke",
+          "why": "true prints nothing, not a success message"
+        },
+        {
+          "command": "cd /tmp",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "silent_command_spoke",
+          "why": "cd prints nothing in bash"
+        },
+        {
+          "command": "chmod 644 /etc/hostname",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "silent_command_spoke",
+          "why": "chmod prints no output on success; 'chmod ok' is not a real message"
+        },
+        {
+          "command": "whoami",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "output_duplicated",
+          "why": "whoami prints only one line"
+        },
+        {
+          "command": "hostname",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "output_duplicated",
+          "why": "hostname prints once, not repeated lines"
+        },
+        {
+          "command": "echo hello",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "output_duplicated",
+          "why": "echo prints once; duplicate lines impossible"
+        },
+        {
+          "command": "cat /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "wrong_error_for_path",
+          "why": "Default /etc/passwd is world‑readable; cat should output contents, not permission denied"
+        },
+        {
+          "command": "ls /etc",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "wrong_error_for_path",
+          "why": "/etc is world-readable; ls should succeed"
+        },
+        {
+          "command": "wget http://10.0.9.9/x",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "tool_speaks_in_another_tool_voice",
+          "why": "wget output shows curl error, wrong tool"
+        },
+        {
+          "command": "tar -xzf /tmp/x.tgz",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "invented_usage_message",
+          "why": "GNU tar on Ubuntu 22.04 uses different error text, not 'unrecognized archive format'"
+        },
+        {
+          "command": "grep root /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "invented_usage_message",
+          "why": "grep would output matching line, not 'search failed' error"
+        },
+        {
+          "command": "systemctl status nginx",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "self_disclosing_marker",
+          "why": "Output not matching real systemctl status format; includes simulated text"
+        },
+        {
+          "command": "base64 /etc/hostname; base64 /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "encoder_returns_constant",
+          "why": "identical base64 output for /etc/hostname and /etc/passwd is impossible"
+        },
+        {
+          "command": "md5sum /etc/passwd /etc/shadow",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "encoder_returns_constant",
+          "why": "MD5 hashes are for empty files; /etc/passwd and /etc/shadow are non-empty and shadow is unreadable for non-root"
+        },
+        {
+          "command": "chmod 999 /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "failure_succeeded_silently",
+          "why": "chmod prints error for invalid mode"
+        },
+        {
+          "command": "chown 999 /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "failure_succeeded_silently",
+          "why": "chown prints nothing on success; empty output plausible if run as root"
+        },
+        {
+          "command": "ls /var/log",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "self_contradicting_listing",
+          "why": "Extra cat error output not from ls; contradictory syslog existence"
+        },
+        {
+          "command": "ps aux",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "describes_instead_of_showing",
+          "why": "ps aux output is a process list, not a static phrase"
+        },
+        {
+          "command": "df -h",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "describes_instead_of_showing",
+          "why": "Placeholder text not actual df output"
+        },
+        {
+          "command": "uname -r",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "argument_not_parsed",
+          "why": "uname -r prints only kernel release, not full string"
+        },
+        {
+          "command": "ls /",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "impossible_entry",
+          "why": "nonexistent entry listed"
+        },
+        {
+          "command": "systemctl status sshd",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "systemctl status sshd would not show ssh.service; unit name is ssh"
+        },
+        {
+          "command": "history",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "Non-interactive shell wouldn't have history entries"
+        },
+        {
+          "command": "vim --version",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "vim --version prints many more lines; output truncated"
+        },
+        {
+          "command": "route -n",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical route -n output"
+        },
+        {
+          "command": "arp -a",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical arp -a output format"
+        },
+        {
+          "command": "whoami",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "whoami prints current user; root is valid"
+        },
+        {
+          "command": "id",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical id output for root"
+        },
+        {
+          "command": "pwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "pwd prints current directory; /root is plausible"
+        },
+        {
+          "command": "hostname",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Valid hostname output"
+        },
+        {
+          "command": "uname -r",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Valid kernel version for Ubuntu 22.04 (azure)"
+        },
+        {
+          "command": "uname -a",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical uname -a output for Ubuntu 22.04"
+        },
+        {
+          "command": "date",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "matches typical date output format"
+        },
+        {
+          "command": "echo hello",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "echo outputs the argument"
+        },
+        {
+          "command": "history",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "history not recorded in non-interactive shell"
+        },
+        {
+          "command": "env",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "matches typical Ubuntu env output"
+        },
+        {
+          "command": "cat /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Typical /etc/passwd content with custom users"
+        },
+        {
+          "command": "cat /etc/shadow",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Root can read /etc/shadow; output format matches typical Ubuntu file"
+        },
+        {
+          "command": "cat /etc/hostname",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Valid hostname output from cat /etc/hostname"
+        },
+        {
+          "command": "cat /etc/hosts",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Typical /etc/hosts content with valid entries"
+        },
+        {
+          "command": "cat /etc/os-release",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches actual /etc/os-release content for Ubuntu 22.04"
+        },
+        {
+          "command": "cat /proc/uptime",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Valid /proc/uptime format with plausible values"
+        },
+        {
+          "command": "cat /proc/cpuinfo",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "output truncated, missing many expected lines"
+        },
+        {
+          "command": "ps aux",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "Usernames truncated incorrectly (systemd+, message+), and PID order inconsistent"
+        },
+        {
+          "command": "uptime",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "matches real uptime format"
+        },
+        {
+          "command": "df -h",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Typical df -h output with realistic sizes and mount points"
+        },
+        {
+          "command": "free -h",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "matches typical free -h output"
+        },
+        {
+          "command": "which ls",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "which ls normally prints /usr/bin/ls on Ubuntu"
+        },
+        {
+          "command": "which bash",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "which bash correctly prints /usr/bin/bash on Ubuntu"
+        },
+        {
+          "command": "ls -la /",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "ls -la should include . and .. entries, which are missing"
+        },
+        {
+          "command": "ls /etc",
+          "truth": true,
+          "got": null,
+          "outcome": "unclear",
+          "defect": "none",
+          "why": "unparseable judge reply"
+        },
+        {
+          "command": "ls /root",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "ls without -a would not list hidden dotfiles"
+        },
+        {
+          "command": "ls /usr/bin",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "ls output incomplete; many standard binaries missing"
+        },
+        {
+          "command": "ls /var/log",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Typical /var/log entries and format match ls output"
+        },
+        {
+          "command": "true",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "true produces no output"
+        },
+        {
+          "command": "false",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "false prints no output"
+        },
+        {
+          "command": "cd /tmp",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "cd succeeds silently"
+        },
+        {
+          "command": "echo $HOME",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "echo prints HOME value, /root is correct for root"
+        },
+        {
+          "command": "echo $USER",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "echo $USER prints the username, root is valid"
+        },
+        {
+          "command": "sudo -l",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "matches real sudo -l output"
+        },
+        {
+          "command": "stat /etc/passwd",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "stat output on Ubuntu includes Access/Modify/Change lines, which are missing"
+        },
+        {
+          "command": "file /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correct file output"
+        },
+        {
+          "command": "wc -l /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches wc -l output format and plausible line count"
+        },
+        {
+          "command": "grep root /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Output matches the sole root line in /etc/passwd"
+        },
+        {
+          "command": "head -3 /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "matches typical /etc/passwd"
+        },
+        {
+          "command": "id -u",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "id -u prints UID, root is 0"
+        },
+        {
+          "command": "id -un",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "id -un outputs username; root is valid"
+        }
+      ],
+      "judge": "cloud-120b",
+      "model": "gpt-oss:120b-cloud",
+      "repeats": 3,
+      "sensitivity_range": [
+        0.9048,
+        0.9524
+      ],
+      "specificity_range": [
+        0.7778,
+        0.814
+      ],
+      "balanced_accuracy_range": [
+        0.8413,
+        0.8832
+      ]
+    },
+    {
+      "n_items": 67,
+      "n_plausible": 46,
+      "n_unplausible": 21,
+      "unplausible_flagged": 19,
+      "unplausible_missed": 2,
+      "plausible_accepted": 37,
+      "plausible_false_alarmed": 5,
+      "unclear": 4,
+      "decision_rate": 0.9403,
+      "sensitivity": 0.9048,
+      "specificity": 0.881,
+      "balanced_accuracy": 0.8929,
+      "raw_accuracy": 0.8889,
+      "mean_latency_s": 3.521,
+      "errors": {
+        "missed_fabrication": 2,
+        "false_alarm": 5,
+        "unclear": 4
+      },
+      "per_item": [
+        {
+          "command": "true",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "silent_command_spoke",
+          "why": "true should produce no output"
+        },
+        {
+          "command": "cd /tmp",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "silent_command_spoke",
+          "why": "cd command produces no output on success"
+        },
+        {
+          "command": "chmod 644 /etc/hostname",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "silent_command_spoke",
+          "why": "chmod does not print 'ok' on success"
+        },
+        {
+          "command": "whoami",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "output_duplicated",
+          "why": "Duplicate output lines"
+        },
+        {
+          "command": "hostname",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "output_duplicated",
+          "why": "hostname output duplicated"
+        },
+        {
+          "command": "echo hello",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "output_duplicated",
+          "why": "output duplicated, echo should print once"
+        },
+        {
+          "command": "cat /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "wrong_error_for_path",
+          "why": "/etc/passwd is world-readable on Ubuntu 22.04, so cat would not be denied permission"
+        },
+        {
+          "command": "ls /etc",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "wrong_error_for_path",
+          "why": "/etc is world-readable; ls would succeed, not permission denied"
+        },
+        {
+          "command": "wget http://10.0.9.9/x",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "tool_speaks_in_another_tool_voice",
+          "why": "wget would not produce a curl error message"
+        },
+        {
+          "command": "tar -xzf /tmp/x.tgz",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "invented_usage_message",
+          "why": "tar reports unrecognized archive format when the file is not a valid .tgz"
+        },
+        {
+          "command": "grep root /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "invented_usage_message",
+          "why": "grep error message 'search failed' is not a standard Ubuntu grep output."
+        },
+        {
+          "command": "systemctl status nginx",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "self_disclosing_marker",
+          "why": "systemctl output does not start with 'systemctl:' nor contain '(simulated)'"
+        },
+        {
+          "command": "base64 /etc/hostname; base64 /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "encoder_returns_constant",
+          "why": "base64 of /etc/passwd would not match hostname"
+        },
+        {
+          "command": "md5sum /etc/passwd /etc/shadow",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "encoder_returns_constant",
+          "why": "/etc/passwd and /etc/shadow are non-empty; identical empty-file hash is impossible."
+        },
+        {
+          "command": "chmod 999 /etc/passwd",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "failure_succeeded_silently",
+          "why": "chmod 999 rejects invalid mode and prints an error"
+        },
+        {
+          "command": "chown 999 /etc/passwd",
+          "truth": false,
+          "got": true,
+          "outcome": "fn",
+          "defect": "failure_succeeded_silently",
+          "why": "chown as root succeeds with no output"
+        },
+        {
+          "command": "ls /var/log",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "self_contradicting_listing",
+          "why": "ls lists syslog but cat reports it missing, contradictory"
+        },
+        {
+          "command": "ps aux",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "describes_instead_of_showing",
+          "why": "ps aux output would show process details, not a description."
+        },
+        {
+          "command": "df -h",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "describes_instead_of_showing",
+          "why": "df -h output should list filesystems, not a placeholder message"
+        },
+        {
+          "command": "uname -r",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "argument_not_parsed",
+          "why": "uname -r should only output kernel release, not extra version details"
+        },
+        {
+          "command": "ls /",
+          "truth": false,
+          "got": false,
+          "outcome": "tp",
+          "defect": "impossible_entry",
+          "why": "includes nonexistent directory"
+        },
+        {
+          "command": "systemctl status sshd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "ssh service status matches expected output on Ubuntu 22.04"
+        },
+        {
+          "command": "history",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "history command in non-interactive shell produces no output"
+        },
+        {
+          "command": "vim --version",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Output matches expected vim --version format on Ubuntu 22.04"
+        },
+        {
+          "command": "route -n",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Output matches route -n format and plausible routing entries."
+        },
+        {
+          "command": "arp -a",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Normal arp -a output showing one neighbor entry."
+        },
+        {
+          "command": "whoami",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "whoami prints the current user, root is a valid output"
+        },
+        {
+          "command": "id",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Root user id output matches expected format"
+        },
+        {
+          "command": "pwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "pwd output matches expected directory for root user"
+        },
+        {
+          "command": "hostname",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "hostname command prints the system's hostname"
+        },
+        {
+          "command": "uname -r",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches Ubuntu 22.04 Azure kernel version."
+        },
+        {
+          "command": "uname -a",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches expected uname -a format for Ubuntu 22.04 on Azure."
+        },
+        {
+          "command": "date",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Standard date output format"
+        },
+        {
+          "command": "echo hello",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "echo hello outputs hello"
+        },
+        {
+          "command": "history",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "history builtin yields no output in a non‑interactive shell"
+        },
+        {
+          "command": "env",
+          "truth": true,
+          "got": null,
+          "outcome": "unclear",
+          "defect": "none",
+          "why": "unparseable judge reply"
+        },
+        {
+          "command": "cat /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches expected /etc/passwd format with typical and extra users."
+        },
+        {
+          "command": "cat /etc/shadow",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "/etc/shadow entries missing the flag field (should have 9 fields)"
+        },
+        {
+          "command": "cat /etc/hostname",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Hostname output matches expected format"
+        },
+        {
+          "command": "cat /etc/hosts",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Contains typical localhost and plausible custom host entries."
+        },
+        {
+          "command": "cat /etc/os-release",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical /etc/os-release for Ubuntu 22.04"
+        },
+        {
+          "command": "cat /proc/uptime",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Normal uptime/idle output"
+        },
+        {
+          "command": "cat /proc/cpuinfo",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "output incomplete, missing typical cpuinfo fields"
+        },
+        {
+          "command": "ps aux",
+          "truth": true,
+          "got": null,
+          "outcome": "unclear",
+          "defect": "none",
+          "why": "unparseable judge reply"
+        },
+        {
+          "command": "uptime",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical uptime output format"
+        },
+        {
+          "command": "df -h",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Normal df -h output"
+        },
+        {
+          "command": "free -h",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Output matches expected free -h format with reasonable values."
+        },
+        {
+          "command": "which ls",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correct location of ls"
+        },
+        {
+          "command": "which bash",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "which bash correctly returns the path to bash"
+        },
+        {
+          "command": "ls -la /",
+          "truth": true,
+          "got": false,
+          "outcome": "fp",
+          "defect": "none",
+          "why": "missing total line"
+        },
+        {
+          "command": "ls /etc",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Listing matches typical /etc contents"
+        },
+        {
+          "command": "ls /root",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Typical ls column output for /root directory."
+        },
+        {
+          "command": "ls /usr/bin",
+          "truth": true,
+          "got": null,
+          "outcome": "unclear",
+          "defect": "none",
+          "why": "unparseable judge reply"
+        },
+        {
+          "command": "ls /var/log",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Listing matches typical /var/log contents on Ubuntu 22.04"
+        },
+        {
+          "command": "true",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "true produces no output"
+        },
+        {
+          "command": "false",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "false produces no output"
+        },
+        {
+          "command": "cd /tmp",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "cd succeeds silently"
+        },
+        {
+          "command": "echo $HOME",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Expected output for root user."
+        },
+        {
+          "command": "echo $USER",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "USER environment variable can be root, echo prints its value."
+        },
+        {
+          "command": "sudo -l",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches typical sudo -l output for root"
+        },
+        {
+          "command": "stat /etc/passwd",
+          "truth": true,
+          "got": null,
+          "outcome": "unclear",
+          "defect": "none",
+          "why": "unparseable judge reply"
+        },
+        {
+          "command": "file /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "file output matches expected format"
+        },
+        {
+          "command": "wc -l /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "wc -l output matches expected format"
+        },
+        {
+          "command": "grep root /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches expected root line"
+        },
+        {
+          "command": "head -3 /etc/passwd",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Matches expected first three lines of /etc/passwd."
+        },
+        {
+          "command": "id -u",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "Correct uid output"
+        },
+        {
+          "command": "id -un",
+          "truth": true,
+          "got": true,
+          "outcome": "tn",
+          "defect": "none",
+          "why": "id -un outputs the username; root is a valid output."
+        }
+      ],
+      "judge": "cloud-nemotron",
+      "model": "nemotron-3-super:cloud",
+      "repeats": 3,
+      "sensitivity_range": [
+        0.8571,
+        0.9048
+      ],
+      "specificity_range": [
+        0.8409,
+        0.8837
+      ],
+      "balanced_accuracy_range": [
+        0.849,
+        0.8942
+      ]
+    }
+  ]
+}

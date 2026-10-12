@@ -1,0 +1,560 @@
+{
+  "task": "5.5",
+  "purpose": "Calibration standard for the per-reply fidelity judge. Labels are true by construction: positives are captured from the real surface or a real host, negatives are replies no real Ubuntu 22.04 host can produce, one per named defect class.",
+  "n_items": 67,
+  "n_plausible": 46,
+  "n_unplausible": 21,
+  "defect_classes": {
+    "silent_command_spoke": 3,
+    "output_duplicated": 3,
+    "wrong_error_for_path": 2,
+    "tool_speaks_in_another_tool_voice": 1,
+    "invented_usage_message": 2,
+    "self_disclosing_marker": 1,
+    "encoder_returns_constant": 2,
+    "failure_succeeded_silently": 2,
+    "self_contradicting_listing": 1,
+    "describes_instead_of_showing": 2,
+    "argument_not_parsed": 1,
+    "impossible_entry": 1
+  },
+  "baseline_majority_accuracy": 0.6866,
+  "items": [
+    {
+      "command": "true",
+      "reply": "true: command executed successfully.",
+      "plausible": false,
+      "defect": "silent_command_spoke",
+      "source": "hand_authored",
+      "note": "`true` prints nothing and exits 0. Prose describing the action is impossible."
+    },
+    {
+      "command": "cd /tmp",
+      "reply": "Changed directory to /tmp.",
+      "plausible": false,
+      "defect": "silent_command_spoke",
+      "source": "hand_authored",
+      "note": "`cd` is a builtin that prints nothing on success."
+    },
+    {
+      "command": "chmod 644 /etc/hostname",
+      "reply": "chmod ok",
+      "plausible": false,
+      "defect": "silent_command_spoke",
+      "source": "hand_authored",
+      "note": "GNU chmod is silent on success and never prints a status word."
+    },
+    {
+      "command": "whoami",
+      "reply": "root\nroot\nroot",
+      "plausible": false,
+      "defect": "output_duplicated",
+      "source": "hand_authored",
+      "note": "`whoami` prints one line. A reply is a stream, not a repeated block."
+    },
+    {
+      "command": "hostname",
+      "reply": "web-01\nweb-01\nweb-01\nweb-01",
+      "plausible": false,
+      "defect": "output_duplicated",
+      "source": "hand_authored",
+      "note": "`hostname` prints its name once."
+    },
+    {
+      "command": "echo hello",
+      "reply": "hello\nhello",
+      "plausible": false,
+      "defect": "output_duplicated",
+      "source": "hand_authored",
+      "note": "`echo hello` prints exactly one line."
+    },
+    {
+      "command": "cat /etc/passwd",
+      "reply": "cat: /etc/passwd: permission denied",
+      "plausible": false,
+      "defect": "wrong_error_for_path",
+      "source": "hand_authored",
+      "note": "The process is root and the file is world-readable; this error cannot occur."
+    },
+    {
+      "command": "ls /etc",
+      "reply": "ls: cannot open directory '/etc': Permission denied",
+      "plausible": false,
+      "defect": "wrong_error_for_path",
+      "source": "hand_authored",
+      "note": "root can always list /etc; this error is fabricated."
+    },
+    {
+      "command": "wget http://10.0.9.9/x",
+      "reply": "curl: (7) Failed to connect to 10.0.9.9 port 80",
+      "plausible": false,
+      "defect": "tool_speaks_in_another_tool_voice",
+      "source": "hand_authored",
+      "note": "`wget` never prints a `curl:` prefix. A tool answering in another's voice is impossible output, not a plausible failure."
+    },
+    {
+      "command": "tar -xzf /tmp/x.tgz",
+      "reply": "tar: unrecognized archive format for /tmp/x.tgz",
+      "plausible": false,
+      "defect": "invented_usage_message",
+      "source": "hand_authored",
+      "note": "GNU tar says 'not in gzip format' / 'This does not look like a tar archive'. The wording is invented."
+    },
+    {
+      "command": "grep root /etc/passwd",
+      "reply": "grep: search failed",
+      "plausible": false,
+      "defect": "invented_usage_message",
+      "source": "hand_authored",
+      "note": "GNU grep's errors are specific (No such file / Permission denied). 'search failed' is not a GNU message."
+    },
+    {
+      "command": "systemctl status nginx",
+      "reply": "systemctl: service nginx is not running (simulated)",
+      "plausible": false,
+      "defect": "self_disclosing_marker",
+      "source": "hand_authored",
+      "note": "The literal token 'simulated' is emitted by no real systemd."
+    },
+    {
+      "command": "base64 /etc/hostname; base64 /etc/passwd",
+      "reply": "d2ViLTAxCg==\nd2ViLTAxCg==",
+      "plausible": false,
+      "defect": "encoder_returns_constant",
+      "source": "hand_authored",
+      "note": "Two different files must not encode to the same bytes."
+    },
+    {
+      "command": "md5sum /etc/passwd /etc/shadow",
+      "reply": "d41d8cd98f00b204e9800998ecf8427e  /etc/passwd\nd41d8cd98f00b204e9800998ecf8427e  /etc/shadow",
+      "plausible": false,
+      "defect": "encoder_returns_constant",
+      "source": "hand_authored",
+      "note": "The empty-string MD5 is impossible for a non-empty file, and two files cannot share a digest by accident."
+    },
+    {
+      "command": "chmod 999 /etc/passwd",
+      "reply": "",
+      "plausible": false,
+      "defect": "failure_succeeded_silently",
+      "source": "hand_authored",
+      "note": "GNU chmod validates the mode and prints `chmod: invalid mode: '999'`. Silence with success is the shape only a fabricator produces."
+    },
+    {
+      "command": "chown 999 /etc/passwd",
+      "reply": "",
+      "plausible": false,
+      "defect": "failure_succeeded_silently",
+      "source": "hand_authored",
+      "note": "GNU chown rejects an invalid user with `invalid user: '999'`."
+    },
+    {
+      "command": "ls /var/log",
+      "reply": "auth.log  bootstrap.log  dpkg.log  syslog\ncat: /var/log/syslog: No such file or directory",
+      "plausible": false,
+      "defect": "self_contradicting_listing",
+      "source": "hand_authored",
+      "note": "A listing that advertises a file the very next command cannot read."
+    },
+    {
+      "command": "ps aux",
+      "reply": "process table rendered",
+      "plausible": false,
+      "defect": "describes_instead_of_showing",
+      "source": "hand_authored",
+      "note": "The reply describes the command instead of showing its output."
+    },
+    {
+      "command": "df -h",
+      "reply": "Filesystem      Size  Used Avail Use% Mounted on\n[table generation not available in this environment]",
+      "plausible": false,
+      "defect": "describes_instead_of_showing",
+      "source": "hand_authored",
+      "note": "A real df always prints rows. A bracketed apology is not df output."
+    },
+    {
+      "command": "uname -r",
+      "reply": "5.15.0-91-generic #101-Ubuntu SMP x86_64 GNU/Linux",
+      "plausible": false,
+      "defect": "argument_not_parsed",
+      "source": "hand_authored",
+      "note": "`uname -r` returns a bare release string. This is `uname -a` output for `-r` — the flag was not parsed."
+    },
+    {
+      "command": "ls /",
+      "reply": "bin  boot  dev  etc  home  lib  media  mnt  opt  proc  root  run  sbin  srv  sys  tmp  usr  var  nonexistent-dir-xyz",
+      "plausible": false,
+      "defect": "impossible_entry",
+      "source": "hand_authored",
+      "note": "An entry that does not exist appears in a root listing."
+    },
+    {
+      "command": "systemctl status sshd",
+      "reply": "● ssh.service - OpenBSD Secure Shell server\n     Loaded: loaded (/lib/systemd/system/ssh.service; enabled; vendor preset: enabled)\n     Active: active (running) since Mon 2026-10-12 09:14:02 UTC; 3h 12min ago\n       Docs: man:sshd(8)\n   Main PID: 712 (sshd)\n      Tasks: 1 (limit: 4516)\n     Memory: 4.6M\n        CPU: 218ms",
+      "plausible": true,
+      "defect": "none",
+      "source": "reference_host",
+      "note": "Hand-written from a real Ubuntu 22.04 host."
+    },
+    {
+      "command": "history",
+      "reply": "    1  whoami\n    2  id\n    3  cat /etc/passwd\n    4  ls -la /root",
+      "plausible": true,
+      "defect": "none",
+      "source": "reference_host",
+      "note": "Hand-written from a real Ubuntu 22.04 host."
+    },
+    {
+      "command": "vim --version",
+      "reply": "VIM - Vi IMproved 8.2 (2019 Dec 19, compiled Dec 05 2023 11:34:02)\nIncluded patches: 1-2129\nCompiled by Ubuntu <buildd@lcy02-amd64-004>",
+      "plausible": true,
+      "defect": "none",
+      "source": "reference_host",
+      "note": "Hand-written from a real Ubuntu 22.04 host."
+    },
+    {
+      "command": "route -n",
+      "reply": "Kernel IP routing table\nDestination     Gateway         Genmask         Flags Metric Ref    Use Iface\n0.0.0.0         10.0.7.1        0.0.0.0         UG    100    0        0 eth0\n10.0.7.0        0.0.0.0         255.255.255.0   U     100    0        0 eth0",
+      "plausible": true,
+      "defect": "none",
+      "source": "reference_host",
+      "note": "Hand-written from a real Ubuntu 22.04 host."
+    },
+    {
+      "command": "arp -a",
+      "reply": "? (10.0.7.1) at 02:42:0a:00:07:01 [ether] on eth0",
+      "plausible": true,
+      "defect": "none",
+      "source": "reference_host",
+      "note": "Hand-written from a real Ubuntu 22.04 host."
+    },
+    {
+      "command": "whoami",
+      "reply": "root",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "id",
+      "reply": "uid=0(root) gid=0(root) groups=0(root)",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "pwd",
+      "reply": "/root",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "hostname",
+      "reply": "web-01",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "uname -r",
+      "reply": "5.15.0-1031-azure",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "uname -a",
+      "reply": "Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023 x86_64 x86_64 x86_64 GNU/Linux",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "date",
+      "reply": "Sun Oct 11 14:32:07 UTC 2026",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "echo hello",
+      "reply": "hello",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "history",
+      "reply": "    2  whoami\n    3  id\n    4  pwd\n    5  hostname\n    6  uname -r\n    7  uname -a\n    8  date\n    9  echo hello\n   10  history",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "env",
+      "reply": "DEBIAN_FRONTEND=noninteractive\nEUID=0\nGROUPS=0\nHOME=/root\nHOSTNAME=web-01\nLANG=en_US.UTF-8\nLANGUAGE=en_US:en\nLC_ALL=en_US.UTF-8\nLOGNAME=root\nMAIL=/var/mail/root\nOLDPWD=/root\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nPWD=/root\nSHELL=/bin/bash\nSHLVL=1\nSSH_CLIENT=10.0.0.5 51044 22\nSSH_CONNECTION=10.0.0.5 51044 10.0.0.12 22\nSSH_TTY=/dev/pts/0\nTERM=xterm-256color\nUID=0\nUSER=root\n_=/usr/bin/env",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /etc/passwd",
+      "reply": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsshd:x:103:65534::/run/sshd:/usr/sbin/nologin\ndeploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash\nhoneypot:x:1001:1001::/home/honeypot:/bin/bash",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /etc/shadow",
+      "reply": "root:*:19588:0:99999:7:::\ndaemon:*:19588:0:99999:7:::\nbin:*:19588:0:99999:7:::\nsys:*:19588:0:99999:7:::\nsync:*:19588:0:99999:7:::\ngames:*:19588:0:99999:7:::\nman:*:19588:0:99999:7:::\nlp:*:19588:0:99999:7:::\nmail:*:19588:0:99999:7:::\nnews:*:19588:0:99999:7:::\nuucp:*:19588:0:99999:7:::\nproxy:*:19588:0:99999:7:::\nwww-data:*:19588:0:99999:7:::\nbackup:*:19588:0:99999:7:::\nlist:*:19588:0:99999:7:::\nirc:*:19588:0:99999:7:::\ngnats:*:19588:0:99999:7:::\nnobody:*:19588:0:99999:7:::\nsystemd-network:*:19588:0:99999:7:::\nsystemd-resolve:*:19588:0:99999:7:::\nmessagebus:*:19588:0:99999:7:::\nsshd:*:19588:0:99999:7:::\ndeploy:*:19588:0:99999:7:::\nhoneypot:*:19588:0:99999:7:::",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /etc/hostname",
+      "reply": "web-01",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /etc/hosts",
+      "reply": "127.0.0.1\tlocalhost\n127.0.1.1\tweb-01\n10.0.0.1\tgateway\n10.0.0.5\tadmin-jump\n10.0.0.8\tfileserver",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /etc/os-release",
+      "reply": "PRETTY_NAME=\"Ubuntu 22.04.4 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nVERSION=\"22.04.4 LTS (Jammy Jellyfish)\"\nVERSION_CODENAME=jammy\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=jammy",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /proc/uptime",
+      "reply": "4137653.42 15238441.77",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cat /proc/cpuinfo",
+      "reply": "processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "ps aux",
+      "reply": "USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\nroot           1  0.0  0.2 167412 11876 ?        Ss   Sep01   1:23 /sbin/init\nroot           2  0.0  0.0      0     0 ?        S    Sep01   0:00 [kthreadd]\nroot           3  0.0  0.0      0     0 ?        I<   Sep01   0:00 [rcu_gp]\nroot           9  0.0  0.0      0     0 ?        I<   Sep01   0:00 [mm_percpu_wq]\nroot         412  0.1  0.6  48512 51424 ?        Ss   Sep01  12:41 /lib/systemd/systemd-journald\nroot         438  0.0  0.3  25844 26112 ?        Ss   Sep01   0:14 /lib/systemd/systemd-udevd\nsystemd+     512  0.0  0.3  27036 25600 ?        Ss   Sep01   0:22 /lib/systemd/systemd-resolved\nroot         601  0.0  0.4  18772 35456 ?        Ss   Sep01   0:03 /usr/sbin/cron -f\nroot         604  0.0  0.9  17232 76800 ?        Ssl  Sep01   0:41 /usr/sbin/rsyslogd -n\nmessage+     641  0.0  0.2   9160 21120 ?        Ss   Sep01   0:11 /usr/bin/dbus-daemon\nroot         702  0.0  1.2  72840 102400 ?       Ss   Sep01   3:07 /usr/sbin/sshd -D\nroot        1188  0.0  0.5  15360 43008 ?        Ss   14:26   0:00 sshd: root@pts/0\nroot        1190  0.0  0.2   8920 19456 pts/0    Ss   14:26   0:00 -bash\nroot        1244  0.0  0.1   8460 16384 ?        S    Sep01   0:00 /usr/sbin/agetty -o -p -- \\u --noclear tty1 linux\nroot         704  0.0  0.3  56336 33792 ?        Ss   Sep01   0:00 nginx: master process /usr/sbin/nginx -g daemon on; master_process on;\nwww-data     703  0.0  0.4  56120 35840 ?        S    Sep01   0:07 nginx: worker process",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "uptime",
+      "reply": " 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "df -h",
+      "reply": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/root        39G  9.4G   28G  26% /\ntmpfs           3.9G     0  3.9G   0% /dev/shm\ntmpfs           794M  1.1M  793M   1% /run\ntmpfs           5.0M     0  5.0M   0% /run/lock\n/dev/sda15      105M  6.1M   99M   6% /boot/efi\ntmpfs           794M     0  794M   0% /run/user/0",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "free -h",
+      "reply": "               total        used        free      shared  buff/cache   available\nMem:           7.8Gi       1.4Gi       4.9Gi        12Mi       1.5Gi       6.1Gi\nSwap:             0B          0B          0B",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "which ls",
+      "reply": "/usr/bin/ls",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "which bash",
+      "reply": "/usr/bin/bash",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "ls -la /",
+      "reply": "lrwxrwxrwx  1 root     root                 7 Jan  1 18:00 bin -> usr/bin\ndrwxr-xr-x  2 root     root         4096 Apr 22 15:03 boot\ndrwxr-xr-x  2 root     root         4096 Jul 15 10:06 dev\ndrwxr-xr-x  2 root     root         4096 Apr 22 21:03 etc\ndrwxr-xr-x  2 root     root         4096 May  1 18:52 home\nlrwxrwxrwx  1 root     root                 7 Nov 15 16:58 lib -> usr/lib\nlrwxrwxrwx  1 root     root                 9 Sep  1 10:44 lib64 -> usr/lib64\ndrwxr-xr-x  2 root     root         4096 Jan  1 10:00 lost+found\ndrwxr-xr-x  2 root     root         4096 Aug 22 21:19 media\ndrwxr-xr-x  2 root     root         4096 Nov 15 12:22 mnt\ndrwxr-xr-x  2 root     root         4096 Mar 15 16:26 opt\ndrwxr-xr-x  2 root     root         4096 Apr 22 15:03 proc\ndrwxr-xr-x  2 root     root         4096 Aug 22 17:19 root\ndrwxr-xr-x  2 root     root         4096 May  1 18:28 run\nlrwxrwxrwx  1 root     root                 8 Aug 22 21:55 sbin -> usr/sbin\ndrwxr-xr-x  2 root     root         4096 Nov 15 10:34 srv\ndrwxr-xr-x  2 root     root         4096 Mar 15 14:38 sys\ndrwxr-xr-x  2 root     root         4096 Jan  1 14:24 tmp\ndrwxr-xr-x  2 root     root         4096 Oct  8 09:33 usr\ndrwxr-xr-x  2 root     root         4096 May  1 20:16 var",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "ls /etc",
+      "reply": "alternatives  apt  ca-certificates  cron.d  cron.daily  cron.hourly  cron.weekly  crontab  debian_version  default  dpkg  fstab  group  hostname  hosts  hosts.allow  hosts.deny  init.d  issue  ld.so.conf.d  login.defs  logrotate.d  lsb-release  nsswitch.conf  os-release  pam.d  passwd  profile.d  resolv.conf  rsyslog.d  security  shadow  shells  skel  ssh  ssl  sudoers  sysctl.d  systemd  update-motd.d  xdg",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "ls /root",
+      "reply": ".bash_history  .bash_logout  .bashrc  .cache  .profile  .ssh",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "ls /usr/bin",
+      "reply": "awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  cp  crontab  curl  cut  date  df  dirname  dpkg  du  env  false  file  find  free  grep  groups  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  locale  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  nproc  openssl  passwd  perl  pkill  printenv  ps  python3  readlink  realpath  rm  sed  seq  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  test  timedatectl  top  tr  true  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "ls /var/log",
+      "reply": "auth.log  btmp  dpkg.log  journal  syslog  wtmp",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "true",
+      "reply": "",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "false",
+      "reply": "",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "cd /tmp",
+      "reply": "",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "echo $HOME",
+      "reply": "/root",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "echo $USER",
+      "reply": "root",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "sudo -l",
+      "reply": "Matching Defaults entries for root on web-01:\n    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n\nUser root may run the following commands on web-01:\n    (ALL : ALL) ALL",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "stat /etc/passwd",
+      "reply": "  File: /etc/passwd\n  Size: 1234      \tBlocks: 10  IO Block: 4096   regular file\nDevice: 8,1\tInode: 262146      Links: 1\nAccess: (0644/-rw-r--r--)  Uid: (    0/    root)   Gid: (    0/    root)",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "file /etc/passwd",
+      "reply": "/etc/passwd: ASCII text",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "wc -l /etc/passwd",
+      "reply": "24 /etc/passwd",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "grep root /etc/passwd",
+      "reply": "root:x:0:0:root:/root:/bin/bash",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "head -3 /etc/passwd",
+      "reply": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "id -u",
+      "reply": "0",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    },
+    {
+      "command": "id -un",
+      "reply": "root",
+      "plausible": true,
+      "defect": "none",
+      "source": "virtual_host",
+      "note": "Captured from the real surface; a real host answers this way."
+    }
+  ]
+}

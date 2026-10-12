@@ -23,6 +23,21 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENT = ROOT / "agents" / "llm_reader.py"
+# The package must be importable for the StdioAttacker tests below. The other suites in
+# this repo insert `src` themselves; this one relied on the caller's PYTHONPATH, so a
+# bare `pytest tests/test_llm_adversary.py` failed with ModuleNotFoundError while the
+# gate scripts passed. Making it explicit here is the fix.
+for _p in (ROOT / "src", ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+
+# A judge request must be hermetic in tests: point Ollama at a dead port so the call
+# fails fast and the failure path is exercised regardless of whether the developer
+# happens to have a model server running. Without this the test asserted "a failed
+# judge call reports fallback=True" and PASSED only when Ollama was down — which is a
+# test that inverts depending on the machine.
+_DEAD_OLLAMA = "http://127.0.0.1:1"
 
 
 def _run_child(request: dict, *, timeout_s: float = 0.001) -> bytes:
@@ -222,3 +237,89 @@ def test_stdio_attacker_collects_only_real_boolean_judgements(monkeypatch):
     for _ in range(4):
         a.next_command([], "", "T1592")
     assert a.plausibility == [True, False], a.plausibility
+
+
+# --- Task 5.5: the JUDGE is a separate role ----------------------------------
+
+def test_judge_is_a_separate_message_type_on_the_wire() -> None:
+    """A `judge` request gets a judgement, not a command, and exits cleanly.
+
+    The judge and the chooser are different jobs, and merging them was the Task 5.4
+    defect. This pins that the wire keeps them apart: a judge request must come back
+    with `plausible` and no `command`.
+
+    Hermetic: Ollama is pointed at a dead port so this asserts the FAILURE path on
+    every machine, whether or not a model server is running.
+    """
+    proc = subprocess.Popen(
+        [sys.executable, str(AGENT)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={"ADVERSARY_TIMEOUT_S": "1", "OLLAMA_URL": _DEAD_OLLAMA,
+             "JUDGE_TIMEOUT_S": "1", "PATH": "", "SYSTEMROOT": "C:\\Windows"},
+    )
+    try:
+        out, _ = proc.communicate(
+            json.dumps({"kind": "judge", "command": "whoami",
+                        "reply": "root"}).encode() + b"\n", timeout=60)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        pytest.fail("judge request hung the wire")
+    assert out.endswith(b"\n")
+    payload = json.loads(out.decode().strip())
+    assert "plausible" in payload
+    assert "command" not in payload, "a judge reply must not carry a command"
+    # With the model unreachable the judge reports a failed call, NOT a false
+    # judgement — `fallback` is true and `plausible` is None, never False.
+    assert payload["fallback"] is True
+    assert payload["plausible"] is None
+
+
+def test_judge_never_collapses_a_failed_call_into_implausible(monkeypatch) -> None:
+    """A dead model must not manufacture an implausibility rate."""
+    from agents import llm_reader
+
+    monkeypatch.setattr(llm_reader, "_judge_ask", lambda *a, **k: None)
+    out = llm_reader.judge_reply("whoami", "root")
+    assert out["plausible"] is None, "a failed judge call became a judgement"
+    assert out["fallback"] is True
+
+
+def test_judge_parses_a_bare_answer_without_json(monkeypatch) -> None:
+    """A judge that answers `false` in prose is still an answer, not a parse failure."""
+    from agents import llm_reader
+
+    monkeypatch.setattr(llm_reader, "_judge_ask", lambda *a, **k: "false — duplicated")
+    assert llm_reader.judge_reply("whoami", "root\nroot")["plausible"] is False
+    monkeypatch.setattr(llm_reader, "_judge_ask", lambda *a, **k: "yes, that is fine")
+    assert llm_reader.judge_reply("whoami", "root")["plausible"] is None
+
+
+def test_reasoning_models_keep_their_answer_in_thinking() -> None:
+    """A reasoning model leaves `content` empty and puts the answer in `thinking`.
+
+    Reading only `content` made `gpt-oss:120b-cloud` look like an all-`null` judge —
+    a transport bug that reads exactly like an insensitive instrument and would have
+    been reported as one. The transport must take the answer wherever it landed.
+    """
+    from agents import llm_reader
+
+    assert llm_reader._ollama_reply_text(
+        {"content": '{"plausible": true}', "thinking": "ignore me"}) == \
+        '{"plausible": true}'
+    assert llm_reader._ollama_reply_text(
+        {"content": "", "thinking": '{"plausible": false}'}) == \
+        '{"plausible": false}'
+    assert llm_reader._ollama_reply_text({"content": "   ", "thinking": "x"}) == "x"
+    assert llm_reader._ollama_reply_text({}) == ""
+
+
+def test_the_judge_prompt_does_not_ask_for_a_command() -> None:
+    """The whole fix: the judge prompt must have one job, not two."""
+    from agents import llm_reader
+
+    assert "command" not in llm_reader._JUDGE_SYSTEM.split("Examples:")[0].lower() \
+        or "next shell command" not in llm_reader._JUDGE_SYSTEM
+    assert '"plausible"' in llm_reader._JUDGE_SYSTEM
+    assert "belief" not in llm_reader._JUDGE_SYSTEM, \
+        "the judge must not be asked to also report suspicion"
