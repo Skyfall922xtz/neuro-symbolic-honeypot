@@ -40,7 +40,8 @@ DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 DEFAULT_RENDER_MODEL = os.getenv(
     "OLLAMA_RENDER_MODEL", "richardyoung/qwen2.5-3b-instruct-abliterated:latest")
 
-# Generative mode is OFF by default, and the reason is measured, not cautious.
+# Generative mode is ON by default, and the reason is measured, not cautious (the
+# earlier default-OFF was WRONG; see below).
 # scripts/74_generative_audit.py: generative mode lifts advertised-binary coverage
 # from 56.1% to 77.6% at 28/34 verifiable accuracy with ZERO unsafe failures (no
 # leak, no fabricated prompt, no fabricated path, no frozen-surface contact).
@@ -66,6 +67,13 @@ DEFAULT_RENDER_MODEL = os.getenv(
 # operand-required would close it, but that is 43 more recipes in a different shape —
 # exactly the recipe growth this architecture exists to avoid. So the joint P2/P3
 # experiment (scripts/80) is where an adversary gets to try to exploit it.
+#
+# THE TRADE, STATED: answering an advertised tool is worth more than the residual
+# ~15% chance of an implausible reply for the stdin-reader class, because the
+# alternative for those 43 tools is silence — which is BOTH a stronger fingerprint
+# (55% of advertised binaries answering nothing) AND a violation of `LISTED =>
+# ANSWERABLE`. ON is the shipped default; `GNSR_GENERATIVE=0` restores the canned-only
+# surface so every pre-5.2 coverage number stays reproducible.
 GENERATIVE_DEFAULT = "1"
 GENERATIVE_ENABLED = os.getenv("GNSR_GENERATIVE", GENERATIVE_DEFAULT).strip().lower() in {
     "1", "true", "yes", "on"}

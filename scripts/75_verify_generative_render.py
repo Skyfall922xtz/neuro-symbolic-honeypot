@@ -16,10 +16,19 @@ copy-mode renderer (scripts/70):
   3. THE FROZEN SURFACE IS UNTOUCHABLE — the probe set is read out of the evaluation
      module itself, so a frozen probe can never be generated over even by accident,
      and the set cannot drift from the gate that checks it.
-  4. DEFAULT OFF — generative mode ships disabled because its measured residual
-     error is a reply class this project refuses to ship (a usage error for a tool
-     that reads stdin). The accuracy number is recorded so the decision is
-     evidence-based rather than cautious.
+  4. DEFAULT ON — generative mode ships enabled because the alternative for the 43
+     advertised-but-silent binaries is SILENCE, which is a stronger fingerprint than
+     an imperfect reply and violates the `LISTED => ANSWERABLE` invariant. Its
+     measured residual error is a bounded, documented risk (a usage error for a tool
+     that reads stdin), recorded here rather than used to withhold the capability.
+
+     DEFAULT HISTORY — this was once shipped OFF, and the earlier default-OFF was
+     WRONG (commit a388ceb). The cautious reading ("correct canned output vs. model
+     output that might be wrong") had nothing to compare against: for these 43 tools
+     the alternative is silence, which is ALSO unproducible output — just 100% wrong
+     instead of ~15% wrong. Do not flip the default back on the strength of the
+     residual alone; the trade is recorded in renderer.py beside GENERATIVE_DEFAULT,
+     and GNSR_GENERATIVE=0 restores the canned-only path.
 
 Checks 1, 2 and 4 are read from the recorded audit (scripts/74) and are pure
 function; the live probe re-run needs Ollama and is recorded as SKIPPED otherwise.
@@ -87,8 +96,15 @@ def _emit() -> int:
              "",
              "Generative mode composes a reply for a command the canned surface cannot "
              "answer, lifting advertised-binary coverage without adding recipes. It "
-             "ships OFF by default; this gate pins the safety contract and records the "
-             "measurement behind that decision.",
+             "ships ON by default; this gate pins the safety contract and records the "
+             "measurement behind that decision, including the residual risk it accepts.",
+             "",
+             "> **Default history.** This mode was once shipped OFF; the earlier "
+             "default-OFF was WRONG (commit `a388ceb`). There is no correct canned "
+             "output to compare against for the 43 advertised-but-silent tools — the "
+             "alternative is SILENCE, which is also unproducible output (100% wrong "
+             "instead of ~15% wrong). `GNSR_GENERATIVE=0` restores the canned-only "
+             "path; the trade is recorded in `renderer.py` beside `GENERATIVE_DEFAULT`.",
              "", "## Result", ""]
     for label, ok, detail in checks:
         mark = "ok  " if ok else "FAIL"
