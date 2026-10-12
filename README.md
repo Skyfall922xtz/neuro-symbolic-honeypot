@@ -87,6 +87,33 @@ for ~48% of semantic's accuracy. See
 [`reports/task_4_5_report.md`](reports/task_4_5_report.md) and
 [`data/processed/metrics_consolidated.json`](data/processed/metrics_consolidated.json).
 
+**Phase 5 (the renderer, and the fidelity instrument).** The P1 renderer sits *behind* the
+inference layer — granular decides, the LLM phrases — so copy-mode rendering is
+decision-preserving: **exactly 0.0** across 11 metrics with the script-follower, and still
+0.0 with a deterministic reply-reader. At the joint P2/P3 experiment (`scripts/79`, gate
+17/17) an LLM adversary that *reads* made that null a **bound** rather than an identity
+(every closed-loop delta under a quarter turn), and generative mode took advertised-binary
+coverage **72.4% → 98.0%** while moving nothing measurable.
+
+**Task 5.5 then found the fidelity channel was blind, not underpowered.** Task 5.4 reported
+the canned-vs-rendered fidelity gap (6.9% vs 5.8%) as below the instrument's resolution,
+needing ~3,881 replies/arm. Asked about six replies *no real host can produce* — a tripled
+`whoami`, a success message for `true` — the 3B judge answered `plausible=true` to all six.
+On a **67-item labelled benchmark** (`data/processed/fidelity_benchmark.json`; 46 positives
+captured from the real surface, 21 negatives across 12 defect classes) the judges score:
+
+| judge | sensitivity | specificity | balanced acc. | missed fabrications |
+|---|---|---|---|---|
+| local 3B (default, offline) | **0.10** | 0.98 | **0.54** | **19/21** |
+| `gpt-oss:120b-cloud` | 0.95 | 0.81 | 0.88 | 1/21 |
+| `nemotron-3-super:cloud` | 0.90 | 0.88 | 0.89 | 2/21 |
+
+The default judge is *below the 68.7% majority-class floor* — worse than a constant — so the
+old null was two readings of a near-constant and more replies could never have fixed it. The
+judge is now a **separate role with its own prompt and model knob** (`OLLAMA_JUDGE_MODEL`),
+and the gate records the default's weakness rather than hiding it. See
+[`reports/task_5_5_fidelity_judge.md`](reports/task_5_5_fidelity_judge.md).
+
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list and cut-lines.
 
 ## Layout
@@ -125,8 +152,18 @@ bash scripts/00_fetch_atomics.sh            # Atomic Red Team, YAML metadata onl
 "$PY" scripts/10_semantic_search.py "dump credentials from memory"
 "$PY" scripts/11_verify_task_1_3.py       # gate 1.3
 
+# --- Phase 5: the fidelity instrument (Task 5.5) ---
+"$PY" scripts/81_build_fidelity_benchmark.py                    # the labelled standard
+"$PY" scripts/82_fidelity_judge_calibration.py --repeats 3      # score candidate judges
+"$PY" scripts/83_verify_fidelity_judge.py                       # the sensitivity-floor gate
+
 "$PY" -m pytest tests/ -q                 # full suite
 ```
+
+> **The fidelity judge is a separate role with its own model.** The default (local 3B)
+> does **not** clear the sensitivity floor and the gate says so — a run that needs a
+> calibrated fidelity channel sets `OLLAMA_JUDGE_MODEL` explicitly. See
+> [`docs/design/models.md`](docs/design/models.md) for the measured numbers.
 
 > **Atomic Red Team is fetched metadata-only.** The upstream repo ships 961 real attack
 > payloads (`.exe`, `.dll`, `.ps1`, `.bat`, …) alongside the 360 YAML test definitions we

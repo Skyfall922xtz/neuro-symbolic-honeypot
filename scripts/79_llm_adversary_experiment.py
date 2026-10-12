@@ -55,6 +55,7 @@ from gnsr.honeypot.renderer import Renderer, FilterRouter          # noqa: E402
 AGENT = ROOT / "agents" / "llm_reader.py"
 PROCESSED = ROOT / "data" / "processed"
 OUT = PROCESSED / "llm_adversary_ablation.json"
+JUDGE_CALIBRATION = PROCESSED / "fidelity_judge_calibration.json"
 
 ARMS = (
     ("llm_canned",     dict(generative=False)),
@@ -62,6 +63,54 @@ ARMS = (
     ("llm_generative", dict(generative=True)),
 )
 SESSIONS_PER_ARM = 40      # each turn is a model call, so this is the cost knob
+
+# Task 5.5. The judge the run is ABOUT to use, with its measured competence attached.
+# The fidelity channel reports a rate; a rate is only interpretable against the
+# instrument's sensitivity, because a rate produced by a blind judge reads as a null.
+# `scripts/82` measures it; this reads the measurement and stamps it onto the artifact
+# so the number and its instrument travel together and cannot be quoted apart.
+SENSITIVITY_FLOOR = 0.80
+SPECIFICITY_FLOOR = 0.80
+
+
+def judge_provenance() -> dict:
+    """Look up the active judge's measured skill. Never fatal — absence is recorded."""
+    from agents.llm_reader import JUDGE_MODEL
+
+    if not JUDGE_CALIBRATION.exists():
+        return {"model": JUDGE_MODEL, "calibrated": False,
+                "note": "no calibration artifact — run scripts/82_fidelity_judge_"
+                        "calibration.py; the fidelity channel is UNVALIDATED"}
+    try:
+        cal = json.loads(JUDGE_CALIBRATION.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        return {"model": JUDGE_MODEL, "calibrated": False,
+                "note": f"calibration unreadable: {exc}"}
+
+    entry = next((j for j in cal.get("judges", [])
+                  if j.get("model") == JUDGE_MODEL and "balanced_accuracy" in j), None)
+    if entry is None:
+        return {"model": JUDGE_MODEL, "calibrated": False,
+                "note": "this judge was not among the calibrated candidates; its "
+                        "sensitivity is unknown and the fidelity rate below is "
+                        "UNVALIDATED"}
+    ok = (entry["sensitivity"] >= SENSITIVITY_FLOOR
+          and entry["specificity"] >= SPECIFICITY_FLOOR)
+    out = {
+        "model": JUDGE_MODEL,
+        "calibrated": True,
+        "sensitivity": entry["sensitivity"],
+        "specificity": entry["specificity"],
+        "balanced_accuracy": entry["balanced_accuracy"],
+        "clears_floor": ok,
+        "note": ("the fidelity channel is CALIBRATED" if ok else
+                 "the fidelity channel is NOT calibrated for this judge (sensitivity "
+                 f"{entry['sensitivity']:.2f}, specificity {entry['specificity']:.2f}) "
+                 "— treat the implausible rate below as uninterpretable"),
+    }
+    if "sensitivity_range" in entry:
+        out["sensitivity_range"] = entry["sensitivity_range"]
+    return out
 
 
 def _entropy_bits(counts: Counter) -> float:
@@ -227,8 +276,21 @@ def main() -> int:
         "generative_vs_canned": _delta(canned, generated, _METRIC_KEYS),
         "belief_by_arm": {k: round(v["mean_belief"], 2) for k, v in results.items()},
         "flagged_by_arm": {k: round(v["flagged_rate"], 3) for k, v in results.items()},
+        # Task 5.5. The instrument's measured skill, stamped onto its own output. A
+        # fidelity rate is only interpretable against its judge's sensitivity, and this
+        # is what stops the number being quoted without it.
+        "fidelity_judge": judge_provenance(),
     }
     OUT.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    jp = payload["fidelity_judge"]
+    print("\nfidelity judge: " + jp["model"])
+    print("  " + jp.get("note", ""))
+    if jp.get("calibrated"):
+        print(f"  measured sensitivity {jp['sensitivity']:.2f}, "
+              f"specificity {jp['specificity']:.2f}"
+              + (f", range {jp['sensitivity_range'][0]:.2f}-"
+                 f"{jp['sensitivity_range'][1]:.2f}" if "sensitivity_range" in jp else ""))
 
     print("\ncopy-render null (canned -> rendered, under an LLM adversary):")
     for k, v in payload["copy_render_null"].items():

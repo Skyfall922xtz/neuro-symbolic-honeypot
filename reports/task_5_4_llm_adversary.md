@@ -3,6 +3,18 @@
 **An LLM adversary that reads, over the wire Project 3 will use. Result: a measured
 null with a working instrument — and the instrument is the deliverable.**
 
+> **⚠️ CORRECTION (Task 5.5, 2026-10-13).** The fidelity channel below was **not
+> underpowered — it was blind**, and this report's closing recommendation ("~15× the
+> sample, or an adversary with more resolution") was the wrong next step. Task 5.5
+> measured the judge against a 67-item labelled benchmark: it flags **2 of 21**
+> deliberately unproducible replies (sensitivity 0.10, balanced accuracy 0.54 — *below*
+> the 68.7% majority-class floor). So the "6.9% vs 5.8%" readings are two readings of a
+> near-constant, and more replies could never have resolved them. The judge is now a
+> separate, calibrated role; see `reports/task_5_5_fidelity_judge.md` and
+> `data/processed/fidelity_judge_calibration.json`. **The architectural claims here (the
+> copy-render null, the renderer sitting behind the decision, `belief` being dead at 3B)
+> are unaffected.** Only the *interpretation* of the fidelity channel changes.
+
 - `agents/llm_reader.py` — model-driven adversary (wire: `agents/README.md`)
 - `scripts/79_llm_adversary_experiment.py` — 3 arms × 40 sessions
 - `scripts/80_verify_llm_adversary.py` — gate **17/17** (checklist:

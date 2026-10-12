@@ -811,6 +811,11 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
 | 2026-10-11 | **A pipeline is a surface of its own, and the newline belongs at the boundary.** `ls /usr/bin \| wc -l` returned 0 while `ls /usr/bin` listed 91 entries: the listing was terminal-shaped (space-joined, no trailing newline), so the reader counted zero newlines. The fix is `_stream()`, applied between stages only — the final stage is left alone because the transport terminates the reply itself — plus a `piped` flag, because real tools behave differently to a pipe (`ls` switches to one-per-line). It also exposed a second-order contradiction the fix itself created: `cat F \| wc -l` and `wc -l F` then disagreed by one for any file without a trailing newline, so `_wc` counts with `splitlines()`. **Every fix to a consistency rule has to be re-checked against the rule.** |
 | 2026-10-11 | **A live adversarial agent finds what a probe suite cannot, and its report still needs auditing.** Two rounds of a blind AI attacker produced 11 real defects, all of the same species — two parts of the fabricated host disagreeing — and none reachable by a single-command probe. But the second report was 6/7, not 7/7: it concluded that `ls /bin` failing was *correct* on usrmerge Ubuntu and excluded it as a false positive (backwards — usrmerge made `/bin` a symlink, so the tell was real), and it mixed a genuine claim (non-executable, non-root-owned binaries) with a weaker one (sizes too small). **Reproduce every finding independently before fixing it, and record the ones you reject.** |
 | 2026-10-11 | **A test double that hand-builds a dataclass's fields will silently rot.** Seven transport tests broke when `LiveTurn` gained disposition fields, because the fake was a `SimpleNamespace` listing the fields by hand. Both the test and the gate now construct the real `LiveTurn`. **Rule: a fake for a dataclass constructs the dataclass; it does not imitate it.** |
+| 2026-10-13 | **A null result and a broken instrument are indistinguishable from the output, so an instrument is measured on known-answer inputs before it is trusted.** Task 5.4 reported the fidelity effect as "below the instrument's resolution (~3,881 replies/arm needed)". Direct measurement killed that reading: the 3B judge answered `plausible=true` to all six deliberately unproducible replies, and scores **sensitivity 0.10** (19 of 21 fabrications missed) on a 67-item labelled benchmark — *below* the 68.7% majority-class floor, i.e. worse than a constant. The channel was insensitive, not noisy; more samples could not have repaired it. **Rule: a measurement channel carries a sensitivity figure, obtained against a labelled standard, and a gate refuses to let a channel be reported without one.** |
+| 2026-10-13 | **The judge is a separate role from the command-chooser, and merging them was the defect.** Task 5.4 asked a 3B model, in ONE prompt, to both pick the next command and judge the reply's fidelity. Attention went to the command and `plausible` came back near-constant. Discrimination and generation are different jobs and get different prompts, different calls and different model knobs (`OLLAMA_ADVERSARY_MODEL` vs `OLLAMA_JUDGE_MODEL`). **Rule: one prompt has one job — a second question added to a prompt is a second measurement silently degraded.** |
+| 2026-10-13 | **The default judge stays local and offline even though it does not clear the sensitivity floor.** The floors are cleared by `gpt-oss:120b-cloud` (sens 0.90) and `nemotron-3-super:cloud` (sens 0.90), but making a cloud endpoint the *default* would change what the project is — hermetic and offline — and that is not a decision an environment variable's default may make quietly. The default remains the local 3B; the gate **states in its output that the default is not usable as a fidelity judge**, and a run that needs a calibrated fidelity channel sets `OLLAMA_JUDGE_MODEL` explicitly. **Rule: a weak default is acceptable only if the weakness is recorded; a weak default presented as adequate is not.** |
+| 2026-10-13 | **A cloud judge is a shared remote service, so its score is a distribution and not a number.** `gpt-oss:120b-cloud` measured sensitivity 0.95 in one sitting and 0.76 in another; three back-to-back runs gave 0.90 / 0.90 / 0.90. A single run presented as "the judge's sensitivity" would be a point estimate masquerading as a property, and the gate now checks the spread across repeats. **Rule: anything measured through a service you do not control is reported with a range, and the range is measured, not assumed.** |
+| 2026-10-13 | **A judge that flags a truncated reply as implausible is behaving CORRECTLY — fix the input, not the judge.** The strong judges were scored for false alarms on captured positives until inspection showed the harness was cutting `ps aux` at 1200 characters. The judge saw incomplete output and said so. The reply window was widened and truncation is now marked as an explicit harness note the judge is told not to judge the host on. **Rule: when a good instrument disagrees with a label, suspect the label's provenance before the instrument.** |
 
 ## Interactive live demo — dashboard bridge (2026-10-09)
 
@@ -884,3 +889,43 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       and **prompt-sensitivity is a first-class caveat** — the same `llm_canned` arm
       measured dwell 5.95 / belief 52.2 under the first prompt and 7.15 / 66.4 under the
       second, so arm deltas below ~1 turn are not claims in either direction.
+
+- [x] **5.5** **The fidelity instrument was blind, not underpowered — the judge is
+      split out and calibrated** *(2026-10-13)* — `agents/llm_reader.py` (judge role +
+      `{"kind": "judge"}` wire message), `scripts/81_build_fidelity_benchmark.py`,
+      `scripts/82_fidelity_judge_calibration.py`, `scripts/83_verify_fidelity_judge.py`
+      *(gate 19/19)*, `data/processed/fidelity_benchmark.json`,
+      `data/processed/fidelity_judge_calibration.json`, `reports/task_5_5_fidelity_judge.md`.
+      Task 5.4 closed with "the fidelity effect is below the instrument's resolution,
+      ~3,881 replies/arm needed" — inviting a bigger version of the same study. **That
+      reading was wrong and this task proves it by measurement.** Asked about six replies
+      no real host can produce (a tripled `whoami`, a success message for `true`, an
+      invented `tar` error), the 3B judge answered `plausible=true` for **all six**.
+      So a **67-item labelled benchmark** was built — 46 positives *captured from the real
+      surface* (so the positive class cannot drift from the thing measured) and 21
+      negatives, one per named defect class — and every candidate judge scored against it:
+      | judge | sens | spec | bal-acc | missed fabrications | latency |
+      |---|---|---|---|---|---|
+      | local 3B (`qwen2.5-3b-abliterated`, the default) | **0.10** | 0.98 | **0.54** | **19/21** | 0.3 s |
+      | `gpt-oss:120b-cloud` | 0.90 | 0.81 | 0.86 | 2/21 | 1.5 s |
+      | `nemotron-3-super:cloud` | 0.90 | 0.93 | 0.92 | 2/21 | 3.8 s |
+      The local 3B scores **below the 68.7% majority-class floor** — worse than answering
+      "plausible" to everything. It is not imprecise; it has no signal on this question.
+      **Task 5.4's fidelity channel was therefore INSENSITIVE, not noisy, and more replies
+      could never have repaired it.** The fix is structural: the judge is now a **separate
+      role with its own prompt, its own model knob (`OLLAMA_JUDGE_MODEL`) and its own
+      measured quality**, because merging "pick a command" and "judge fidelity" into one
+      3B prompt was the defect — attention went to the command and `plausible` came back
+      near-constant. **Two bugs found that both looked like science:** (a) a reasoning
+      model puts its answer in `thinking` and at `num_predict=80` its chain of thought
+      consumed the budget, so **65 of 67 items scored as "unclear"** — a truncation
+      artefact was about to be reported as an insensitive instrument (fixing it moved
+      `gpt-oss` sensitivity 0.00 → 0.95); (b) the judge's own 1200-char reply cap cut real
+      `ps aux` output, and the strong judges flagged the truncation *correctly* — a
+      competent judge being scored for false alarms on a broken input. **Repeatability is
+      now a first-class output** (`--repeats`): `gpt-oss:120b-cloud` measured 0.95 in one
+      sitting and 0.76 in another, on three back-to-back runs 0.90/0.90/0.90, so a cloud
+      judge is a shared remote service and a single run is not a property. **The default
+      stays the local 3B (offline, hermetic) and does NOT clear the floor — the gate says
+      so in those words**, and a run needing a calibrated fidelity channel opts in
+      explicitly. That posture choice is a recorded decision, not a default argument.
