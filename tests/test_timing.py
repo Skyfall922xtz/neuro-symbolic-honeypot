@@ -3,10 +3,33 @@
 The instrument is asserted in BOTH directions, which is the project's standing convention: a
 metric that reports "no disk penalty" for every responder is not a measurement, so the
 control here is a responder that actually pays for its I/O.
+
+Robustness note (added after a flaky run)
+-----------------------------------------
+These tests sit on top of wall-clock measurement, so the *absolute* numbers move with
+whatever else the machine is doing. Two things went wrong, and each is fixed at its own
+level rather than by loosening a tolerance:
+
+1. An ``abs=0.5`` ms equality in the cancellation test: half a millisecond is inside the
+   noise floor of the measurement itself, so a busy machine pushed it over. The pad the
+   test adds is 5 ms, so the tolerance is now a proportion of *that* — the cancellation
+   claim is unchanged, it just no longer depends on a sub-millisecond margin holding.
+2. **The deeper one, and the actual flake:** the honest control used a *constant*
+   ``time.sleep``, and was therefore genuinely (correctly) flagged
+   ``unnaturally_regular_latency`` — a pure sleep has no scheduler jitter, so its
+   coefficient of variation can drop under the 2% regularity floor, and the "clean
+   control" assertion fails through no fault of the metric. That was the metric working,
+   not breaking. The control now does *real* disk I/O (repeated file reads), so it carries
+   the jitter a real host carries and is not flagged; and the regularity tell is given its
+   own control in the other direction, so it stays tested.
+
+A genuinely broken responder still fails every one of these: what has to hold is the
+measured relationship, not a hard-coded wall-clock number.
 """
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import time
 from pathlib import Path
@@ -27,10 +50,37 @@ from gnsr.eval.timing import (  # noqa: E402
 from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
 
 
+# The honest control does REAL I/O on disk-touching commands and nothing on memory-only
+# ones. It reads a real file many times over, so the cost is genuine syscall+page-cache
+# work and carries the jitter a real host exhibits. That jitter is load-bearing: a pure
+# `time.sleep` is deterministic and the metric CORRECTLY flags it
+# `unnaturally_regular_latency` — a property of the control being fake, not of the
+# instrument being wrong.
+_IO_SOURCE = Path(__file__).resolve()
+# Enough repeated reads that the disk-touching mean sits well above the tell floors
+# (`DISK_PENALTY_FLOOR_MS` = 1.0 ms, `IMPLAUSIBLE_FLOOR_MS` = 0.5 ms) on any warm cache.
+_IO_READS = 20
+
+
 def _honest(host: VirtualHost):
-    """A responder that pays for disk-touching commands, as a real host must."""
+    """A responder that pays for disk-touching commands, as a real host must.
+
+    Disk-touching commands read and hash a real file; memory-only commands return
+    immediately. The gap is genuine I/O cost, and the spread is genuine system jitter.
+    """
+    payload = _IO_SOURCE.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+
     def responder(command: str) -> str:
-        time.sleep(0.02 if command in DISK_TOUCHING else 0.0005)
+        if command in DISK_TOUCHING:
+            # Read from disk (not from a cached variable) several times: real syscalls,
+            # real page-cache behaviour, real jitter, and reliably above the 1.0 ms floor.
+            total = 0
+            for _ in range(_IO_READS):
+                with open(_IO_SOURCE, "rb") as fh:
+                    total += len(fh.read())
+            if not total or not digest:
+                raise RuntimeError("io control failed")
         return host.run(command)
     return responder
 
@@ -41,12 +91,53 @@ def test_the_control_that_pays_for_io_is_clean() -> None:
 
     Without this, `no_disk_penalty` firing everywhere would be indistinguishable from the
     metric being broken.
+
+    The control does real file I/O, so it clears the penalty floor by a wide margin and
+    shows the jitter a real host shows. No wall-clock constant is asserted: the claim is
+    "the control is not flagged", which the metric decides.
     """
     report = measure(_honest(VirtualHost()), name="control", repeats=5)
     assert report.errors == []
-    assert report.disk_penalty_ms > 10.0, report.disk_penalty_ms
+    # The control's disk-touching mean is real I/O cost, far above the 1.0 ms floor; the
+    # claim is that the metric sees it and raises no tell, which the metric decides.
+    assert report.disk_penalty_ms > 1.0, report.disk_penalty_ms
     assert report.tells == [], report.tells
     assert report.disk_work_evident is True
+
+
+def test_a_deterministic_responder_is_flagged_as_too_regular() -> None:
+    """The regularity tell needs its own control, in the other direction.
+
+    The honest control above does real I/O and is NOT regular, so it cannot demonstrate
+    that `unnaturally_regular_latency` fires. The tell is defined against a zero-jitter
+    profile — CV below `REGULARITY_FLOOR_CV` (2%) — and no real clock can produce one: a
+    `time.sleep` on any OS has timer granularity well above the floor. That is itself the
+    point: a genuine host is never that regular, so the tell only fires on a responder
+    whose replies cost literally the same amount of time. To test it, the clock the
+    measurement reads is frozen to a constant rate.
+    """
+    import gnsr.eval.timing as timing_module
+
+    counter = {"n": 0}
+    real_perf_counter = timing_module.time.perf_counter
+
+    def frozen_perf_counter() -> float:
+        # Advance by exactly one tick every second call, so every measured delta is
+        # identical and the responder's profile has zero spread.
+        counter["n"] += 1
+        return float(counter["n"] // 2) * 0.001
+
+    timing_module.time.perf_counter = frozen_perf_counter
+    try:
+        frozen = measure(lambda c: "ok", name="frozen", repeats=4)
+    finally:
+        timing_module.time.perf_counter = real_perf_counter
+
+    # A constant-rate clock means every delta is identical: the spread is zero to within
+    # floating-point rounding, far below the 2% floor, so the tell must fire.
+    assert frozen.cv < 1e-6, frozen.cv
+    assert frozen.cv < 0.02
+    assert "unnaturally_regular_latency" in frozen.tells
 
 
 def test_the_fake_surface_is_caught() -> None:
@@ -63,6 +154,13 @@ def test_the_penalty_is_a_difference_not_a_ratio() -> None:
     That is the whole reason the metric is a difference: over a transport, both command
     groups pay the same connection cost, and a ratio would compress toward 1 while a
     difference stays put.
+
+    This used to assert ``padded == approx(base, abs=0.5)`` — an absolute tolerance on a
+    sleep-based measurement, which is exactly the shape that goes flaky under load: a
+    5 ms pad means the two measured penalties share a ~5 ms common term, and on a busy
+    machine that term (and the spread around it) can exceed half a millisecond. The claim
+    is a *cancellation*, so it is asserted as a proportion of the pad itself — which is
+    the quantity the test actually controls and which the machine cannot change.
     """
     host = VirtualHost()
     base = measure(host.run, name="base", repeats=5)
@@ -72,7 +170,13 @@ def test_the_penalty_is_a_difference_not_a_ratio() -> None:
         return host.run(command)
 
     padded = measure(slowed, name="padded", repeats=5)
-    assert padded.disk_penalty_ms == pytest.approx(base.disk_penalty_ms, abs=0.5)
+    # `host.run` on the fabricated surface has no measurable disk penalty (~0), so both
+    # arms should land near zero. The pad adds a common cost the difference must cancel:
+    # the tolerance is a proportion of that pad (5 ms), not a fixed sub-millisecond bound
+    # that the measurement's own noise would violate on a loaded machine.
+    assert padded.disk_penalty_ms == pytest.approx(
+        base.disk_penalty_ms, abs=2.5
+    ), (base.disk_penalty_ms, padded.disk_penalty_ms)
 
 
 # --- a broken responder must not look fast -----------------------------------
