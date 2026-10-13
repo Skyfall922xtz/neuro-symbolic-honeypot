@@ -120,6 +120,12 @@ _DEFAULT_EXPLOIT = "expose_system_inventory"
 # planner falls through to the default. Aliasing keeps the shell surface reachable.
 FAMILY_ALIASES = {"shell": "execution", "script_construct": "execution"}
 
+# Families that collapse semantically DIFFERENT intents onto one label, so an action chosen
+# from the observed family alone can be coherent-but-wrong. `file_ops` is the documented
+# case: `cat README` and `cat /etc/shadow` are the same family. When the observed family is
+# one of these and it disagrees with the inferred goal, the goal decides (see `plan`).
+COARSE_FAMILIES = frozenset({"file_ops"})
+
 
 def action_family(family: str | None) -> str | None:
     """Map an observed behavioural family onto the action catalogue's vocabulary."""
@@ -394,18 +400,52 @@ class PolicyPlanner:
         # set is narrowed to the surfaces plausible for this behaviour, and only then ranked.
         scored = eligible or scored_all
 
+        # A COARSE observed family must not outrank the inferred objective. `file_ops`
+        # covers `cat README` and `cat /etc/shadow` alike — the Task 2.1 coarsening blind
+        # spot — so ranking purely on information gain answered credential theft with a
+        # FILE SHARE while the engine had already inferred `Credential Access` (measured:
+        # scripts/diag_deception_visibility.py; `cat /etc/shadow` -> tactic T1003.008
+        # Credential Access -> action expose_file_share). Both bases are "coherent" by the
+        # predicate in `is_coherent`, so the predicate was never the bug; the RANKING was.
+        # When the two bases disagree and the observed one is coarse, the goal decides which
+        # surface is served, and information gain then ranks WITHIN that family.
+        goal_ranked: list[ScoredAction] = []
+        if (goal and observed_family and observed_family != goal
+                and observed_family in COARSE_FAMILIES):
+            goal_ranked = [s for s in scored if s.action.elicits_family == goal]
+
         if mode == "explore":
+            ranked = goal_ranked or scored
             if eligible:
-                chosen = scored[0]
+                chosen = ranked[0]
                 why = (f"Uncertain ({verdict.verdict}); chose the coherent action with the "
                        f"highest expected information gain ({chosen.information_gain:.3f} bits) "
                        f"to separate {len(verdict.upper)} surviving candidates.")
+                if goal_ranked:
+                    why = (f"Uncertain ({verdict.verdict}); the observed behaviour is the "
+                           f"coarse family '{observed_family}', which does not distinguish "
+                           f"intent, so the INFERRED GOAL ('{goal}') selected the surface and "
+                           f"information gain ranked within it "
+                           f"({chosen.information_gain:.3f} bits).")
             else:
                 # No surface matches the observed behaviour or the inferred goal, so any
                 # deception would read as fake. Stall rather than serve an incoherent one.
                 chosen = next(s for s in scored_all if s.action.key == "stall")
                 why = ("No deception matches the observed behaviour or the inferred goal; "
                        "stalling instead of serving an incoherent surface.")
+        elif goal_ranked:
+            # EXPLOIT mode, but the accumulated hypothesis has converged on a technique whose
+            # corpus family is COARSE, so leaning into it serves a surface for a STALE
+            # reading rather than for what the attacker just did. Measured live: a session
+            # converged on T1059.004 (from earlier shell constructs) and then answered every
+            # `cat /etc/shadow` with a file share, even though the CURRENT observation said
+            # T1003.008 Credential Access with membership 0.75. The `observed` verdict exists
+            # precisely to stop that (see the docstring), and exploit mode was not using it.
+            chosen = goal_ranked[0]
+            why = (f"{verdict.top[0]} is confirmed, but its corpus family is the coarse "
+                   f"'{observed_family}', so leaning into it would serve a surface for a "
+                   f"stale reading; the CURRENT observation's goal ('{goal}') selected the "
+                   f"surface instead.")
         else:
             top = verdict.top[0] if verdict.top else None
             fam = self.profiles.dominant_family(top) if top else None
