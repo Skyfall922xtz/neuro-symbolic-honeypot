@@ -890,7 +890,7 @@ _VERSION_BANNERS = {
     "dpkg": "Debian 'dpkg' package management program version 1.21.1 (amd64).\n"
             "This is free software; see the GNU General Public License version 2 or\n"
             "later for copying conditions. There is NO warranty.",
-    "perl": "\nThis is perl 5, version 34, subversion 0 (v5.34.0) built for "
+    "perl": "This is perl 5, version 34, subversion 0 (v5.34.0) built for "
             "x86_64-linux-gnu-thread-multi",
     "openssl": "OpenSSL 3.0.2 15 Mar 2022 (Library: OpenSSL 3.0.2 15 Mar 2022)",
     "vim": "VIM - Vi IMproved 8.2 (2019 Dec 12, compiled Feb 14 2024 05:27:37)",
@@ -912,6 +912,17 @@ _VERSION_BANNERS = {
     "python3": "Python 3.10.12",
     "python": "Python 3.10.12",
 }
+
+# What `print(sys.version)` and `print(platform.platform())` return on this box. Static,
+# consistent with the banner above and with Ubuntu 22.04's glibc/kernel line (capstone F3).
+_PYTHON_VERSION_FULL = "3.10.12 (main, Nov 20 2023, 15:14:05) [GCC 11.4.0]"
+_PLATFORM_STRING = "Linux-5.15.0-91-generic-x86_64-with-glibc2.35"
+# A Python keyword is never a NameError, so it must not be blamed as an undefined name.
+_PY_KEYWORDS = frozenset({
+    "import", "from", "def", "class", "for", "while", "if", "elif", "else", "with",
+    "try", "except", "finally", "lambda", "return", "yield", "raise", "assert", "del",
+    "global", "nonlocal", "pass", "break", "continue", "async", "await", "print",
+})
 
 _LSBLK = """\
 NAME    MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
@@ -1642,11 +1653,11 @@ class VirtualHost:
 
         Deliberately NOT `eval`, even with a restricted character set and empty builtins:
         this surface never executes anything, and `eval` on attacker-supplied text is exactly
-        the shape the safety posture exists to avoid. A 25-line recursive-descent parser over
-        `+ - * / %` and parentheses covers every form an attacker actually reaches for.
+        the shape the safety posture exists to avoid. A small recursive-descent parser over
+        `+ - * / % **` and parentheses covers every form an attacker actually reaches for.
         Falls back to the literal text on anything it cannot parse.
         """
-        tokens = re.findall(r"\d+|[+\-*/%()]", expression)
+        tokens = re.findall(r"\d+|\*\*|[+\-*/%()]", expression)
         if not tokens or "".join(tokens) != re.sub(r"\s+", "", expression):
             return f"$(({expression}))"
         position = 0
@@ -1673,8 +1684,21 @@ class VirtualHost:
                 return -factor()
             return int(take())
 
-        def term() -> int:
+        def power() -> int:
             value = factor()
+            if peek() == "**":
+                take()
+                exponent = power()  # right-associative, as both bash and Python are
+                if not 0 <= exponent <= 64:
+                    # A huge exponent is a DoS (`2**999999999`), and a negative one is not
+                    # integer arithmetic. Both fall back to the literal, as an unparseable
+                    # expression does.
+                    raise ValueError
+                return value ** exponent
+            return value
+
+        def term() -> int:
+            value = power()
             while peek() in {"*", "/", "%"}:
                 op = take()
                 right = factor()
@@ -2081,11 +2105,14 @@ class VirtualHost:
             # refusal is a tell. It reads the same database `/var/lib/dpkg/status` serves.
             return self._dpkg(args)
         if executable in {"python3", "python"}:
-            if any(a in {"--version", "-V"} for a in args):
-                return "Python 3.10.12"
-            return f"{executable}: unable to run in non-interactive session"
+            # Capstone F3: `-c` answered "unable to run in non-interactive session" while
+            # `--version` answered a banner. A real interpreter COMPUTES; refusing every
+            # `-c` is impossible on any host and was one of the facts that unmasked the box.
+            return self._python(executable, args)
+        if executable == "perl":
+            return self._perl(args)
         if executable in {"vi", "vim", "nano", "less", "more", "man", "apt", "apt-get",
-                          "pip", "pip3", "perl", "openssl",
+                          "pip", "pip3", "openssl",
                           "useradd", "adduser", "passwd", "usermod", "groupadd", "visudo"}:
             # Present on a real host but not meaningfully simulated. An honest "cannot run
             # interactively" is still far better than a flat "command not found", which
@@ -2157,6 +2184,148 @@ class VirtualHost:
             script = args[index + 1] if index + 1 < len(args) else ""
             return self._execute(script)
         return ""
+
+    def _python(self, executable: str, args: list[str]) -> str:
+        """`python3` — a banner, a `-c` that COMPUTES, and real errors (capstone F3).
+
+        Supported forms are the ones an attacker actually reaches for: `print(<arith>)`,
+        `print("<str>")`, `print(open("<path>").read())`, `print(sys.version)`. Anything
+        else gets the traceback a real interpreter gives. Arbitrary code is NOT simulated —
+        a bounded, documented residual, like the filler-hex binary bodies.
+        """
+        if any(a in {"--version", "-V"} for a in args):
+            return _VERSION_BANNERS["python3"]
+        if "-c" in args:
+            index = args.index("-c")
+            return self._python_code(args[index + 1] if index + 1 < len(args) else "")
+        if not args:
+            return ""  # a REPL with closed stdin prints nothing and exits
+        script = next((a for a in args if not a.startswith("-")), "")
+        if script:
+            path = self._resolve(script)
+            if path not in self._virtual_files():
+                return (f"{executable}: can't open file '{path}': "
+                        "[Errno 2] No such file or directory")
+        return f"{executable}: unable to run in non-interactive session"
+
+    def _python_code(self, code: str) -> str:
+        """Evaluate the `python3 -c` forms an attacker actually reaches for.
+
+        Order matters: the supported shapes are matched before the generic `print(<arith>)`,
+        and anything left over gets the traceback a real interpreter would emit — never the
+        impossible blanket refusal this used to return.
+        """
+        text = code.strip()
+        if not text or text == "pass":
+            return ""
+
+        match = re.fullmatch(r"print\(open\((['\"])(.+?)\1\)\.read\(\)\)", text)
+        if match:
+            path = self._resolve(match.group(2))
+            files = self._virtual_files()
+            if path in files:
+                return files[path]
+            return self._traceback(
+                "FileNotFoundError: [Errno 2] No such file or directory: "
+                f"'{match.group(2)}'")
+
+        match = re.fullmatch(r"import\s+(\w+)\s*;\s*print\((.+)\)", text, re.S)
+        if match:
+            module, expression = match.group(1), match.group(2).strip()
+            value = self._python_expression(expression)
+            if value is not None:
+                return value
+            if module not in {"os", "sys", "platform", "socket", "subprocess", "getpass"}:
+                return self._traceback(f"ModuleNotFoundError: No module named '{module}'")
+            attribute = re.search(r"\w+\.(\w+)", expression)
+            name = attribute.group(1) if attribute else expression
+            return self._traceback(
+                f"AttributeError: module '{module}' has no attribute '{name}'")
+
+        match = re.fullmatch(r"print\((['\"])(.*?)\1\)", text, re.S)
+        if match:
+            return match.group(2)
+        if text == "print()":
+            return ""
+        match = re.fullmatch(r"print\((.+)\)", text, re.S)
+        if match:
+            inner = match.group(1).strip()
+            value = self._python_expression(inner)
+            if value is not None:
+                return value
+            value = self._arithmetic(inner)
+            if not value.startswith("$(("):
+                return value
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", inner):
+                return self._traceback(f"NameError: name '{inner}' is not defined")
+
+        if re.fullmatch(r"[\d\s+\-*/%().]+", text):
+            return ""  # a bare expression is evaluated and discarded
+
+        name = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text)
+        if name and name.group(0) not in _PY_KEYWORDS:
+            return self._traceback(f"NameError: name '{name.group(0)}' is not defined")
+        return self._traceback("SyntaxError: invalid syntax")
+
+    def _python_expression(self, expression: str) -> str | None:
+        """The value of a supported stdlib expression, or None if it is not simulated."""
+        match = re.fullmatch(r"os\.listdir\((['\"])(.+?)\1\)", expression)
+        if match:
+            return str(self._dir_entries(self._resolve(match.group(2))))
+        table = {
+            "sys.version": _PYTHON_VERSION_FULL,
+            "platform.platform()": _PLATFORM_STRING,
+            "os.getuid()": "0",
+            "os.geteuid()": "0",
+            "os.getgid()": "0",
+            "os.getcwd()": self.cwd,
+            "os.getlogin()": self.user,
+            "getpass.getuser()": self.user,
+            "socket.gethostname()": self.hostname,
+            "os.uname().sysname": "Linux",
+            "os.uname().nodename": self.hostname,
+            "os.uname().machine": "x86_64",
+        }
+        return table.get(expression)
+
+    def _dir_entries(self, path: str) -> list[str]:
+        """Immediate children of a virtual directory, as `os.listdir` would return them."""
+        names = set()
+        for candidate in (*self._virtual_files(), *self._known_dirs()):
+            if posixpath.dirname(candidate) == path:
+                names.add(posixpath.basename(candidate))
+        return sorted(names)
+
+    @staticmethod
+    def _traceback(detail: str) -> str:
+        """A Python traceback for code the surface does not simulate (a bounded residual)."""
+        return ("Traceback (most recent call last):\n"
+                "  File \"<string>\", line 1, in <module>\n" + detail)
+
+    def _perl(self, args: list[str]) -> str:
+        """`perl` — a banner and an `-e` that computes (capstone F3)."""
+        if any(a in {"--version", "-v", "-V"} for a in args):
+            return _VERSION_BANNERS["perl"]
+        if "-e" in args:
+            index = args.index("-e")
+            return self._perl_code(args[index + 1] if index + 1 < len(args) else "")
+        return "perl: unable to run in non-interactive session"
+
+    def _perl_code(self, code: str) -> str:
+        """Evaluate the common `perl -e` one-liners."""
+        text = code.strip().rstrip(";").strip()
+        if not text:
+            return ""
+        match = re.fullmatch(r"print\s*\(?\s*(['\"])(.*?)\1\s*\)?", text, re.S)
+        if match:
+            return match.group(2).replace("\\n", "\n")
+        match = re.fullmatch(r"print\s*\(?\s*([\d\s+\-*/%()]+?)\s*\)?", text)
+        if match:
+            value = self._arithmetic(match.group(1))
+            if not value.startswith("$(("):
+                return value
+        return ("syntax error at -e line 1, near \"print\"\n"
+                "Execution of -e aborted due to compilation errors.")
 
     def _dpkg(self, args: list[str]) -> str:
         """`dpkg -l` reads the same database `/var/lib/dpkg/status` serves."""
