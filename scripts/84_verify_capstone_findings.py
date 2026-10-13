@@ -72,6 +72,40 @@ def main() -> int:
     add("coreutils" in dv, "F4 `date --version` is a version, not the date", dv)
     add(not re.search(r"\d\d:\d\d:\d\d", dv), "F4 `date --version` contains no clock time")
 
+    # ---- F3 (critical): interpreters refused -c/-e wholesale ---------------
+    # A real interpreter COMPUTES. Refusing every `-c`/`-e` while `--version` answered a
+    # banner is impossible on any host and was one of the facts that unmasked the box.
+    refused = "unable to run in non-interactive session"
+    py_arith = host.run('python3 -c "print(6*7)"')
+    add(py_arith.strip() == "42", "F3 `python3 -c` computes instead of refusing", py_arith)
+    add(refused not in py_arith, "F3 `python3 -c` does not refuse")
+    add(host.run("python3 --version").strip().startswith("Python"),
+        "F3 `python3 --version` still answers a banner")
+    py_str = host.run("""python3 -c "print('hello world')" """)
+    add(py_str.strip() == "hello world", "F3 `python3 -c` prints a string literal", py_str)
+    add(host.run('python3 -c "import sys; print(sys.version)"').startswith("3.10."),
+        "F3 `python3 -c` serves sys.version")
+    add(host.run("""python3 -c "import os; print(os.getuid())" """).strip() == "0",
+        "F3 `python3 -c` serves os.getuid()")
+    add("root:x:0:0" in host.run("""python3 -c "print(open('/etc/passwd').read())" """),
+        "F3 `python3 -c` can read a virtual file")
+    add(host.run("python3 -c pass").strip() == "", "F3 `python3 -c pass` is silent, as it is")
+    add(host.run('python3 -c "print(2**10)"').strip() == "1024",
+        "F3 arithmetic includes ** (`print(2**10)`)")
+    # An unsupported form still gets a PLAUSIBLE answer, never the blanket refusal.
+    unsupported = host.run('python3 -c "import requests; print(1)"')
+    add(refused not in unsupported, "F3 unsupported code is not the impossible refusal")
+    add("ModuleNotFoundError" in unsupported,
+        "F3 an unimportable module gets ModuleNotFoundError", unsupported.splitlines()[-1])
+
+    pe_arith = host.run('perl -e "print 42"')
+    add(pe_arith.strip() == "42", "F3 `perl -e` computes instead of refusing", pe_arith)
+    add(refused not in pe_arith, "F3 `perl -e` does not refuse")
+    add(host.run("perl --version").startswith("This is perl 5"),
+        "F3 `perl --version` still answers a banner")
+    add(host.run("""perl -e "print 'hi'" """).strip() == "hi",
+        "F3 `perl -e` prints a string literal")
+
     # ---- F7 (high): id / su / passwd disagreed about one account -----------
     id_dep = host.run("id deploy")
     add("uid=1000" in id_dep, "F7 `id deploy` reports uid 1000, not root", id_dep)

@@ -535,3 +535,52 @@ def test_ssh_keygen_reads_the_lure() -> None:
     host = VirtualHost()
     assert host.run("ssh-keygen -y -f /root/.ssh/id_ed25519").startswith("ssh-ed25519 ")
     assert "SHA256:" in host.run("ssh-keygen -l -f /root/.ssh/id_ed25519")
+
+
+def test_interpreters_compute_instead_of_refusing() -> None:
+    """Capstone F3 — `python3 -c` / `perl -e` must COMPUTE.
+
+    The box answered `python3 -c "print(6*7)"` with "unable to run in a non-interactive
+    session" while `python3 --version` answered a banner. No real interpreter refuses `-c`;
+    the refusal was one of the facts that unmasked the decoy. The supported forms are the
+    ones an attacker actually reaches for.
+    """
+    host = VirtualHost()
+    assert host.run('python3 -c "print(6*7)"').strip() == "42"
+    assert host.run("python3 -c \"print('hello world')\"").strip() == "hello world"
+    assert host.run('python3 -c "import sys; print(sys.version)"').startswith("3.10.")
+    assert host.run('python3 -c "import os; print(os.getuid())"').strip() == "0"
+    assert "root:x:0:0" in host.run("python3 -c \"print(open('/etc/passwd').read())\"")
+    assert host.run("python3 -c pass").strip() == ""
+    assert host.run('python3 -c "print(2**10)"').strip() == "1024"
+    assert host.run('perl -e "print 42"').strip() == "42"
+    assert host.run("perl -e \"print 'hi'\"").strip() == "hi"
+    # Version flags still answer, and no form returns the impossible blanket refusal.
+    assert host.run("python3 --version").startswith("Python")
+    assert host.run("perl --version").startswith("This is perl 5")
+    for command in ('python3 -c "print(6*7)"', "perl -e \"print 1\"",
+                    'python3 -c "import requests; print(1)"'):
+        assert "non-interactive session" not in host.run(command), command
+
+
+def test_an_unsupported_interpreter_form_is_never_the_blanket_refusal() -> None:
+    """Arbitrary code is not simulated, but the answer must stay PLAUSIBLE.
+
+    A real interpreter errors on code it cannot run; it never refuses the whole `-c` flag.
+    An unimportable module gets ModuleNotFoundError, and an undefined name gets NameError.
+    """
+    host = VirtualHost()
+    missing_module = host.run('python3 -c "import requests; print(1)"')
+    assert "ModuleNotFoundError: No module named 'requests'" in missing_module
+    undefined = host.run('python3 -c "print(undefined_name)"')
+    assert "NameError: name 'undefined_name' is not defined" in undefined
+    # A keyword is never a NameError — `import` cannot be "not defined".
+    assert "name 'import' is not defined" not in host.run('python3 -c "import os; x=1"')
+
+
+def test_arithmetic_power_operator() -> None:
+    """`**` is valid in both bash `$((…))` and Python, so it is parsed, not fallen back."""
+    host = VirtualHost()
+    assert host.run("echo $((2**10))") == "1024"
+    # A huge exponent would be a DoS; it falls back to the literal rather than computing.
+    assert host.run("echo $((2**999999))") == "$((2**999999))"
