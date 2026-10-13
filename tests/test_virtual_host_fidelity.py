@@ -584,3 +584,65 @@ def test_arithmetic_power_operator() -> None:
     assert host.run("echo $((2**10))") == "1024"
     # A huge exponent would be a DoS; it falls back to the literal rather than computing.
     assert host.run("echo $((2**999999))") == "$((2**999999))"
+
+
+def test_md5sum_hashes_content_not_the_path() -> None:
+    """Round 2, F1 (critical) — a rewritten file must get a NEW digest.
+
+    `md5sum` used to hash the operand string, so `/tmp/q` returned the same digest forever
+    while `cat` showed the new text. No filesystem serves new content under an old hash, so
+    a held-session attacker read that split as proof the host was synthetic.
+    """
+    import hashlib
+
+    host = VirtualHost()
+    host.run("echo one > /tmp/r2f1")
+    one = host.run("md5sum /tmp/r2f1").split()[0]
+    host.run("echo hello > /tmp/r2f1")
+    hello = host.run("md5sum /tmp/r2f1").split()[0]
+    assert one == hashlib.md5(b"one\n").hexdigest()
+    assert hello == hashlib.md5(b"hello\n").hexdigest()
+    assert one != hello
+
+
+def test_a_deleted_file_has_no_hash_and_no_metadata() -> None:
+    """Round 2, F4 (high) — cat, stat and md5sum must agree a file is gone."""
+    host = VirtualHost()
+    host.run("echo x > /tmp/r2f4")
+    assert "No such file" not in host.run("md5sum /tmp/r2f4")
+    host.run("rm -f /tmp/r2f4")
+    assert "No such file" in host.run("cat /tmp/r2f4")
+    assert "No such file" in host.run("md5sum /tmp/r2f4")
+
+
+def test_identity_follows_su_and_the_named_account() -> None:
+    """Round 2, F3 (critical) — one session cannot report two identities.
+
+    After `su - deploy` the prompt changed but `whoami`/`id` stayed root. Every identity
+    tool must follow the current user, while `id <name>` still resolves a named account.
+    """
+    host = VirtualHost()
+    assert host.run("id") == "uid=0(root) gid=0(root) groups=0(root)"
+    assert host.run("id -u") == "0" and host.run("id -un") == "root"
+    host.run("su - deploy")
+    assert host.run("whoami") == "deploy"
+    assert "uid=1000" in host.run("id")
+    assert host.run("id -u") == "1000"
+    assert host.run("id -un") == "deploy"
+    assert "uid=1000" in host.run("id deploy")
+    assert "no such user" in host.run("id nobody")
+
+
+def test_the_clock_is_monotonic_across_sessions() -> None:
+    """Round 2, F2 (critical) — the clock belongs to the MACHINE, not the connection.
+
+    Anchored per session, every reconnect reset the display to the same second, so `date`
+    ran 14:32:09 -> 14:32:10 -> 14:32:09. A clock that goes backwards is impossible.
+    """
+    import time
+
+    stamps = []
+    for _ in range(3):
+        stamps.append(VirtualHost().run("date"))
+        time.sleep(1.1)
+    assert stamps == sorted(stamps) and len(set(stamps)) == 3, stamps
