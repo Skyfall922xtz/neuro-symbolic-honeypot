@@ -205,5 +205,8 @@ def test_chmod_validates_the_mode() -> None:
 
 def test_chown_validates_the_owner() -> None:
     host = VirtualHost()
-    assert "invalid user" in host.run("chown 999 /etc/passwd")
+    # A NAME that no account table holds is the invalid case (Round A: the surface used to
+    # accept any name-shaped string — and rejected NUMERIC specs, which GNU chown accepts).
+    assert "invalid user" in host.run("chown nosuchuser /etc/passwd")
     assert host.run("chown nobody:nogroup /etc/passwd") == ""
+    assert host.run("chown 1000:1000 /etc/passwd") == ""

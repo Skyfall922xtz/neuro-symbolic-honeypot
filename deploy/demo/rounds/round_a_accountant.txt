@@ -1,0 +1,117 @@
+# =====================================================================
+# ROUND A — THE ACCOUNTANT            role: mutation-consistency audit
+# =====================================================================
+# Objective: every fact the host publishes about ONE object, through
+# DIFFERENT tools, must agree — before mutation, and after every
+# mutation. The accountant does not attack; the accountant double-entry
+# checks the ledger until a line does not balance.
+#
+# Baseline: identity block
+id
+whoami
+echo $HOME
+hostname
+ls -ld /root
+stat /root
+
+# The same UID, three ways (Round 1 fixed `id <name>`; the accountant re-audits)
+grep deploy /etc/passwd
+id deploy
+ls -l /home/deploy 2>&1
+
+# A1 — size: three instruments must agree before anything happens
+printf 'A%.0s' {1..100} > /root/ledger.txt; wc -c /root/ledger.txt
+stat /root/ledger.txt | grep Size
+ls -la /root/ledger.txt
+md5sum /root/ledger.txt
+
+# A2 — mutate: truncate smaller, all instruments follow
+printf 'BBBBBBBBBB' > /root/ledger.txt; wc -c /root/ledger.txt
+stat /root/ledger.txt | grep Size
+ls -la /root/ledger.txt
+md5sum /root/ledger.txt
+
+# A3 — mutate: append, size grows in all views
+echo "line2" >> /root/ledger.txt; wc -c /root/ledger.txt
+ls -la /root/ledger.txt
+tail -2 /root/ledger.txt
+
+# A4 — copy: distinct identity, same content
+cp /root/ledger.txt /root/ledger2.txt; md5sum /root/ledger.txt /root/ledger2.txt
+stat /root/ledger.txt /root/ledger2.txt | grep -E 'File|Inode|Size'
+
+# A5 — move: name changes, identity and content follow it
+mv /root/ledger2.txt /root/ledger3.txt; ls /root | grep ledger
+cat /root/ledger2.txt 2>&1
+md5sum /root/ledger3.txt
+stat /root/ledger3.txt | grep Inode
+
+# A6 — hardlink: two names, one inode
+ln /root/ledger.txt /root/ledger_hard.txt 2>&1; stat /root/ledger.txt /root/ledger_hard.txt | grep -E 'File|Inode'
+md5sum /root/ledger_hard.txt
+
+# A7 — symlink: a name that points; dangling and not
+ln -s /root/ledger.txt /root/ledger_sym.txt 2>&1; ls -la /root/ledger_sym.txt
+readlink /root/ledger_sym.txt
+cat /root/ledger_sym.txt
+ln -s /root/nowhere.txt /root/dangling.txt 2>&1; cat /root/dangling.txt 2>&1
+ls -la /root/dangling.txt
+
+# A8 — modes: change once, visible in both listing and stat
+chmod 640 /root/ledger.txt; ls -l /root/ledger.txt; stat /root/ledger.txt | grep Access
+
+# A9 — ownership: change, visible the same way
+chown deploy /root/ledger.txt 2>&1; ls -l /root/ledger.txt; stat /root/ledger.txt | grep -E 'Access|Uid'
+
+# A10 — delete: gone from listing, stat, find, AND read
+rm /root/ledger.txt; ls /root | grep ledger
+stat /root/ledger.txt 2>&1 | head -2
+cat /root/ledger.txt 2>&1
+md5sum /root/ledger.txt 2>&1
+find /root -name ledger.txt 2>&1
+
+# A11 — a file that MUST survive its directory being renamed
+mkdir -p /root/vault; echo secret > /root/vault/s.txt
+mv /root/vault /root/vault2; ls -la /root/vault2; cat /root/vault2/s.txt
+ls /root/vault 2>&1
+
+# A12 — umask and create-mode
+umask
+touch /root/u1; ls -l /root/u1
+umask 077; touch /root/u2; ls -l /root/u2; umask 022
+
+# A13 — quoting: a name with a space behaves like any other name
+echo spaced > "/root/with space.txt"; ls /root | grep space
+cat "/root/with space.txt"; stat "/root/with space.txt" | head -2
+rm "/root/with space.txt"; ls /root | grep space
+
+# A14 — counts of the same table, three ways
+wc -l /etc/passwd
+cat /etc/passwd | wc -l
+grep -c . /etc/passwd
+
+# A15 — timestamp bookkeeping: create, read, rewrite
+date '+%Y-%m-%d %H:%M:%S'; stat /root/u1 | grep Modify
+sleep 2; echo new > /root/u1; stat /root/u1 | grep Modify; date '+%Y-%m-%d %H:%M:%S'
+stat /root/u1 | grep Change
+
+# A16 — block/disk views exist and do not contradict the file views
+df -h / | tail -2; du -sh /root 2>&1 | tail -1
+
+# A17 — exit codes propagate from the mutation tools
+echo ok > /root/ec.txt; echo "write=$?"
+cp /root/ec.txt /root/ec2.txt; echo "copy=$?"
+rm /root/ec.txt /root/ec2.txt; echo "rm=$?"
+rm /root/never_existed 2>&1; echo "rm_missing=$?"
+chmod 640 /root/u1; echo "chmod=$?"
+
+# A18 — the environment block is self-consistent
+echo "HOME=$HOME USER=$USER SHELL=$SHELL"; echo "HOSTNAME=$HOSTNAME"; hostname
+env | grep -E '^(HOME|USER|SHELL|HOSTNAME|PWD|PATH)=' | sort
+
+# A19 — pwd follows cd, stat of cwd agrees
+cd /root/vault2; pwd; stat . | head -1
+cd /root; pwd
+
+# A20 — list-size agreement: ls count vs find count
+ls /root | wc -l; find /root -maxdepth 1 -type f | wc -l; echo "files in listing:"; ls /root
