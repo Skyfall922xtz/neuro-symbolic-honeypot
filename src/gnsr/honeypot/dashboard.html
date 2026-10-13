@@ -104,6 +104,22 @@
     .feed-card { grid-column:span 8; }
     .sessions-card { grid-column:span 4; }
     .candidate { grid-column:span 12; }
+    .renderer-card { grid-column:span 12; }
+    .render-stats { display:flex; flex-wrap:wrap; gap:8px; padding:0 16px 11px; }
+    .render-stat { display:flex; flex-direction:column; gap:2px; padding:7px 11px; min-width:104px;
+      border:1px solid var(--line-soft); border-radius:7px; background:rgba(148,163,184,.05); }
+    .render-stat b { font:700 15px var(--mono); color:var(--text); }
+    .render-stat span { font:9.5px var(--mono); letter-spacing:.07em; color:var(--faint); text-transform:uppercase; }
+    .budget-wrap { padding:0 16px 12px; }
+    .budget-label { display:flex; justify-content:space-between; font:10px var(--mono); color:var(--muted); margin-bottom:5px; }
+    .budget-bg { height:7px; border-radius:4px; background:rgba(148,163,184,.14); overflow:hidden; }
+    .budget-fill { height:100%; width:0; background:var(--accent); transition:width .3s; }
+    .render-log { max-height:560px; overflow:auto; padding:0 0 10px; }
+    .render-row { display:grid; grid-template-columns:62px 1fr auto; gap:12px; padding:11px 16px;
+      border-top:1px solid var(--line-soft); }
+    .render-mode { padding:2px 7px; border-radius:5px; font:10px var(--mono); font-weight:700; }
+    .render-mode.composed { color:var(--amber); background:rgba(238,195,106,.14); border:1px solid rgba(238,195,106,.3); }
+    .render-mode.phrased { color:var(--accent); background:rgba(94,234,212,.12); border:1px solid rgba(94,234,212,.28); }
 
     .section-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px;
       padding:14px 16px 11px; border-bottom:1px solid var(--line-soft); }
@@ -272,6 +288,16 @@
         <div class="section-head"><div><div class="section-title">CURRENT CANDIDATES · GRANULAR + SEMANTIC</div><div class="section-note">Most recent turn's ranked technique hypotheses</div></div><div class="badge" id="candidateSource">No observations</div></div>
         <div class="cand-strip" id="candStrip"></div>
         <div class="candidate-list" id="candidates"><div class="section-note">Candidates appear after the first observed command.</div></div>
+      </article>
+
+      <article class="card renderer-card">
+        <div class="section-head">
+          <div><div class="section-title">LLM RENDERER · ACTIVITY</div><div class="section-note">What the renderer is doing · every turn it touched, newest first · the full command and the exact text it produced</div></div>
+          <div class="feed-tools"><span class="badge" id="rlState">OFFLINE</span><span class="badge" id="rlModel">no model</span><span class="badge" id="rlBudget">0 calls</span></div>
+        </div>
+        <div class="render-stats" id="rlStats"></div>
+        <div class="budget-wrap"><div class="budget-label"><span>SESSION CALL BUDGET</span><span id="rlBudgetText">—</span></div><div class="budget-bg"><div class="budget-fill" id="rlBudgetFill"></div></div></div>
+        <div class="render-log" id="rlLog"><div class="empty">The renderer has not fired yet.<br><span style="font-size:10px">It phrases a reply the host already computed (copy mode), or composes one the canned surface cannot answer (generative mode).</span></div></div>
       </article>
     </section>
 
@@ -504,21 +530,111 @@
     }).join("");
   }
 
+  // The turns the model actually touched, across the whole event log window. This is
+  // the honest denominator for "what has the renderer done"; the per-session counters in
+  // the renderer block reset on every new session, so they must not be presented as the
+  // running total.
+  function llmStats() {
+    const turns = state.recent.filter(
+      (e) => e.type === "command_observed" && (e.data || {}).llm_used);
+    const composed = turns.filter((e) => (e.data || {}).llm_generated).length;
+    return { turns, composed, phrased: turns.length - composed };
+  }
+
   function renderRenderer() {
     const st = $("rendState"), v = $("rendValue"), f = $("rendFoot"), r = state.renderer;
+    const { turns, composed } = llmStats();
     if (!r) {
       st.textContent = "OFFLINE"; st.className = "";
-      v.textContent = state.rendered ? String(state.rendered) : "—";
+      v.textContent = turns.length ? String(turns.length) : "—";
       f.innerHTML = `no renderer attached · canned surface only`;
       return;
     }
     st.textContent = r.generative ? "LIVE · GEN" : "LIVE";
     st.className = "accent";
-    const n = r.rendered_turns ?? state.rendered ?? 0;
-    v.textContent = String(n);
+    v.textContent = String(turns.length);
     const short = String(r.model || "").split("/").pop();
-    const why = n === 0 ? " · fallback-only: the canned surface answered every command" : "";
-    f.innerHTML = `${n} rendered · ${r.generated_turns ?? 0} composed · ${r.calls_used ?? 0}/${r.cap ?? "?"} calls<br><span class="foot-dim">${esc(short)} · ${r.generative ? "generative ON" : "generative off"}${why}</span>`;
+    const why = turns.length === 0 ? " · fallback-only: the canned surface answered every command" : "";
+    f.innerHTML = `${turns.length} rendered · ${composed} composed<br><span class="foot-dim">${esc(short)} · ${r.generative ? "generative ON" : "generative off"} · latest session ${r.calls_used ?? 0}/${r.cap ?? "?"} calls${why}</span>`;
+  }
+
+  // ------------------------------------------------------------------
+  // The verbose renderer panel. The metric card above says HOW MUCH the
+  // renderer did; this says WHAT it did — every turn the model touched,
+  // with the command it saw and the exact text it produced, so an operator
+  // can watch it work instead of reading a counter.
+  // ------------------------------------------------------------------
+  function renderRendererLog() {
+    const r = state.renderer || {};
+    const model = String(r.model || "").split("/").pop() || "no model";
+    const hasModel = !!r.model;
+    const on = !!r.generative;
+
+    const st = $("rlState");
+    st.textContent = !hasModel ? "OFFLINE"
+      : (on ? "LIVE · GENERATIVE ON" : "LIVE · GENERATIVE OFF");
+    st.className = "badge" + (hasModel ? "" : " err");
+    $("rlModel").textContent = model;
+
+    // Every turn the model actually touched, newest first.
+    const { turns: llmTurns, composed, phrased } = llmStats();
+    const used = num(r.calls_used);
+    const cap = r.cap != null ? num(r.cap) : null;
+    const pct = cap ? Math.min(100, Math.round(used / cap * 100)) : 0;
+
+    $("rlBudget").textContent = cap != null ? `${used}/${cap} latest session` : `${used} calls`;
+    $("rlBudgetFill").style.width = pct + "%";
+    $("rlBudgetFill").style.background =
+      pct >= 100 ? "var(--red)" : pct >= 80 ? "var(--amber)" : "var(--accent)";
+    $("rlBudgetText").textContent = cap != null
+      ? `${used} of ${cap} used · ${Math.max(0, cap - used)} left · the budget resets per session`
+      : `${used} calls used · no cap reported`;
+
+    const coverage = state.commands ? Math.round(llmTurns.length / state.commands * 100) + "%" : "—";
+    $("rlStats").innerHTML = [
+      ["TURNS TOUCHED", llmTurns.length],
+      ["COMPOSED", composed],
+      ["PHRASED", phrased],
+      ["COMMANDS SEEN", state.commands],
+      ["COVERAGE", coverage],
+      ["LATEST SESSION", cap != null ? `${used}/${cap}` : String(used)],
+      ["MODEL", model],
+    ].map(([k, v]) =>
+      `<div class="render-stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
+
+    const log = $("rlLog");
+    if (!llmTurns.length) {
+      log.innerHTML = `<div class="empty">The renderer has not fired in this log window.` +
+        `<br><span style="font-size:10px">${state.commands
+          ? `${state.commands} command(s) observed; the canned surface answered every one, so there was nothing to render.`
+          : "No commands observed yet."}</span></div>`;
+      return;
+    }
+    log.innerHTML = llmTurns.map((e) => {
+      const d = e.data || {};
+      const isComposed = !!d.llm_generated;
+      const tags = [
+        `<span class="render-mode ${isComposed ? "composed" : "phrased"}">${isComposed ? "COMPOSED" : "PHRASED"}</span>`,
+        d.mode ? `<span class="tag">${esc(d.mode)}</span>` : "",
+        d.turn != null ? `<span class="tag">turn ${esc(d.turn)}</span>` : "",
+        d.latency_ms != null ? `<span class="tag">${num(d.latency_ms).toFixed(0)} ms</span>` : "",
+        `<span class="tag">${esc(model)}</span>`,
+        d.action ? `<span class="tag action">${esc(d.action)}</span>` : "",
+        d.verdict ? `<span class="tag ${esc(d.verdict)}">${esc(String(d.verdict).toUpperCase())} ${num(d.confidence).toFixed(2)}</span>` : "",
+        d.session_id ? `<span class="tag">${esc(String(d.session_id).replace(/^live-/, "#"))}</span>` : "",
+      ].filter(Boolean).join("");
+      const resp = d.response == null ? "" : String(d.response);
+      return `<div class="render-row">
+        <div class="event-time">${timeOf(e.timestamp)}</div>
+        <div class="event-main">
+          <div class="event-command">$ ${esc(d.command)}</div>
+          ${resp ? `<pre class="event-response">${esc(resp.slice(0, 1200))}</pre>`
+                 : `<div class="event-command" style="color:var(--faint)">(no text emitted)</div>`}
+          <div class="event-meta">${tags}</div>
+        </div>
+        <div class="event-status">${isComposed ? "COMPOSED" : "PHRASED"}</div>
+      </div>`;
+    }).join("");
   }
 
   function renderPosture() {
@@ -562,6 +678,7 @@
   function renderAll() {
     safe("headline", renderHeadline);
     safe("renderer", renderRenderer);
+    safe("rendererLog", renderRendererLog);
     safe("posture", renderPosture);
     safe("mix", renderMix);
     safe("sessions", renderSessions);
