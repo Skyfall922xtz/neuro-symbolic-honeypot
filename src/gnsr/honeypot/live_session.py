@@ -318,6 +318,11 @@ honeypot:*:19588:0:99999:7:::"""
 _BOOT_EPOCH = 1_787_591_474.0        # 2026-08-24T17:11:14Z
 _UPTIME_AT_OPEN = 4_137_653.42       # seconds already up when the session opens
 _CLOCK_FORMAT = "%a %b %d %H:%M:%S UTC %Y"
+# The clock is a property of the MACHINE, not of a connection. Anchoring it to session
+# start made every reconnect jump the displayed time BACKWARDS to the same base second —
+# the temporal tell a held-session attacker found (Round 2, F2). Anchored here, it keeps
+# moving forward across sessions, which is what a real host does.
+_PROCESS_START = time.time()
 # The idle counter in /proc/uptime is the uptime multiplied by this, as on the real host.
 _IDLE_RATIO = 3.6832
 
@@ -1341,11 +1346,10 @@ class VirtualHost:
     # the old surface answered `bash: whoami;: command not found` because `;` was never a
     # metacharacter to it. Tracked so `whoami` alone still works.
     exit_requested: bool = False
-    # The host's clock is anchored when the surface is created and then ADVANCES with real
-    # time. A frozen clock is the tell a live attacker proved with `sleep 3; date`: the reply
-    # came back byte-identical (capstone F2, critical). Living on VirtualHost means every
-    # surface that reports a time reads the SAME clock.
-    opened_at: float = field(default_factory=time.time)
+    # The host's clock lives at module scope (`_PROCESS_START`), not per surface: a frozen
+    # clock was one tell (capstone F2), and a per-session anchor that reset on reconnect was
+    # the next one (Round 2, F2). Living outside VirtualHost means every surface, in every
+    # session, reads the SAME advancing clock.
     # `history -c` clears what the ATTACKER can see, never what the honeypot recorded. The
     # two must not be the same list: an attacker who runs `history -c` is doing
     # anti-forensics, and that is exactly the moment the defender most needs the record.
@@ -1433,8 +1437,14 @@ class VirtualHost:
     # Every time the surface reports — `date`, `uptime`, /proc/uptime, /proc/stat's btime —
     # derives from these, so they cannot disagree, and all of them MOVE as the session runs.
     def uptime_seconds(self) -> float:
-        """Seconds the host has been up, growing with real elapsed time."""
-        return _UPTIME_AT_OPEN + (time.time() - self.opened_at)
+        """Seconds the host has been up, growing with real elapsed time.
+
+        Anchored to PROCESS start, not session start: two clients connecting minutes apart
+        must see times minutes apart. A per-session anchor reset the clock on every
+        reconnect, so `date` went 14:32:09 -> 14:32:10 -> 14:32:09 — a clock that is not
+        monotonic, which is impossible (Round 2, F2).
+        """
+        return _UPTIME_AT_OPEN + (time.time() - _PROCESS_START)
 
     def now_epoch(self) -> float:
         """The host's current wall-clock time as an epoch."""
@@ -1942,41 +1952,25 @@ class VirtualHost:
         if executable == "whoami":
             return self.user
         if executable == "id":
-            # `id <user>` must resolve the NAMED account. The old version ignored the operand
-            # and answered uid=0(root) for every name, so `id deploy` claimed root while
-            # `grep deploy /etc/passwd` showed uid 1000 and `su deploy` said the user did not
-            # exist — three tools, three answers, one account (capstone F7, high).
+            # `id <user>` resolves the NAMED account, and `id` with NO operand reports the
+            # CURRENT one. The old version ignored both: every name answered uid=0(root),
+            # and `id` after `su - deploy` still said root while `whoami` said deploy — one
+            # session, two identities (capstone F7 high, then F3 critical).
             operand = next((a for a in args if not a.startswith("-")), None)
-            if operand is not None and operand != self.user:
-                account = _ACCOUNT_IDS.get(operand)
-                if account is None:
-                    return f"id: '{operand}': no such user"
-                uid, gid = account
-                if "-u" in args:
-                    return str(uid)
-                if "-g" in args:
-                    return str(gid)
-                if "-G" in args:
-                    return str(gid)
-                if "-un" in args or "-Gn" in args:
-                    return operand
-                if "-gn" in args:
-                    return operand
-                return (f"uid={uid}({operand}) gid={gid}({operand}) "
-                        f"groups={gid}({operand})")
-            if "-u" in args:
-                return "0"
-            if "-g" in args:
-                return "0"
-            if "-un" in args or ("-u" in args and "-n" in args):
-                return "root"
-            if "-gn" in args or ("-g" in args and "-n" in args):
-                return "root"
-            if "-G" in args:
-                return "0"
-            if "-Gn" in args:
-                return "root"
-            return "uid=0(root) gid=0(root) groups=0(root)"
+            target = operand or self.user
+            account = _ACCOUNT_IDS.get(target)
+            if account is None:
+                return f"id: '{target}': no such user"
+            uid, gid = account
+            flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+            named = "n" in flags
+            if "u" in flags:
+                return target if named else str(uid)
+            if "g" in flags:
+                return target if named else str(gid)
+            if "G" in flags:
+                return target if named else str(gid)
+            return f"uid={uid}({target}) gid={gid}({target}) groups={gid}({target})"
         if executable == "groups":
             target = operands[0] if operands else "root"
             if target not in {"root", "deploy", "honeypot"}:
@@ -3088,9 +3082,22 @@ class VirtualHost:
         """Utilities that read, hash, filter or stream. Never real I/O."""
         operands = [a for a in args if not a.startswith("-")]
         if executable in {"md5sum", "sha1sum", "sha256sum"}:
+            # The digest is of the file's CONTENT, not of its name. Passing the operand
+            # straight to _digest hashed the path string, so `/tmp/q` returned the same
+            # hash forever no matter what was written to it — a rewritten file kept its old
+            # md5 while `cat` showed the new text, which no filesystem can do (capstone F1,
+            # critical; the same frozen hash also let `stat` answer for a deleted file, F4).
             if not operands:
                 return f"{_digest(executable, stdin)}  -" if stdin else ""
-            return "\n".join(f"{_digest(executable, o)}  {o}" for o in operands)
+            files = self._virtual_files()
+            lines: list[str] = []
+            for operand in operands:
+                path = self._resolve(operand)
+                if path in files:
+                    lines.append(f"{_digest(executable, files[path])}  {operand}")
+                else:
+                    lines.append(f"{executable}: {operand}: No such file or directory")
+            return "\n".join(lines)
         if executable == "base64":
             # Of the FILE, not a canned string. Returning identical bytes for every input
             # was a one-command tell — `base64 /etc/hostname; base64 /etc/passwd` differed

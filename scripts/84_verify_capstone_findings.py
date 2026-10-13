@@ -60,12 +60,19 @@ def main() -> int:
     add(bool(btime), "F2 /proc/stat carries a btime")
     if btime:
         boot = int(btime.group(1))
-        now = int(time.time() - host.opened_at + host.uptime_seconds() - host.uptime_seconds()
-                  + boot)  # boot + uptime == now, by construction
         up = host.uptime_seconds()
         add(abs((boot + up) - host.now_epoch()) < 1.0,
             "F2 btime + uptime == the wall clock", f"boot={boot} up={up:.1f}")
         add(boot != 1725000000, "F2 btime agrees with `date` (the old 1725000000 did not)")
+
+    # Round 2, F2: the clock is a property of the MACHINE, so it must keep moving forward
+    # across sessions. Anchored per session, a reconnect reset it and `date` went backwards.
+    session_stamps = []
+    for _ in range(3):
+        session_stamps.append(VirtualHost().run("date"))
+        time.sleep(1.1)
+    add(session_stamps == sorted(session_stamps) and len(set(session_stamps)) == 3,
+        "R2-F2 the clock is monotonic across reconnects", str(session_stamps))
 
     # ---- F4 (critical): `date --version` printed the date ------------------
     dv = host.run("date --version")
@@ -151,6 +158,40 @@ def main() -> int:
     offenders = [l for l in etc.splitlines() if "deploy" in l or "honeypot" in l]
     add(not offenders, "F14 no /etc entry is owned by an unprivileged account", str(offenders[:2]))
     add("root" in etc, "F14 /etc entries are root-owned")
+
+    # ---- ROUND 2 findings (a held-session engagement) ----------------------
+    # R2-F1 (critical): `md5sum` hashed the operand PATH, so a file returned the same
+    # digest forever no matter what was written to it. `cat` showed new content while
+    # `md5sum` showed the old hash — a filesystem cannot do that. The digest must be of
+    # the CONTENT, and it must match what a real md5sum would print.
+    import hashlib as _hashlib
+    r2 = VirtualHost()
+    r2.run("echo one > /tmp/r2f1")
+    d_one = r2.run("md5sum /tmp/r2f1").split()[0]
+    r2.run("echo hello > /tmp/r2f1")
+    d_hello = r2.run("md5sum /tmp/r2f1").split()[0]
+    add(d_one == _hashlib.md5(b"one\n").hexdigest(),
+        "R2-F1 `md5sum` hashes CONTENT (one)", d_one)
+    add(d_hello == _hashlib.md5(b"hello\n").hexdigest(),
+        "R2-F1 `md5sum` tracks a rewrite (hello)", d_hello)
+    add(d_one != d_hello, "R2-F1 a rewritten file gets a NEW digest")
+    # R2-F4 (high): a file that cannot be read must not still answer `stat`/`md5sum`.
+    r2.run("rm -f /tmp/r2f1")
+    add("No such file" in r2.run("md5sum /tmp/r2f1"),
+        "R2-F4 `md5sum` on a missing file is an error, not a stale hash")
+    add("No such file" in r2.run("cat /tmp/r2f1"),
+        "R2-F4 `cat` and `md5sum` agree the file is gone")
+    # R2-F3 (critical): after `su - deploy` the prompt changed but `whoami`/`id` stayed
+    # root. Every identity tool must follow the current user.
+    r2.run("su - deploy")
+    add(r2.run("whoami").strip() == "deploy", "R2-F3 `whoami` follows `su - deploy`")
+    add("uid=1000" in r2.run("id"), "R2-F3 `id` follows `su - deploy`", r2.run("id"))
+    add(r2.run("id -u").strip() == "1000", "R2-F3 `id -u` follows `su - deploy`")
+    add(r2.run("id -un").strip() == "deploy", "R2-F3 `id -un` follows `su - deploy`")
+    # ...and the named-account path (Round 1 F7) must still work.
+    fresh = VirtualHost()
+    add("uid=1000" in fresh.run("id deploy"), "R2-F3 `id <name>` still resolves (F7 kept)")
+    add("no such user" in fresh.run("id nobody"), "R2-F3 an unknown account is still refused")
 
     # ---- record what was NOT reproduced ------------------------------------
     # F8: Ubuntu 22.04 genuinely ships `bookworm/sid` in /etc/debian_version.
