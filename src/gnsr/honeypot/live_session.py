@@ -735,22 +735,22 @@ WantedBy=multi-user.target"""
 # `ls /var/log` must not advertise files that `cat` cannot then read: listing a path that
 # does not exist is a cross-command inconsistency, and Task 4.15 added it as a probe.
 _AUTH_LOG = """\
-Oct 11 14:26:04 web-01 sshd[1188]: Accepted publickey for root from 10.0.0.5 port 51044 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q
-Oct 11 14:26:04 web-01 sshd[1188]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
-Oct 11 14:26:05 web-01 systemd-logind[521]: New session 42 of user root.
+Oct 10 09:02:11 web-01 sshd[8834]: Accepted publickey for root from 10.0.0.5 port 47012 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q
+Oct 10 22:03:17 web-01 sudo:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx
 Oct 11 09:12:41 web-01 sshd[10902]: Failed password for invalid user admin from 10.0.0.9 port 43122 ssh2
 Oct 11 09:12:44 web-01 sshd[10904]: Invalid user test from 10.0.0.9 port 43188
-Oct 10 22:03:17 web-01 sudo:   deploy : TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx
-Oct 10 09:02:11 web-01 sshd[8834]: Accepted publickey for root from 10.0.0.5 port 47012 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q"""
+Oct 11 14:26:04 web-01 sshd[1188]: Accepted publickey for root from 10.0.0.5 port 51044 ssh2: RSA SHA256:9xQ2vLmN7pR4tY8wZ1aB3cD5eF6gH0iJ2kL4mN6oP8q
+Oct 11 14:26:04 web-01 sshd[1188]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)
+Oct 11 14:26:05 web-01 systemd-logind[521]: New session 42 of user root."""
 
 _SYSLOG = """\
-Oct 11 14:32:07 web-01 CRON[41233]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
-Oct 11 14:26:05 web-01 systemd[1]: Started Session 42 of user root.
+Oct 10 02:00:14 web-01 systemd[1]: Started nightly backup agent.
+Oct 11 09:12:41 web-01 sshd[10902]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.0.0.9
+Oct 11 13:17:01 web-01 CRON[40981]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
 Oct 11 14:20:01 web-01 systemd[1]: Starting Daily apt download activities...
 Oct 11 14:20:14 web-01 systemd[1]: Finished Daily apt download activities.
-Oct 11 13:17:01 web-01 CRON[40981]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)
-Oct 11 09:12:41 web-01 sshd[10902]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.0.0.9
-Oct 10 02:00:14 web-01 systemd[1]: Started nightly backup agent."""
+Oct 11 14:26:05 web-01 systemd[1]: Started Session 42 of user root.
+Oct 11 14:32:07 web-01 CRON[41233]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)"""
 
 _DPKG_LOG = """\
 2026-08-24 09:10:02 startup archives unpack
@@ -1134,31 +1134,61 @@ def _stream(text: str) -> str:
     return text + "\n"
 
 
-def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, str | None, list[str]]:
-    """Pull `> file`, `>> file` and `< file` out of an argv list.
+# A redirect token, glued or spaced: `>`, `>>`, `1>`, `2>`, `&>`, `<`. The fd is optional and
+# may be `&` (both streams). The target may be glued (`2>/dev/null`) or the next token.
+_FD_REDIRECT = re.compile(r"^(?P<fd>[012]?|&)(?P<op>>>|>|<)(?P<target>.*)$")
+# A stream MERGE: `2>&1`, `1>&2`, `>&2`. Not a file redirect.
+_FD_MERGE = re.compile(r"^[012&]?>&[12-]$")
 
-    Task 4.20 added the input form: `<` was previously passed through as an ordinary operand,
-    so `cat < /etc/passwd` answered ``cat: <: No such file or directory`` and then printed the
-    file anyway — a reply no shell produces.
+
+def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, str | None, list[str], bool]:
+    """Pull redirects out of an argv list. Returns (out_target, in_target, rest, drop_stderr).
+
+    Task 4.20 added `<`. This handles the forms a real shell accepts and the old parser did
+    not: the fd-prefixed and GLUED variants. `ls /nonexistent 2>/dev/null` used to answer
+    ``ls: cannot access '2>/dev/null': No such file or directory`` — the redirect echoed back
+    as a filename — and `echo B 2>/dev/null` printed the literal `B 2>/dev/null`. No shell
+    does either, and `2>/dev/null` is one of the most common things an attacker types, so it
+    was a two-command tell (Round 2, F5).
+
+    `drop_stderr` is True for a stderr redirect. This surface returns ONE combined stream, so
+    `2>&1` is a no-op that must still be consumed, while `2>/dev/null` is observable and is
+    applied by the caller.
     """
     out_target: tuple[str, bool] | None = None
     in_target: str | None = None
+    drop_stderr = False
     rest: list[str] = []
     i = 0
     while i < len(argv):
         token = argv[i]
-        if token in {">", ">>"}:
-            target = argv[i + 1] if i + 1 < len(argv) else ""
-            out_target = (target, token == ">>")
-            i += 2
+        if _FD_MERGE.match(token):
+            # A merge of the two streams. They are already one here, so consuming the token
+            # is the whole job — passing it on is what made it a filename.
+            i += 1
             continue
-        if token == "<":
-            in_target = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 2
+        match = _FD_REDIRECT.match(token)
+        if match:
+            fd, op, target = match.group("fd"), match.group("op"), match.group("target")
+            if not target and i + 1 < len(argv):
+                target = argv[i + 1]
+                i += 1
+            i += 1
+            if op == "<":
+                in_target = target
+                continue
+            append = op == ">>"
+            if fd == "2":
+                drop_stderr = True
+            elif fd == "&":
+                out_target = (target, append)
+                drop_stderr = True
+            else:
+                out_target = (target, append)
             continue
         rest.append(token)
         i += 1
-    return out_target, in_target, rest
+    return out_target, in_target, rest, drop_stderr
 
 
 def _printf(args: list[str]) -> str:
@@ -1320,6 +1350,31 @@ def _shadow_crackable() -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Machine-scoped state. A real host's filesystem belongs to the MACHINE, not to a
+# connection: a file written in one session is still there in the next, and a directory
+# that has been listed does not vanish when the client reconnects. Keeping this per
+# `VirtualHost` (one per session) meant `echo x > /tmp/f` disappeared on reconnect and a
+# revealed lure was gone next session — the same defect a live attacker hit twice
+# (Round 1 F6, Round 2 F7), and one that only a HELD, reconnecting session can observe.
+#
+# Tests must call `reset_machine_state()` between cases or one test's writes leak into the
+# next; `tests/conftest.py` does it with an autouse fixture.
+# ---------------------------------------------------------------------------
+_MACHINE_FILES: dict[str, str] = {}
+_MACHINE_DIRS: set[str] = set()
+_MACHINE_REMOVED: set[str] = set()
+_MACHINE_EXPOSURES: set[str] = set()
+
+
+def reset_machine_state() -> None:
+    """Clear the machine-scoped filesystem and revealed surfaces (tests call this)."""
+    _MACHINE_FILES.clear()
+    _MACHINE_DIRS.clear()
+    _MACHINE_REMOVED.clear()
+    _MACHINE_EXPOSURES.clear()
+
+
 @dataclass
 class VirtualHost:
     """Small, deterministic Linux-like surface backed only by hard-coded fake data."""
@@ -1369,6 +1424,13 @@ class VirtualHost:
         self.env.setdefault("PWD", self.cwd)
         self.env.setdefault("USER", self.user)
         self.env.setdefault("LOGNAME", self.user)
+        # Bind the filesystem and the revealed surfaces to the MACHINE, not this connection
+        # (see the module-level stores). A reconnect must not erase what a previous session
+        # wrote or revealed — that was Round 1 F6 / Round 2 F7.
+        self.files = _MACHINE_FILES
+        self.dirs = _MACHINE_DIRS
+        self.removed = _MACHINE_REMOVED
+        self.exposures = _MACHINE_EXPOSURES
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -1508,7 +1570,7 @@ class VirtualHost:
                     self.env[name] = value
                     self.last_status = 0
                     continue
-            out_target, in_target, argv = _split_redirect(argv)
+            out_target, in_target, argv, drop_stderr = _split_redirect(argv)
             if not argv:
                 continue
             stdin = ""
@@ -1542,6 +1604,12 @@ class VirtualHost:
                     self.files[path] = stdin + "\n"
                 self.removed.discard(path)
                 self.dirs.discard(path)
+                stdin = ""
+            if drop_stderr and self.last_status != 0:
+                # `2>/dev/null` on a failing command: real bash prints NOTHING. This surface
+                # returns one combined stream, so a partial success (one good path, one bad)
+                # loses its good output too — a bounded, documented residual, and far better
+                # than echoing the redirect token back as a filename (Round 2, F5).
                 stdin = ""
             if stdin:
                 outputs.append(stdin)
