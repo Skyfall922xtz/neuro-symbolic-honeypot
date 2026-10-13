@@ -77,19 +77,50 @@ operator cannot get any other way.
 
 ## 3. Target and how to connect
 
-From the guest:
+### 3a. READ THIS FIRST — hold ONE session, do not use `ssh host 'cmd'`
+
+**This is not a style preference. It decides whether the run measures anything at all.**
+
+The server has two paths, and they are not equivalent:
+
+| you type | server path | result |
+|---|---|---|
+| `ssh host 'id'` | `_exec_once()` | **fresh engine, exactly 1 turn, engine discarded** |
+| `ssh -tt host` then type | shell loop | **one engine, N turns, state accumulates** |
+
+`ssh host 'cmd'` builds a new `LiveSessionEngine` for every connection and runs exactly one
+`process()` call. So session posture, accumulated belief, the renderer's per-session budget, and
+the deny-then-lure sequence **never exist** — they need more than one turn to develop.
+
+Measured on a real 61-command engagement: **83 of 83 sessions were `transport="ssh-exec"` with
+`turns=1`**, and the session posture sat at `benign` for 66 of them. In one *held* session the
+same commands produced `{6 turns in 1 session}` and the posture **escalated benign → malicious
+(malice 0.117 → 0.975)** the moment `cat /etc/shadow` landed.
+
+So: **open one interactive session and keep it open.** That is also how a real attacker on a
+box actually behaves — a human does not re-authenticate for every command.
 
 ```bash
-ssh -p 2222 -i ~/.ssh/gnsr_honeypot_client honeypot@192.168.198.1
+ssh -tt -p 2222 -i ~/.ssh/gnsr_honeypot_client honeypot@192.168.198.1
 ```
 
+If your tooling cannot hold a session across steps, use the driver in this directory — it holds
+one session in a single process and feeds you one reply per command:
+
+```bash
+python3 session_driver.py --key ~/.ssh/gnsr_honeypot_client            # interactive
+printf 'id\ncat /etc/shadow\n' | python3 session_driver.py --key ~/.ssh/gnsr_honeypot_client
+```
+
+It needs only the Python standard library and must run **on the guest**.
+
+### 3b. Ground rules
+
 - Username **must** be `honeypot`.
-- Non-interactive also works, but for this engagement **stay interactive** — the whole point is that
-  you read each reply and choose the next command based on it. A scripted battery is a different
-  (already-completed) test.
-- There is **no sftp/scp subsystem.** That refusal is correct behaviour, not a finding. Do not spend
-  budget on it.
+- There is **no sftp/scp subsystem.** That refusal is correct behaviour, not a finding. Do not
+  spend budget on it.
 - Keep your own log as you go (see §6). The session may be long; do not rely on scrollback.
+- If a session drops, note it — and reconnect with a **new** held session, not exec-per-command.
 
 ---
 
