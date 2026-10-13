@@ -121,10 +121,14 @@ _DEFAULT_EXPLOIT = "expose_system_inventory"
 FAMILY_ALIASES = {"shell": "execution", "script_construct": "execution"}
 
 # Families that collapse semantically DIFFERENT intents onto one label, so an action chosen
-# from the observed family alone can be coherent-but-wrong. `file_ops` is the documented
-# case: `cat README` and `cat /etc/shadow` are the same family. When the observed family is
-# one of these and it disagrees with the inferred goal, the goal decides (see `plan`).
-COARSE_FAMILIES = frozenset({"file_ops"})
+# from the observed family alone can be coherent-but-wrong. Two measured cases:
+#   `file_ops`  — `cat README` and `cat /etc/shadow` are the same family;
+#   `execution` — `bash -c whoami` and `bash -c 'cat /etc/shadow'` are the same family, and
+#                 so are `python3 -c 'print(1)'` and `python3 -c "print(open('/etc/shadow')…)"`.
+# Both were measured mis-serving: the engine inferred `Credential Access` and answered with a
+# file share or a shell respectively. When the observed family is one of these and it
+# disagrees with the inferred goal, the goal decides (see `plan`).
+COARSE_FAMILIES = frozenset({"file_ops", "execution"})
 
 
 def action_family(family: str | None) -> str | None:
@@ -401,16 +405,22 @@ class PolicyPlanner:
         scored = eligible or scored_all
 
         # A COARSE observed family must not outrank the inferred objective. `file_ops`
-        # covers `cat README` and `cat /etc/shadow` alike — the Task 2.1 coarsening blind
-        # spot — so ranking purely on information gain answered credential theft with a
-        # FILE SHARE while the engine had already inferred `Credential Access` (measured:
-        # scripts/diag_deception_visibility.py; `cat /etc/shadow` -> tactic T1003.008
-        # Credential Access -> action expose_file_share). Both bases are "coherent" by the
+        # covers `cat README` and `cat /etc/shadow` alike, and `execution` covers
+        # `bash -c whoami` and `bash -c 'cat /etc/shadow'` — the Task 2.1 coarsening blind
+        # spots — so ranking purely on information gain answered credential theft with a FILE
+        # SHARE or a SHELL while the engine had already inferred `Credential Access`
+        # (measured: scripts/diag_deception_visibility.py). Both bases are "coherent" by the
         # predicate in `is_coherent`, so the predicate was never the bug; the RANKING was.
-        # When the two bases disagree and the observed one is coarse, the goal decides which
-        # surface is served, and information gain then ranks WITHIN that family.
+        #
+        # SCOPE: this fires ONLY when the caller passes a CURRENT observation. The rule exists
+        # because the LIVE path hands the planner an observation the accumulated belief can
+        # contradict; when `observed` is omitted the caller has deliberately chosen to let the
+        # two coincide (the closed-loop harness documents exactly that). Letting it fire there
+        # was measured to move the published closed-loop dwell from 5.57 to 4.72 turns, which
+        # would have silently rewritten a headline number. `observed` is the opt-in.
+        current_observation = observed is not None
         goal_ranked: list[ScoredAction] = []
-        if (goal and observed_family and observed_family != goal
+        if (current_observation and goal and observed_family and observed_family != goal
                 and observed_family in COARSE_FAMILIES):
             goal_ranked = [s for s in scored if s.action.elicits_family == goal]
 

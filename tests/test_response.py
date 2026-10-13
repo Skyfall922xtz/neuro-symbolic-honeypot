@@ -393,3 +393,45 @@ def test_a_coarse_observed_family_defers_to_the_inferred_goal() -> None:
     converged = verdict("T1083", "file_ops", state="certain")
     policy = planner.plan(converged, observed=verdict("T1003", "file_ops"))
     assert policy.action.elicits_family == "credential_access", policy.action.key
+
+
+def test_the_coarse_family_rule_only_fires_on_a_CURRENT_observation() -> None:
+    """The rule is scoped to a caller-supplied observation, and that scoping is load-bearing.
+
+    The closed-loop harness calls `plan(verdict)` with no `observed`, deliberately letting the
+    objective and the constraint coincide (its docstring says so). Letting the coarse-family
+    rule fire there moved the published closed-loop dwell from 5.57 to 4.72 turns — a headline
+    number rewritten by a rule meant for the live path. `observed` is the opt-in, so this test
+    fails loudly if anyone drops that condition.
+    """
+    profiles = FamilyProfiles(
+        table={
+            "T1003": {"credential_access": 0.9, "file_ops": 0.1},
+            "T1083": {"discovery": 0.9, "file_ops": 0.1},
+        },
+        families=("credential_access", "file_ops", "discovery"),
+    )
+    kg = _FakeKG({"T1003": ["credential-access"], "T1083": ["discovery"]})
+    planner = PolicyPlanner(profiles, kg=kg)
+
+    # `observed` omitted: the closed-loop contract. The rule must stay OUT of the way.
+    accumulated = GranularVerdict(
+        command="cat /etc/shadow",
+        vector={"binary_family": "file_ops"},
+        memberships={"T1083": Fraction(9, 10)},
+        verdict="ambiguous",
+        tactics={"discovery": Fraction(9, 10)},
+    )
+    without = planner.plan(accumulated)
+    with_observed = planner.plan(
+        accumulated,
+        observed=GranularVerdict(
+            command="cat /etc/shadow",
+            vector={"binary_family": "file_ops"},
+            memberships={"T1003": Fraction(9, 10)},
+            verdict="ambiguous",
+            tactics={"credential-access": Fraction(9, 10)},
+        ),
+    )
+    assert without.action.elicits_family != "credential_access", without.action.key
+    assert with_observed.action.elicits_family == "credential_access", with_observed.action.key
