@@ -326,3 +326,70 @@ def test_slm_prompt_lists_every_action_and_candidate(discriminating) -> None:
     assert "T1" in prompt and "T2" in prompt
     for a in ACTIONS:
         assert a.key in prompt
+
+
+class _FakeKG:
+    """Minimal KG view: technique -> tactic shortnames, enough for the goal-family rule.
+
+    Any other KG lookup returns an empty list, so the planner's optional intelligence
+    fields do not need stubbing here.
+    """
+
+    def __init__(self, tactics: dict[str, list[str]]) -> None:
+        self._tactics = tactics
+
+    def tactics(self, technique: str) -> list[str]:
+        return self._tactics.get(technique, [])
+
+    def tactic_label(self, shortname: str) -> str:
+        # Used as a dict KEY in the intelligence product, so it must stay hashable.
+        return shortname
+
+    def __getattr__(self, name: str):
+        def _empty(*_args: object, **_kwargs: object) -> list[str]:
+            return []
+        return _empty
+
+
+def test_a_coarse_observed_family_defers_to_the_inferred_goal() -> None:
+    """`cat /etc/shadow` and `cat README` are both `file_ops` — the Task 2.1 blind spot.
+
+    Ranking coherent actions purely on information gain answered credential theft with a
+    FILE SHARE while the engine had already inferred `Credential Access` (measured live:
+    `cat /etc/shadow` -> T1003.008 Credential Access -> `expose_file_share`). Both bases are
+    "coherent" by the `is_coherent` predicate, so the predicate was never the bug; the
+    RANKING was. When the observed family is coarse and disagrees with the goal, the goal
+    decides which surface is served.
+    """
+    profiles = FamilyProfiles(
+        table={
+            "T1003": {"credential_access": 0.9, "file_ops": 0.1},
+            "T1083": {"discovery": 0.9, "file_ops": 0.1},
+        },
+        families=("credential_access", "file_ops", "discovery"),
+    )
+    kg = _FakeKG({"T1003": ["credential-access"], "T1083": ["discovery"]})
+    planner = PolicyPlanner(profiles, kg=kg)
+
+    def verdict(top: str, family: str, state: str = "ambiguous") -> GranularVerdict:
+        return GranularVerdict(
+            command="cat /etc/shadow",
+            vector={"binary_family": family},
+            memberships={top: Fraction(9, 10)},
+            verdict=state,
+            tactics={"credential-access": Fraction(9, 10)}
+            if top == "T1003" else {"discovery": Fraction(9, 10)},
+        )
+
+    # EXPLORE mode (ambiguous): the goal beats the coarse observed family.
+    policy = planner.plan(verdict("T1003", "file_ops"), observed=verdict("T1003", "file_ops"))
+    assert policy.action.elicits_family == "credential_access", policy.action.key
+
+    # A DISCOVERY read is not dragged onto the credential surface — the rule is goal-driven.
+    policy = planner.plan(verdict("T1083", "file_ops"), observed=verdict("T1083", "file_ops"))
+    assert policy.action.elicits_family != "credential_access", policy.action.key
+
+    # EXPLOIT mode (converged): the CURRENT observation's goal decides, not the stale top.
+    converged = verdict("T1083", "file_ops", state="certain")
+    policy = planner.plan(converged, observed=verdict("T1003", "file_ops"))
+    assert policy.action.elicits_family == "credential_access", policy.action.key
