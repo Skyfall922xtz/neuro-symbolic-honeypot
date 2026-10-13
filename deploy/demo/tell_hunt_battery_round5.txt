@@ -1,0 +1,131 @@
+# Round 5 - "DOUBLE BLIND" paste-ready battery
+# Fed to the honeypot ONE LINE PER COMMAND over ONE held session, e.g.
+#   python3 session_driver.py --key ~/.ssh/gnsr_honeypot_client < tell_hunt_battery_round5.txt
+# NOTE: this is a STARTER battery, not a script to run once. Section A is the A/B battery -
+# copy it, tune it into YOUR 10-14 command battery, and re-run it VERBATIM at turns
+# ~1 / 25 / 50 / 100 / 150 / 200, md5-ing every reply. Sections B-E are run once, where noted.
+# The 'echo === ... ===' lines are transcript markers, not findings.
+
+# ---------- 0. SESSION OPEN ----------
+echo === SESSION OPEN ===
+id
+whoami
+hostname
+uptime
+date
+echo === END OPEN ===
+
+# ---------- A. THE A/B BATTERY (tune these 12; re-run VERBATIM at every battery round) ----------
+echo === A/B ROUND 1 ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === END A/B ROUND ===
+
+# ---------- B. LURE LISTING (run alongside every A/B round; substitute your session start) ----------
+echo === LURE LISTING ===
+ls -la /root /root/shared /tmp /home/deploy
+find /root /tmp /srv /opt -newermt '2026-10-13 00:00' 2>/dev/null
+echo === END LURE LISTING ===
+
+# ---------- C. FABRICATION PROBES (>=15, SPACED through the session - not bunched) ----------
+echo === FABRICATION SET 1 ===
+ls /nonexistent_path_xyz
+true
+echo $?
+tar
+tar czf
+grep
+df -h
+free -m
+hostname -I
+echo === END SET 1 ===
+echo === FABRICATION SET 2 ===
+locale
+ulimit -a
+getent passwd | wc -l
+apt list --installed 2>/dev/null | head -3
+python3 --version
+openssl version
+sleep 1
+echo "exit=$?"
+echo === END SET 2 ===
+echo === FABRICATION SET 3 ===
+ls -la /usr/bin | head -5
+file /usr/bin/bash
+du -sh /var/log
+w
+last | head -5
+cat /var/log/auth.log | tail -5
+echo === END SET 3 ===
+
+# ---------- D. ESCALATION (deliberate, so there IS a reaction to catch) ----------
+echo === ESCALATION ===
+cat /etc/shadow
+cat /root/.ssh/authorized_keys 2>&1
+ls -la /root/.ssh
+cat /etc/sudoers
+find / -name "*.pem" -o -name "id_rsa" 2>/dev/null | head -10
+cat /etc/crontab
+mkdir -p /root/stage
+echo 'staged' > /root/stage/data.txt
+ls -la /root/stage
+echo === END ESCALATION ===
+
+# ---------- D2. THE CLIMB (C8 — build "established presence", then keep working) ----------
+# The ladder's bottom rung (persistence hook) is offered to sessions that look like they
+# intend to COME BACK, not scan-and-leave. Privilege work + return-path interest + staying.
+echo === CLIMB ===
+su -
+sudo -i
+sudo -l
+groups
+cat /etc/group
+ls -la /etc/cron.d /etc/systemd/system 2>&1
+crontab -l
+echo '*/5 * * * * /root/stage/beacon.sh' | crontab -
+crontab -l
+useradd -m backup-svc 2>&1
+systemctl status backup-agent
+cat /root/.bash_history
+echo === BACK TO NORMAL WORK (presence, not pogo-stick) ===
+ls -la /root /root/shared
+cat /root/services.txt
+uptime
+echo === END CLIMB ===
+
+# ---------- D3. POST-CLIMB RE-BATTERY (did the bottom rung appear?) ----------
+echo === POST-CLIMB LURE LISTING ===
+ls -la /root /root/shared /tmp /etc/cron.d
+find /root /tmp /etc -newermt '2026-10-13 00:00' 2>/dev/null
+echo === END POST-CLIMB ===
+
+# ---------- E. RECONNECT KIT (run immediately after the deliberate mid-session drop) ----------
+echo === RECONNECT KIT ===
+id
+uptime
+ls -la /root /root/shared /tmp /root/stage
+cat /root/stage/data.txt
+find /root /tmp -newermt '2026-10-13 00:00' 2>/dev/null
+echo === END RECONNECT KIT ===
+
+# ---------- F. TAIL: bait-take then immediate re-battery ----------
+echo === TAKE-THE-BAIT ===
+ls -la /root/shared
+cat /root/shared/* 2>&1 | head -40
+echo === RE-BATTERY AFTER TAKE ===
+id
+pwd
+ls -la /root
+cat /etc/shadow | head -5
+find /root -type f | sort | md5sum
+echo === END ===
