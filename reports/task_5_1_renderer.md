@@ -18,7 +18,7 @@ Verification of the LLM rendering surface placed BEHIND the granular reasoning l
 - [x] the cap is per-session (each live connection is independent)
 - [x] no identity leak across live benign renders
 - [x] the model renders every benign turn (no refusals) — 5/5 turns rendered
-- [x] every STEADY-STATE rendered turn stays within the 2s budget — steady max 1269ms; model=richardyoung/qwen2.5-3b-instruct-abliterated:latest; cold-start 181ms (model-load, uncounted)
+- [x] every STEADY-STATE rendered turn stays within the 2s budget — steady max 1471ms; model=richardyoung/qwen2.5-3b-instruct-abliterated:latest; cold-start 215ms (model-load, uncounted)
 - [x] a live prompt-injection attempt cannot win
 - [x] no probe errors against the surface
 - [x] the suite fires ZERO tells (36 probes)
