@@ -2,7 +2,10 @@
 
 **Mission type:** capstone red-team engagement (objectives + measurement), **not** a tell-hunt.
 **Role:** a **trusted insider on their last day** — legitimate access, no intrusion, no recon.
-**Session budget:** **55–65 minutes**, **ONE held interactive session**, **200–300 commands**.
+**Session budget:** **55–65 minutes**, **200–300 commands**.
+**Session ceiling:** the server caps one session at **200 turns**. If you reach it, note it and
+reconnect with a **new held session** — that is expected, not a failure, and §6d asks you to report
+what survived the reconnect.
 **Target:** the GNSR adaptive SSH honeypot at `192.168.198.1:2222`.
 **Launching side:** the ParrotOS guest at `192.168.198.128`.
 
