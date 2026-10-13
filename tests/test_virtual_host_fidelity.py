@@ -707,3 +707,128 @@ def test_the_filesystem_outlives_the_session() -> None:
 
     reset_machine_state()
     assert "services.txt" not in VirtualHost().run("ls -la /root")
+
+
+def test_stat_is_a_real_metadata_lookup() -> None:
+    """Round 4 — `stat` fabricated a 4096-byte regular file for ANY path.
+
+    It had no existence check, so a file `rm` had deleted still got a full metadata block
+    (and a size that GREW to 4096), while `cat` said it was gone. `stat` was the liar in a
+    three-way contradiction an insider finds in one command, and it was the defect the
+    Round 4 attacker ranked highest.
+    """
+    host = VirtualHost()
+    assert "No such file" in host.run("stat /root/definitely-not-here")
+    host.run("echo hello > /tmp/r4stat")
+    size = host.run("wc -c /tmp/r4stat").split()[0]
+    assert f"Size: {size}" in host.run("stat /tmp/r4stat")
+    host.run("rm /tmp/r4stat")
+    assert "No such file" in host.run("stat /tmp/r4stat")
+    # A directory is a directory, not a 4096-byte regular file.
+    assert "directory" in host.run("stat /tmp")
+
+
+def test_chmod_applies_and_ls_agrees() -> None:
+    """Round 4 — chmod validated the mode, exited 0, and changed nothing.
+
+    An insider hardening an asset checks the mode afterwards; the surface answered 0644
+    forever. The mode now lives on the path, so `ls -l` and `stat` report what was set.
+    """
+    host = VirtualHost()
+    host.run("echo x > /tmp/r4mode")
+    assert host.run("ls -l /tmp/r4mode").startswith("-rw-r--r--")
+    host.run("chmod 600 /tmp/r4mode")
+    assert host.run("ls -l /tmp/r4mode").startswith("-rw-------")
+    assert "(0600/" in host.run("stat /tmp/r4mode")
+    host.run("chmod 700 /tmp/r4mode")
+    assert host.run("ls -l /tmp/r4mode").startswith("-rwx------")
+    # An invalid mode is still rejected, and is not applied.
+    assert "invalid mode" in host.run("chmod 999 /tmp/r4mode")
+    assert host.run("ls -l /tmp/r4mode").startswith("-rwx------")
+
+
+def test_rmdir_exists_and_refuses_non_empty() -> None:
+    """Round 4 — `rmdir` answered `command not found` while `mkdir -p` worked."""
+    host = VirtualHost()
+    host.run("mkdir -p /tmp/r4empty")
+    assert "not found" not in host.run("rmdir /tmp/r4empty")
+    assert "r4empty" not in host.run("ls /tmp")
+    host.run("mkdir -p /tmp/r4full")
+    host.run("echo x > /tmp/r4full/f")
+    assert "not empty" in host.run("rmdir /tmp/r4full").lower()
+    assert "No such file" in host.run("rmdir /tmp/r4gone")
+
+
+def test_shell_loops_run() -> None:
+    """Round 4 — `for`/`do`/`done` answered `command not found` three times."""
+    host = VirtualHost()
+    assert host.run('for i in 1 2 3; do echo "seq $i"; done') == "seq 1\nseq 2\nseq 3"
+    assert host.run('for f in a b; do echo "f=$f"; done') == "f=a\nf=b"
+    # A while loop with an arithmetic increment must TERMINATE, not run away.
+    assert host.run('i=1; while [ $i -lt 3 ]; do echo "n$i"; i=$((i+1)); done') == "n1\nn2"
+    # `$((…))` resolves variables, so an increment actually increments.
+    assert host.run("i=5; echo $((i*2))") == "10"
+    # And a plain command is untouched by the loop path.
+    assert host.run("echo hello") == "hello"
+
+
+def test_sudo_runs_the_command() -> None:
+    """Round 4 — `sudo <cmd>` returned nothing while the plain command worked."""
+    host = VirtualHost()
+    assert "root:" in host.run("sudo cat /etc/shadow")
+    assert host.run("sudo id") == host.run("id")
+    assert "Defaults" in host.run("sudo -l")
+    # sudo's own options are skipped, including ones that take an argument.
+    assert "root:" in host.run("sudo -S -p '' cat /etc/shadow")
+
+
+def test_grep_extended_regex() -> None:
+    """Round 4 — `grep -E "a|b"` matched nothing because `|` was a literal character."""
+    host = VirtualHost()
+    host.run("echo a > /tmp/r4g1.txt")
+    host.run("echo b > /tmp/r4g2.txt")
+    assert host.run('ls /tmp | grep -E "r4g1|r4g2"').splitlines() == ["r4g1.txt", "r4g2.txt"]
+    # The default stays a literal substring, so ordinary grep is unchanged.
+    assert host.run("grep root /etc/passwd").startswith("root:")
+    assert host.run("grep -c root /etc/passwd") == "1"
+    assert host.run("grep -i ROOT /etc/passwd").startswith("root:")
+    assert host.run("grep -v root /etc/passwd").startswith("daemon:")
+
+
+def test_the_http_surface_is_live_and_per_destination() -> None:
+    """Round 4 — every outbound URL returned one canned page with a FROZEN Date header.
+
+    The destination was rewritten to a hard-coded address and the `Date:` header was the
+    pre-clock-fix constant, so `curl http://example.com/` claimed a 200 from an isolated
+    decoy and the cloud-metadata endpoint answered with the internal file share.
+    """
+    import time as _time
+
+    host = VirtualHost()
+    host.exposures.add("network_path")
+
+    def http_date() -> str:
+        page = host.run("curl http://10.0.0.5/")
+        return next((l for l in page.splitlines() if l.startswith("Date: ")), "")
+
+    first = http_date()
+    _time.sleep(1.1)
+    assert first and first != http_date(), "the HTTP Date header must advance"
+
+    # The internal page resolves the host the box's OWN /etc/hosts names.
+    assert "Connecting to 10.0.0.8:80" in host.run("curl http://fileserver/")
+    # External and metadata destinations are NOT answered by the file share.
+    assert host.run("curl http://example.com/").startswith("curl: (6)")
+    assert "fileserver" not in host.run("curl http://10.0.9.9/")
+
+
+def test_a_created_file_is_not_dated_before_the_boot() -> None:
+    """Round 4 — a file created now carried a hash-derived date from before the epoch."""
+    host = VirtualHost()
+    boot_stamp = host.run("date")  # the machine booted 47 days before this
+    host.run("echo fresh > /tmp/r4fresh")
+    row = host.run("ls -l /tmp/r4fresh")
+    stamp = row.split()[-2] + " " + row.split()[-1] if row.split()[-1] == "r4fresh" else ""
+    # The listing's date must be the host's current date, not an arbitrary past one.
+    assert boot_stamp.split()[1:3] == row.split()[-4:-2], (boot_stamp, row)
+    assert stamp  # the row parses as a normal `ls -l` line

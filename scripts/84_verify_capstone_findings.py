@@ -22,7 +22,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gnsr.honeypot.live_session import VirtualHost, reset_machine_state  # noqa: E402
+from gnsr.honeypot.live_session import (  # noqa: E402
+    LiveSessionEngine,
+    VirtualHost,
+    reset_machine_state,
+)
 
 checks: list[tuple[str, bool, str]] = []
 
@@ -238,6 +242,93 @@ def main() -> int:
     reset_machine_state()
     add("services.txt" not in VirtualHost().run("ls -la /root"),
         "R2-F7 reset_machine_state() clears the machine (test isolation)")
+
+    # ---- ROUND 4 findings (an independent insider session) ------------------
+    # The report's headline claim was that the adaptive layer is DORMANT. The engine's own
+    # record contradicts it, and the write/metadata tells it listed are all real. Both are
+    # pinned here so neither can drift.
+    r4 = VirtualHost()
+
+    # R4-stat: `stat` fabricated a 4096-byte regular file for ANY path, including one `rm`
+    # had deleted. A missing path is an error, and a real file's size matches `wc -c`.
+    r4.run("echo hello > /tmp/r4s")
+    size = r4.run("wc -c /tmp/r4s").split()[0]
+    add(f"Size: {size}" in r4.run("stat /tmp/r4s"),
+        "R4 stat reports the real size (agrees with wc -c)", size)
+    r4.run("rm /tmp/r4s")
+    add("No such file" in r4.run("stat /tmp/r4s"),
+        "R4 stat ERRORS on a deleted file (used to fabricate metadata)")
+
+    # R4-chmod: accepted and silently ignored.
+    r4.run("echo x > /tmp/r4m")
+    r4.run("chmod 600 /tmp/r4m")
+    add(r4.run("ls -l /tmp/r4m").startswith("-rw-------"),
+        "R4 chmod 600 APPLIES (ls -l shows it)", r4.run("ls -l /tmp/r4m")[:11])
+    add("(0600/" in r4.run("stat /tmp/r4m"),
+        "R4 stat agrees with chmod about the mode")
+
+    # R4-rmdir: `command not found`.
+    r4.run("mkdir -p /tmp/r4d")
+    add("not found" not in r4.run("rmdir /tmp/r4d"),
+        "R4 rmdir exists and removes an empty directory")
+    r4.run("mkdir -p /tmp/r4full")
+    r4.run("echo x > /tmp/r4full/f")
+    add("not empty" in r4.run("rmdir /tmp/r4full").lower(),
+        "R4 rmdir refuses a non-empty directory")
+
+    # R4-loops: `for`/`do`/`done` answered `command not found`.
+    add(r4.run('for i in 1 2 3; do echo "seq $i"; done') == "seq 1\nseq 2\nseq 3",
+        "R4 for/do/done runs (was 'command not found')")
+    add(r4.run('i=1; while [ $i -lt 3 ]; do echo "n$i"; i=$((i+1)); done') == "n1\nn2",
+        "R4 while loop with an arithmetic increment terminates")
+
+    # R4-sudo: a no-op wrapper.
+    add("root:" in r4.run("sudo cat /etc/shadow"),
+        "R4 `sudo <cmd>` RUNS the command (was silent)")
+
+    # R4-grep: `-E` alternation returned nothing because only substring matching existed.
+    r4.run("echo a > /tmp/r4a.txt")
+    r4.run("echo b > /tmp/r4b.txt")
+    add(r4.run('ls /tmp | grep -E "r4a|r4b"').splitlines() == ["r4a.txt", "r4b.txt"],
+        "R4 grep -E alternation matches (was literal '|')")
+
+    # R4-network: every URL returned one canned page with a FROZEN date and a rewritten IP.
+    r4.exposures.add("network_path")
+
+    def _http_date() -> str:
+        page = r4.run("curl http://10.0.0.5/")
+        return next((l for l in page.splitlines() if l.startswith("Date: ")), "")
+
+    first_date = _http_date()
+    time.sleep(1.2)
+    add(bool(first_date) and first_date != _http_date(),
+        "R4 the internal page's Date header ADVANCES with the clock (was frozen)", first_date)
+    add(r4.run("curl http://example.com/").startswith("curl: (6)"),
+        "R4 an unreachable external name does NOT answer with the internal page")
+    add("169.254.169.254" in r4.run("curl http://169.254.169.254/"),
+        "R4 the cloud-metadata endpoint is not answered by the file share")
+    add("fileserver" not in r4.run("curl http://10.0.9.9/"),
+        "R4 a non-internal address is not rewritten into the file share")
+
+    # R4-adaptive: the report called the adaptive layer DORMANT. The engine's own record
+    # contradicts it — the policy chooses a DIFFERENT action as the session escalates and
+    # posture reaches `malicious`. Both are pinned so the claim cannot be made again.
+    reset_machine_state()
+    engine = LiveSessionEngine.from_artifacts(ROOT / "data" / "processed", renderer=None)
+    turns = [engine.process(c) for c in
+             ("id", "ls -la /root", "cat /etc/passwd", "uname -a",
+              "cat /etc/shadow", "cat /root/.ssh/authorized_keys", "history -c")]
+    actions = [t.action for t in turns]
+    add(len(set(actions)) >= 2,
+        "R4 the policy selects MORE THAN ONE action as the session escalates",
+        f"{len(set(actions))} distinct: {sorted(set(actions))}")
+    add(turns[-1].posture == "malicious" and turns[-1].malice > 0.5,
+        "R4 session posture ESCALATES to malicious after credential access",
+        f"{turns[-1].posture} malice={turns[-1].malice:.3f}")
+    add(all(t.deception_applied for t in turns),
+        "R4 deception is applied on EVERY turn of the session",
+        f"{sum(t.deception_applied for t in turns)}/{len(turns)}")
+    reset_machine_state()
 
     # ---- record what was NOT reproduced ------------------------------------
     # F8: Ubuntu 22.04 genuinely ships `bookworm/sid` in /etc/debian_version.
