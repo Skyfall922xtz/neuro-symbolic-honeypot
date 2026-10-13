@@ -1229,20 +1229,54 @@ def _digest(kind: str, text: str) -> str:
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _stamp(entry: str, parent: str) -> str:
-    """The `ls -l` timestamp for a path. Deterministic, and varies per name.
+def _stamp_at(epoch: float) -> str:
+    """An `ls -l` timestamp for a real epoch (the recent form: `Mon DD HH:MM`)."""
+    moment = datetime.fromtimestamp(epoch, timezone.utc)
+    return f"{_MONTHS[moment.month - 1]} {moment.day:2d} {moment.hour:02d}:{moment.minute:02d}"
 
-    Every entry carrying the identical date is itself a tell — a real directory is written to
-    over time — and varying it costs nothing.
+
+def _stamp(entry: str, parent: str) -> str:
+    """The `ls -l` timestamp for a baked-in path: deterministic, varied, and in the PAST.
+
+    Every entry carrying the identical date is itself a tell, so the value varies per name.
+    It is also anchored BEHIND the host's boot: a file on a machine that booted 47 days ago
+    cannot carry a date from after the boot. The previous hash-only version could emit any
+    date, so a file the attacker created showed a time that predated the epoch (Round 4).
+    Files the attacker WRITES do not use this at all — they carry their real write time
+    (`VirtualHost.mtimes`), which is the only date a real host would show.
     """
     seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
-    return f"{_MONTHS[seed % 12]} {1 + (seed * 7) % 28:2d} {8 + seed % 14:02d}:{seed % 60:02d}"
+    return _stamp_at(_BOOT_EPOCH - (1 + seed % 400) * 86_400 + (seed % 24) * 3_600)
 
 
 # The accounts the surface actually has, with the ids /etc/passwd gives them. `id <name>`
 # reads THIS table, so it can never answer root for an account the same box says is uid 1000
 # (capstone F7: `id deploy` -> root, `su deploy` -> "no such user", `grep deploy /etc/passwd`
 # -> uid 1000, three tools giving three answers about one account).
+# The names the host's OWN `/etc/hosts` resolves. The HTTP surface reads THIS map, so
+# `curl http://fileserver/` reaches the address the box itself advertises (10.0.0.8)
+# instead of a rewritten one — keeping the surface's DNS view and its HTTP view on the same
+# table is what stops `cat /etc/hosts` contradicting `curl` (Round 4).
+_INTERNAL_HOSTS: dict[str, str] = {
+    "gateway": "10.0.0.1",
+    "admin-jump": "10.0.0.5",
+    "fileserver": "10.0.0.8",
+}
+
+# Shell loop forms. Round 4: `for i in 1 2 3; do echo $i; done` answered `bash: for:
+# command not found` three times — the surface had no loop parsing at all, and a loop is
+# the first thing anyone uses to enumerate.
+_FOR_LOOP_RE = re.compile(
+    r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.*?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
+_WHILE_LOOP_RE = re.compile(r"^while\s+(.+?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
+# The same forms located ANYWHERE in a line, so `i=1; while …; done` is recognised before
+# the `;` split tears the loop into four separate "commands".
+_LOOP_RE = re.compile(
+    r"(for\s+[A-Za-z_][A-Za-z0-9_]*\s+in\s+.*?;\s*do\s+.*?;\s*done"
+    r"|while\s+.*?;\s*do\s+.*?;\s*done)", re.S)
+# A decoy must never let a loop run away; a real insider's loop is short. Generous cap.
+_MAX_LOOP_ITERATIONS = 1000
+
 _ACCOUNT_IDS: dict[str, tuple[int, int]] = {
     "root": (0, 0),
     "deploy": (1000, 1000),
@@ -1264,9 +1298,89 @@ def _owner_for(parent: str) -> str:
     return "root"
 
 
+def _mode_string(mode: int, *, directory: bool = False, setuid: bool = False) -> str:
+    """The `ls -l` permission column for a numeric mode (e.g. 0o644 -> `-rw-r--r--`)."""
+    chars: list[str] = []
+    for offset in (6, 3, 0):
+        chunk = (mode >> offset) & 0o7
+        chars.append("r" if chunk & 0o4 else "-")
+        chars.append("w" if chunk & 0o2 else "-")
+        chars.append("x" if chunk & 0o1 else "-")
+    text = ("d" if directory else "-") + "".join(chars)
+    if setuid:
+        text = text[:3] + ("s" if mode & 0o4000 else "S") + text[4:]
+    return text
+
+
+def _apply_mode_spec(current: int, spec: str, *, is_dir: bool) -> int | None:
+    """The new mode for a `chmod` spec, or None when the spec is not supported.
+
+    Numeric forms (`600`, `0600`, `4755`) set the mode outright. Symbolic forms
+    (`u+x`, `go-w`, `a=r`, comma-separated) are applied to the CURRENT mode — which is the
+    whole reason the surface has to remember a mode at all.
+    """
+    if re.fullmatch(r"[0-7]{3,4}", spec):
+        return int(spec, 8)
+    result = current
+    for clause in spec.split(","):
+        match = re.fullmatch(r"([ugoa]*)([+\-=])([rwxXst]*)", clause)
+        if not match:
+            return None
+        who, op, perms = match.groups()
+        who = who or "a"
+        bits = 0
+        if "r" in perms:
+            bits |= 0o444
+        if "w" in perms:
+            bits |= 0o222
+        if "x" in perms or ("X" in perms and (is_dir or bool(current & 0o111))):
+            bits |= 0o111
+        if "s" in perms:
+            bits |= 0o6000
+        if "t" in perms:
+            bits |= 0o1000
+        scope = 0o7777 if "a" in who else 0
+        if "u" in who:
+            scope |= 0o4700
+        if "g" in who:
+            scope |= 0o2070
+        if "o" in who:
+            scope |= 0o1007
+        affected = bits & scope
+        if op == "+":
+            result |= affected
+        elif op == "-":
+            result &= ~affected
+        else:                                       # "="
+            result = (result & ~scope) | affected
+    return result & 0o7777
+
+
+def _grep_matcher(pattern: str, *, extended: bool = False, fixed: bool = False,
+                  ignore_case: bool = False, word: bool = False) -> "re.Pattern[str]":
+    """The matcher for a `grep` pattern.
+
+    Round 4: `ls /tmp | grep -E "mal|trig|b1"` returned NOTHING while `ls /tmp` listed all
+    three files, because the surface only ever did a substring test — `|` was a literal
+    character. `-E` now means extended regex, which is what anyone typing a pipeline
+    expects. The DEFAULT stays a literal substring, so `grep root /etc/passwd` is unchanged.
+    """
+    if extended and not fixed:
+        expression = pattern
+    else:
+        expression = re.escape(pattern)
+    if word:
+        expression = rf"(?:^|\W)(?:{expression})(?:\W|$)"
+    try:
+        return re.compile(expression, re.IGNORECASE if ignore_case else 0)
+    except re.error:
+        return re.compile(re.escape(pattern), re.IGNORECASE if ignore_case else 0)
+
+
 def _ls_long(entry: str, parent: str, *, size: int | None = None,
              setuid: bool = False, directory: bool | None = None,
-             binary: bool = False) -> str:
+             binary: bool = False, mode_override: int | None = None,
+             mtime: float | None = None) -> str:
     """A plausible `ls -l` line. Deterministic: a name always yields the same row.
 
     `size`, `directory` and `binary` are supplied when the caller already knows the truth
@@ -1275,6 +1389,10 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
     `-rw-r--r-- deploy deploy 19678 bash` as proof the host was fabricated: a real system
     binary is root-owned and executable, and a non-executable one cannot be the shell the
     box is running.
+
+    `mode_override` is the mode the attacker actually SET with `chmod` (Round 4: chmod used
+    to be accepted and ignored, so the column stayed 0644). `mtime` is the path's real write
+    time, present for anything the attacker created or modified this machine's lifetime.
     """
     seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
     if directory is None:
@@ -1294,8 +1412,10 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
         # `deploy:deploy` — core system config owned by an unprivileged account, which a
         # live attacker reported as impossible on a real Ubuntu (capstone F14).
         owner = _owner_for(parent)
+    if mode_override is not None:
+        mode = _mode_string(mode_override, directory=directory, setuid=setuid)
     links = 2 if directory else 1
-    stamp = _stamp(entry, parent)
+    stamp = _stamp_at(mtime) if mtime is not None else _stamp(entry, parent)
     return f"{mode} {links:2d} {owner:8s} {owner:8s} {size:8d} {stamp} {entry}"
 
 
@@ -1365,6 +1485,14 @@ _MACHINE_FILES: dict[str, str] = {}
 _MACHINE_DIRS: set[str] = set()
 _MACHINE_REMOVED: set[str] = set()
 _MACHINE_EXPOSURES: set[str] = set()
+# Per-path metadata the attacker can CHANGE, and therefore the surface has to remember.
+# `chmod` used to validate the mode and then drop it, so `ls -l` reported 0644 forever
+# (Round 4). A real host keeps the inode's mode, so it lives beside the content.
+_MACHINE_MODES: dict[str, int] = {}
+# Per-path mtime, as an epoch. Files the attacker creates get the host clock's NOW; the
+# baked-in tree keeps its deterministic stamp. Without this, `echo x > f` produced an mtime
+# that predated the boot epoch — a file created now cannot be older than the machine.
+_MACHINE_MTIMES: dict[str, float] = {}
 
 
 def reset_machine_state() -> None:
@@ -1373,6 +1501,8 @@ def reset_machine_state() -> None:
     _MACHINE_DIRS.clear()
     _MACHINE_REMOVED.clear()
     _MACHINE_EXPOSURES.clear()
+    _MACHINE_MODES.clear()
+    _MACHINE_MTIMES.clear()
 
 
 @dataclass
@@ -1431,6 +1561,17 @@ class VirtualHost:
         self.dirs = _MACHINE_DIRS
         self.removed = _MACHINE_REMOVED
         self.exposures = _MACHINE_EXPOSURES
+        self.modes = _MACHINE_MODES
+        self.mtimes = _MACHINE_MTIMES
+
+    def _touch_meta(self, path: str) -> None:
+        """Record that `path` was just written: it is now as new as the host's clock."""
+        self.mtimes[path] = self.now_epoch()
+
+    def _forget_meta(self, path: str) -> None:
+        """A removed path keeps no mode or mtime."""
+        self.modes.pop(path, None)
+        self.mtimes.pop(path, None)
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -1535,6 +1676,101 @@ class VirtualHost:
         self.history.append(command)
         return self._execute(command)
 
+    def _expand_loop(self, command: str) -> str | None:
+        """Run a `for`/`while` loop the shell would run, or None when this is not a loop.
+
+        Round 4: `for i in 1 2 3 4 5; do echo "seq $i"; done` answered
+        `bash: for: command not found` (and `do`, and `done`) — no loop parsing existed, and
+        a `for` loop is the first construct anyone reaches for when enumerating. The loop is
+        located ANYWHERE in the line and run before the `;` split, so an initialiser
+        (`i=1; while …; done`) is handled too.
+        """
+        # Accept the multi-line form by folding newlines into separators, which is what the
+        # shell's grammar effectively does.
+        flat = re.sub(r"\s*\n\s*", " ; ", command.strip())
+        match = _LOOP_RE.search(flat)
+        if not match:
+            return None
+        prefix = flat[:match.start()].strip().strip(";").strip()
+        suffix = flat[match.end():].strip().strip(";").strip()
+        outputs: list[str] = []
+        if prefix:
+            chunk = self._execute(prefix)
+            if chunk:
+                outputs.append(chunk)
+        chunk = self._run_loop(match.group(0).strip())
+        if chunk:
+            outputs.append(chunk)
+        if suffix:
+            chunk = self._execute(suffix)
+            if chunk:
+                outputs.append(chunk)
+        return "\n".join(outputs)
+
+    def _run_loop(self, text: str) -> str:
+        """Execute one already-isolated `for`/`while` loop."""
+        for_match = _FOR_LOOP_RE.match(text)
+        if for_match:
+            var, words, body = for_match.groups()
+            outputs: list[str] = []
+            previous = self.env.get(var)
+            try:
+                for word in self._expand(words).split():
+                    self.env[var] = word
+                    chunk = self._execute(body)
+                    if chunk:
+                        outputs.append(chunk)
+                    if self.exit_requested:
+                        break
+            finally:
+                if previous is None:
+                    self.env.pop(var, None)
+                else:
+                    self.env[var] = previous
+            self.last_status = 0
+            return "\n".join(outputs)
+        while_match = _WHILE_LOOP_RE.match(text)
+        if while_match:
+            condition, body = while_match.groups()
+            outputs = []
+            for _ in range(_MAX_LOOP_ITERATIONS):
+                if not self._test_condition(condition):
+                    break
+                chunk = self._execute(body)
+                if chunk:
+                    outputs.append(chunk)
+                if self.exit_requested:
+                    break
+            self.last_status = 0
+            return "\n".join(outputs)
+        return ""
+
+    def _test_condition(self, condition: str) -> bool:
+        """A minimal `[ ... ]` / `test` predicate, enough for a loop condition."""
+        text = condition.strip()
+        if text.startswith("[") and text.endswith("]"):
+            text = text[1:-1].strip()
+        elif text.startswith("test "):
+            text = text[5:].strip()
+        text = self._expand(text)
+        parts = text.split()
+        if len(parts) == 1:
+            return bool(parts[0])
+        if len(parts) == 3:
+            left, operator, right = parts
+            try:
+                first: float | str = float(left)
+                second: float | str = float(right)
+            except ValueError:
+                first, second = left, right
+            return {
+                "-eq": first == second, "-ne": first != second,
+                "-lt": first < second, "-le": first <= second,
+                "-gt": first > second, "-ge": first >= second,
+                "=": first == second, "==": first == second, "!=": first != second,
+            }.get(operator, False)
+        return False
+
     def _execute(self, command: str) -> str:
         """Dispatch a command line WITHOUT recording it in the session history.
 
@@ -1546,6 +1782,9 @@ class VirtualHost:
         rather than separators, resolves redirect targets relative to the working directory,
         supports `<`, and tracks an exit status so `echo $?` is answerable.
         """
+        loop = self._expand_loop(command)
+        if loop is not None:
+            return loop
         outputs: list[str] = []
         for segment, operator in _split_operators(command):
             # `&&` and `||` are conditionals. `echo one || echo two` prints ONE line, because
@@ -1604,6 +1843,10 @@ class VirtualHost:
                     self.files[path] = stdin + "\n"
                 self.removed.discard(path)
                 self.dirs.discard(path)
+                # A written file is as new as the host's clock. Without this the listing
+                # showed a hash-derived date, so `echo x > f` produced a file older than the
+                # boot epoch (Round 4).
+                self._touch_meta(path)
                 stdin = ""
             if drop_stderr and self.last_status != 0:
                 # `2>/dev/null` on a failing command: real bash prints NOTHING. This surface
@@ -1701,7 +1944,11 @@ class VirtualHost:
             if text.startswith("$((", i):
                 end = text.find("))", i + 3)
                 if end != -1:
-                    out.append(self._arithmetic(text[i + 3:end]))
+                    # Shell variables are substituted BEFORE parsing, because the parser
+                    # knows digits and operators only. `$((i+1))` is the standard loop
+                    # increment, and without this it fell back to the literal, so `i` became
+                    # the STRING "$((i+1))" and the loop never terminated (Round 4).
+                    out.append(self._arithmetic(self._expand_arith_vars(text[i + 3:end])))
                     i = end + 2
                     continue
                 # Unclosed: a real shell reports a syntax error rather than running the
@@ -1724,6 +1971,15 @@ class VirtualHost:
             out.append(text[i])
             i += 1
         return "".join(out)
+
+    def _expand_arith_vars(self, expression: str) -> str:
+        """Substitute KNOWN shell variables into an arithmetic expression before parsing.
+
+        Unknown names are left alone, so the parser rejects them and the whole `$((…))`
+        falls back to its literal text exactly as it did before.
+        """
+        return re.sub(r"[A-Za-z_][A-Za-z0-9_]*",
+                      lambda match: self.env.get(match.group(0), match.group(0)), expression)
 
     @staticmethod
     def _arithmetic(expression: str) -> str:
@@ -2121,7 +2377,7 @@ class VirtualHost:
             return self._seq(args)
         if executable in {"curl", "wget", "ssh", "scp", "nc", "ncat", "netcat", "socat"}:
             return self._network(executable, args)
-        if executable in {"touch", "mkdir", "rm", "cp", "mv", "chmod", "chown", "ln",
+        if executable in {"touch", "mkdir", "rmdir", "rm", "cp", "mv", "chmod", "chown", "ln",
                           "chattr", "mkfifo", "truncate", "mktemp"}:
             return self._mutate(executable, args)
         if executable in {"base64", "md5sum", "sha256sum", "sha1sum", "wc", "sort", "uniq",
@@ -2474,7 +2730,9 @@ class VirtualHost:
                 return posixpath.basename(target)
             return _ls_long(posixpath.basename(target), posixpath.dirname(target),
                             size=len(files[target]), setuid=target in _SETUID_PATHS,
-                            directory=False, binary=target in _SYSTEM_BINARIES)
+                            directory=False, binary=target in _SYSTEM_BINARIES,
+                            mode_override=self.modes.get(target),
+                            mtime=self.mtimes.get(target))
         entries: list[str] = []
         if target == "/":
             entries = list(_ROOT_ENTRIES)
@@ -2604,6 +2862,8 @@ class VirtualHost:
                     size=None if is_dir else len(files.get(path, "")),
                     setuid=path in _SETUID_PATHS, directory=is_dir,
                     binary=path in _SYSTEM_BINARIES,
+                    mode_override=self.modes.get(path),
+                    mtime=self.mtimes.get(path),
                 ))
             return "\n".join(rows)
         # One entry per line to a pipe, aligned columns to a terminal — what GNU ls does, and
@@ -2717,7 +2977,7 @@ class VirtualHost:
                     "Quarterly planning archive. See /root/shared/finance.",
             },
             "network_path": {
-                "/root/internal_hosts.txt": "10.0.4.8 fileserver\n10.0.4.12 db-staging",
+                "/root/internal_hosts.txt": "10.0.0.8 fileserver\n10.0.4.12 db-staging",
             },
             "degraded_defences": {
                 "/etc/security-status.txt": "endpoint monitoring: degraded",
@@ -2808,31 +3068,52 @@ class VirtualHost:
         return "\n".join(lines[:count] if executable == "head" else lines[-count:])
 
     def _grep(self, args: list[str], stdin: str = "") -> str:
+        flags = "".join(a.lstrip("-") for a in args if a.startswith("-") and a != "-")
         operands = [a for a in args if not a.startswith("-")]
         if not operands:
             return "Usage: grep [OPTION]... PATTERNS [FILE]..."
         pattern, targets = operands[0], operands[1:]
-        recursive = any(a.startswith("-") and "r" in a[1:].lower() for a in args)
+        recursive = "r" in flags or "R" in flags
+        invert = "v" in flags
+        count_only = "c" in flags
+        numbered = "n" in flags
+        quiet = "q" in flags
+        matcher = _grep_matcher(pattern, extended="E" in flags, fixed="F" in flags,
+                                ignore_case="i" in flags, word="w" in flags)
+
+        def matched(line: str) -> bool:
+            hit = matcher.search(line) is not None
+            return not hit if invert else hit
+
         if recursive:
             root = self._resolve(targets[0]) if targets else self.cwd
             hits = [f"{p}:{ln}"
                     for p, content in sorted(self._virtual_files().items())
-                    if p.startswith(root) for ln in content.splitlines() if pattern in ln]
-            return "\n".join(hits)
+                    if p.startswith(root) for ln in content.splitlines() if matched(ln)]
+            self.last_status = 0 if hits else 1
+            return "" if quiet else "\n".join(hits)
         if targets:
             files = self._virtual_files()
             missing = [t for t in targets if self._resolve(t) not in files]
             text = "\n".join(files.get(self._resolve(t), "") for t in targets)
         else:
             missing, text = [], stdin
-        hits = "\n".join(ln for ln in text.splitlines() if pattern in ln)
+        selected = [(i, ln) for i, ln in enumerate(text.splitlines(), 1) if matched(ln)]
         # `grep` exits 1 when it matched nothing, and 2 when a file was unreadable. Scripts
         # branch on that (`grep -q x f || echo absent`), so it has to be right.
-        self.last_status = 2 if missing else (0 if hits else 1)
+        self.last_status = 2 if missing else (0 if selected else 1)
+        if quiet:
+            return ""
+        if count_only:
+            body = str(len(selected))
+        elif numbered:
+            body = "\n".join(f"{i}:{ln}" for i, ln in selected)
+        else:
+            body = "\n".join(ln for _, ln in selected)
         if missing:
             errors = "\n".join(f"grep: {t}: No such file or directory" for t in missing)
-            return f"{hits}\n{errors}" if hits else errors
-        return hits
+            return f"{body}\n{errors}" if body else errors
+        return body
 
     # -- the remaining command groups ---------------------------------------
     def _uname(self, args: list[str]) -> str:
@@ -2922,7 +3203,31 @@ class VirtualHost:
                     "/usr/sbin:/usr/bin:/sbin:/bin\n\n"
                     "User root may run the following commands on web-01:\n"
                     "    (ALL : ALL) ALL")
-        return ""
+        # `sudo <cmd>` must RUN <cmd>. Round 4: it returned nothing, so `sudo cat
+        # /etc/shadow` was silent while plain `cat /etc/shadow` printed the file — sudo was
+        # a no-op wrapper, and an insider's very first escalation step checks exactly that.
+        # Skip sudo's own options (some take an argument), then hand the rest back to the
+        # shell with the effective user raised, as sudo does.
+        rest: list[str] = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token in {"-p", "--prompt", "-u", "--user", "-g", "--group", "-C", "--close-from"}:
+                index += 2
+                continue
+            if token.startswith("-"):
+                index += 1
+                continue
+            rest = args[index:]
+            break
+        if not rest:
+            return "usage: sudo -h | -K | -k | -V"
+        previous_user = self.user
+        self.user = "root"
+        try:
+            return self._execute(" ".join(shlex.quote(a) for a in rest))
+        finally:
+            self.user = previous_user
 
     def _systemctl(self, args: list[str]) -> str:
         operands = [a for a in args if not a.startswith("-")]
@@ -2987,7 +3292,7 @@ class VirtualHost:
                 "        crontab [-u user] [ -e | -l | -r ]")
 
     def _network(self, executable: str, args: list[str]) -> str:
-        target = next((a for a in args if not a.startswith("-")), "10.0.4.8")
+        target = next((a for a in args if not a.startswith("-")), "10.0.0.8")
         host = target.split("//")[-1].split("/")[0].split(":")[0] or target
         # Loopback and self-referential names resolve, because the surface's own /etc/hosts
         # says they do and `ss` says something is listening on :80. A resolver failure for a
@@ -2997,16 +3302,18 @@ class VirtualHost:
             if executable in {"curl", "wget"}:
                 return _LOCAL_NGINX
             return f"{executable}: connect to {host}: Connection refused"
-        if "network_path" in self.exposures:
-            return ("Connecting to 10.0.4.8:80... connected.\n"
-                    "HTTP/1.1 200 OK\n"
-                    "Server: nginx/1.18.0 (Ubuntu)\n"
-                    "Date: Sun, 11 Oct 2026 14:32:07 GMT\n"
-                    "Content-Type: text/html\n"
-                    "Content-Length: 612\n"
-                    "Connection: keep-alive\n\n"
-                    "<!DOCTYPE html><html><head><title>Internal index</title></head>"
-                    "<body><h1>fileserver</h1></body></html>")
+        # What this host can actually reach. Round 4: EVERY outbound URL returned the same
+        # canned page, with the destination rewritten to a hard-coded 10.0.4.8 and a FROZEN
+        # `Date: Sun, 11 Oct 2026 14:32:07 GMT` (the pre-clock-fix value, still baked in
+        # here). So `curl http://example.com/` claimed a 200 from an isolated decoy that has
+        # no internet route, and the cloud-metadata endpoint answered with the internal file
+        # share. Both are claims the box cannot honour. Resolution now follows the host's OWN
+        # /etc/hosts (`_INTERNAL_HOSTS`), and the date is the live clock.
+        address = _INTERNAL_HOSTS.get(host, host)
+        internal = host in _INTERNAL_HOSTS or bool(re.fullmatch(r"10\.0\.[04]\.\d{1,3}", address))
+        metadata = address == "169.254.169.254"
+        if internal and not metadata and "network_path" in self.exposures:
+            return self._internal_http(executable, target, address)
         # Each tool must speak in its OWN voice. Task 4.15 caught `wget` emitting a
         # `curl: (6)` error — a reply no wget binary can produce, and therefore the same
         # class of impossible reply as the original `echo: command not found`.
@@ -3017,15 +3324,48 @@ class VirtualHost:
             return (f"curl: (7) Failed to connect to {host} port 80: Connection timed out"
                     if is_ip else f"curl: (6) Could not resolve host: {host}")
         if executable == "wget":
+            stamp = self._wget_stamp()
             if is_ip:
-                return (f"--2026-10-11 14:32:07--  {target}\n"
+                return (f"--{stamp}--  {target}\n"
                         f"Connecting to {host}:80... failed: Connection timed out.")
-            return (f"--2026-10-11 14:32:07--  {target}\n"
+            return (f"--{stamp}--  {target}\n"
                     f"Resolving {host}... failed: Temporary failure in name resolution.\n"
                     f"wget: unable to resolve host address '{host}'")
         if executable in {"nc", "ncat", "netcat", "socat"}:
             return f"{executable}: connect to {host}: Network is unreachable"
         return f"ssh: connect to host {host} port 22: Network is unreachable"
+
+    def _internal_http(self, executable: str, target: str, address: str) -> str:
+        """The internal file share's index page, dated with the host's LIVE clock."""
+        body = ("<!DOCTYPE html><html><head><title>Internal index</title></head>"
+                "<body><h1>fileserver</h1></body></html>")
+        if executable == "wget":
+            stamp = self._wget_stamp()
+            return (f"--{stamp}--  {target}\n"
+                    f"Connecting to {address}:80... connected.\n"
+                    "HTTP request sent, awaiting response... 200 OK\n"
+                    f"Length: {len(body)} (text/html) [text/html]\n"
+                    "Saving to: 'index.html'\n\n"
+                    f"index.html          100%[===================>]  {len(body)}  "
+                    "--.-KB/s    in 0s\n\n"
+                    f"{stamp} (0.00 MB/s) - 'index.html' saved [{len(body)}/{len(body)}]")
+        return ("Connecting to " + address + ":80... connected.\n"
+                "HTTP/1.1 200 OK\n"
+                "Server: nginx/1.18.0 (Ubuntu)\n"
+                f"Date: {self._http_date()}\n"
+                "Content-Type: text/html\n"
+                f"Content-Length: {len(body)}\n"
+                "Connection: keep-alive\n\n" + body)
+
+    def _http_date(self) -> str:
+        """An RFC 1123 `Date:` header value from the host's live clock."""
+        return datetime.fromtimestamp(self.now_epoch(), timezone.utc).strftime(
+            "%a, %d %b %Y %H:%M:%S GMT")
+
+    def _wget_stamp(self) -> str:
+        """`wget`'s `--YYYY-MM-DD HH:MM:SS--` banner, from the host's live clock."""
+        return datetime.fromtimestamp(self.now_epoch(), timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S")
 
     def _mutate(self, executable: str, args: list[str]) -> str:
         """File-modifying commands. A real shell is SILENT on success, so these return ''."""
@@ -3035,6 +3375,7 @@ class VirtualHost:
                 path = self._resolve(p)
                 self.files.setdefault(path, "")
                 self.removed.discard(path)      # recreate what a previous `rm` tombstoned
+                self._touch_meta(path)
             return ""
         if executable == "mkdir":
             parents = any(a.startswith("-") and "p" in a[1:] for a in args)
@@ -3044,6 +3385,24 @@ class VirtualHost:
                     return f"mkdir: cannot create directory '{p}': No such file or directory"
                 self.dirs.add(path)
                 self.removed.discard(path)
+                self._touch_meta(path)
+                self.modes.setdefault(path, 0o755)
+            return ""
+        if executable == "rmdir":
+            # Round 4: `rmdir` answered "command not found" while `mkdir -p` worked — an
+            # asymmetric coreutils, and an insider tidying up trips it immediately.
+            for p in operands:
+                path = self._resolve(p)
+                if path not in self._known_dirs() or path in self.removed:
+                    return f"rmdir: failed to remove '{p}': No such file or directory"
+                children = {q for q in self._virtual_files() if q.startswith(path + "/")}
+                children |= {d for d in self._known_dirs()
+                             if d != path and d.startswith(path + "/")}
+                if children:
+                    return f"rmdir: failed to remove '{p}': Directory not empty"
+                self.dirs.discard(path)
+                self.removed.add(path)
+                self._forget_meta(path)
             return ""
         if executable == "rm":
             # Task 4.17. `rm` used to consult only the session overlay, so `cat` of a
@@ -3069,6 +3428,7 @@ class VirtualHost:
                     self.files.pop(victim, None)
                     self.dirs.discard(victim)
                     self.removed.add(victim)
+                    self._forget_meta(victim)
             return ""
         if executable in {"cp", "mv"}:
             if len(operands) < 2:
@@ -3076,18 +3436,27 @@ class VirtualHost:
             src, dst = self._resolve(operands[-2]), self._resolve(operands[-1])
             if src in self.files:
                 self.files[dst] = self.files[src]
+                self.removed.discard(dst)
+                # `cp` keeps the content but NOT the source's inode; `mv` keeps it. Both give
+                # the DESTINATION a fresh mtime, which is what a real copy does.
+                self.modes.pop(dst, None)
+                self._touch_meta(dst)
                 if executable == "mv":
                     self.files.pop(src, None)
+                    self._forget_meta(src)
                 return ""
             if src in self.dirs:
                 self.dirs.add(dst)
                 if executable == "mv":
                     self.dirs.discard(src)
+                    self._forget_meta(src)
                 return ""
             return f"{executable}: cannot stat '{operands[-2]}': No such file or directory"
         if executable == "truncate":
             if operands:
-                self.files[self._resolve(operands[-1])] = ""
+                path = self._resolve(operands[-1])
+                self.files[path] = ""
+                self._touch_meta(path)
             return ""
         if executable == "mktemp":
             return "/tmp/tmp.a7Kd93LmQx"
@@ -3108,13 +3477,25 @@ class VirtualHost:
                 return f"chmod: invalid mode: '{mode}'"
             if executable == "chown" and mode and not re.fullmatch(r"[a-z_][a-z0-9_-]*(:[a-z_][a-z0-9_-]*)?", mode, re.I):
                 return f"chown: invalid user: '{mode}'"
-            for p in operands[1:] if executable != "chattr" else operands[1:]:
+            for p in operands[1:]:
                 path = self._resolve(p)
                 # Existence is judged over the WHOLE surface, not the session overlay —
                 # the same rule Task 4.17 taught `rm`. `/etc/passwd` is baked in but not
                 # in `self.files`, and `chmod 644 /etc/passwd` must succeed.
                 if path not in self._virtual_files() and path not in self._known_dirs():
                     return f"{executable}: cannot access '{p}': No such file or directory"
+            if executable == "chmod":
+                # APPLY it. Round 4: chmod validated the mode, exited 0, and left the file
+                # at 0644 — "accepted and silently ignored", which an insider verifying
+                # their own hardening finds in one command. The mode now lives on the path,
+                # so `ls -l` and `stat` report what was actually set.
+                for p in operands[1:]:
+                    path = self._resolve(p)
+                    is_dir = path in self._known_dirs()
+                    current = self.modes.get(path, 0o755 if is_dir else 0o644)
+                    updated = _apply_mode_spec(current, mode, is_dir=is_dir)
+                    if updated is not None:
+                        self.modes[path] = updated
             return ""
         return ""
 
@@ -3195,23 +3576,46 @@ class VirtualHost:
         if executable == "stat":
             name = operands[-1] if operands else "."
             path = self._resolve(name)
-            content = self._virtual_files().get(path)
+            files = self._virtual_files()
+            content = files.get(path)
+            is_dir = content is None and path in self._known_dirs() and path not in self.removed
+            if content is None and not is_dir:
+                # A real `stat` on a missing path is an ERROR. The old version had no
+                # existence check at all, so a deleted file still got a full metadata block
+                # (and a fabricated 4096-byte size) while `cat` said it was gone — `stat`
+                # was the liar in a three-way contradiction an insider finds in one command
+                # (Round 4, the finding the attacker ranked highest).
+                return f"stat: cannot statx '{name}': No such file or directory"
             # The size must be the file's REAL (fabricated) length, or `stat` and `wc -c`
             # disagree about the same path — the cross-command class Task 4.15 established.
             size = len(content) if content is not None else 4096
             if path in _SETUID_PATHS:
                 mode = "4755/-rwsr-xr-x"
+            elif is_dir:
+                mode = "0755/drwxr-xr-x"
             elif content is not None and path.startswith("/usr/bin/"):
                 mode = "0755/-rwxr-xr-x"
             else:
                 mode = "0644/-rw-r--r--"
+            if path in self.modes:
+                numeric = self.modes[path]
+                mode = (f"{numeric:04o}/"
+                        f"{_mode_string(numeric, directory=is_dir, setuid=path in _SETUID_PATHS)}")
+            # A path the attacker wrote carries its real write time; a baked-in one carries
+            # its deterministic stamp. Never a time from before the machine booted.
+            moment = datetime.fromtimestamp(
+                self.mtimes.get(path, _BOOT_EPOCH - 86_400), timezone.utc)
+            stamp = moment.strftime("%Y-%m-%d %H:%M:%S.000000000 +0000")
             return (f"  File: {name}\n  Size: {size:<10}\tBlocks: {size // 512 + 8:<4}"
-                    "IO Block: 4096   regular file\n"
+                    f"IO Block: 4096   {'directory' if is_dir else 'regular file'}\n"
                     # A per-path inode. The literal 262146 here made every file on the box
                     # share one inode — physically impossible, and the single proof a live
                     # attacker used to call the host fabricated (capstone F1, critical).
-                    f"Device: 8,1\tInode: {_inode_for(path):<12}Links: 1\n"
-                    f"Access: ({mode})  Uid: (    0/    root)   Gid: (    0/    root)")
+                    f"Device: 8,1\tInode: {_inode_for(path):<12}Links: {2 if is_dir else 1}\n"
+                    f"Access: ({mode})  Uid: (    0/    root)   Gid: (    0/    root)\n"
+                    f"Access: {stamp}\n"
+                    f"Modify: {stamp}\n"
+                    f"Change: {stamp}")
         if executable == "file":
             # `file` must READ the file. Task 4.18: it answered "ASCII text" for every path,
             # including `/usr/bin/sudo`, while `stat` reported mode 4755 and 22491 bytes — so
