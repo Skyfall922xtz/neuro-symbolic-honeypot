@@ -646,3 +646,64 @@ def test_the_clock_is_monotonic_across_sessions() -> None:
         stamps.append(VirtualHost().run("date"))
         time.sleep(1.1)
     assert stamps == sorted(stamps) and len(set(stamps)) == 3, stamps
+
+
+def test_stderr_redirection_is_parsed_not_echoed() -> None:
+    """Round 2, F5 (high) — `2>/dev/null` must not come back as a filename.
+
+    The old parser only knew bare `>` and `<`, so an fd-prefixed or glued redirect was passed
+    to the command as an operand: `ls /nonexistent 2>/dev/null` answered
+    ``ls: cannot access '2>/dev/null': No such file or directory`` and `echo B 2>/dev/null`
+    printed `B 2>/dev/null`. No shell does that, and `2>/dev/null` is one of the first things
+    anyone types.
+    """
+    host = VirtualHost()
+    assert host.run("ls /nonexistent 2>/dev/null") == ""
+    assert host.run("echo B 2>/dev/null").strip() == "B"
+    assert host.run("cat /nope 2>/dev/null") == ""
+    assert host.run("ls /nonexistent &>/dev/null") == ""
+    # `2>&1` is a MERGE, not a discard: the message must survive.
+    assert "No such file" in host.run("ls /nonexistent 2>&1")
+    # A glued target is the same redirect as a spaced one.
+    host.run("echo glued >/tmp/r2f5g")
+    assert host.run("cat /tmp/r2f5g").strip() == "glued"
+    # And no redirect token is ever echoed back.
+    for command in ("ls /nonexistent 2>/dev/null", "echo B 2>/dev/null", "ls x 2>&1"):
+        assert "2>" not in host.run(command), command
+
+
+def test_logs_are_in_append_order() -> None:
+    """Round 2, F6 (high) — a syslog-style log is oldest-first.
+
+    auth.log was stored newest-first, so `head -3` returned the NEWEST lines and `tail -3` the
+    oldest. A real host appends, which is what makes `tail -f` useful; the inverted order made
+    `head` and `tail` disagree about which end of the file they were reading.
+    """
+    host = VirtualHost()
+    assert host.run("head -1 /var/log/auth.log").startswith("Oct 10")
+    assert host.run("tail -1 /var/log/auth.log").startswith("Oct 11")
+    assert host.run("head -1 /var/log/syslog").startswith("Oct 10")
+    assert host.run("tail -1 /var/log/syslog").startswith("Oct 11")
+
+
+def test_the_filesystem_outlives_the_session() -> None:
+    """Round 2, F7 / Round 1 F6 (high) — a host's files do not vanish between connections.
+
+    With a per-session overlay, `echo x > /tmp/f` disappeared on reconnect and a revealed lure
+    was gone the next session, so `ls` (session A) and `cat` (session B) disagreed about a path
+    that a real host would still hold. State is machine-scoped now.
+    """
+    from gnsr.honeypot.live_session import reset_machine_state
+
+    reset_machine_state()
+    writer = VirtualHost()
+    writer.run("echo persist > /tmp/r2f7")
+    assert VirtualHost().run("cat /tmp/r2f7").strip() == "persist"
+
+    writer.exposures.add("inventory")
+    later = VirtualHost()
+    assert "services.txt" in later.run("ls -la /root")
+    assert "nginx" in later.run("cat /root/services.txt")
+
+    reset_machine_state()
+    assert "services.txt" not in VirtualHost().run("ls -la /root")

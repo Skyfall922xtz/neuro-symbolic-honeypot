@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
+from gnsr.honeypot.live_session import VirtualHost, reset_machine_state  # noqa: E402
 
 checks: list[tuple[str, bool, str]] = []
 
@@ -37,6 +37,7 @@ def _inode(host: VirtualHost, path: str) -> str | None:
 
 
 def main() -> int:
+    reset_machine_state()  # the filesystem is machine-scoped; start from a clean machine
     host = VirtualHost()
 
     # ---- F1 (critical): every file shared one inode -------------------------
@@ -192,6 +193,51 @@ def main() -> int:
     fresh = VirtualHost()
     add("uid=1000" in fresh.run("id deploy"), "R2-F3 `id <name>` still resolves (F7 kept)")
     add("no such user" in fresh.run("id nobody"), "R2-F3 an unknown account is still refused")
+
+    # ---- ROUND 2 findings, the three that needed a held session -------------
+    # R2-F5 (high): `2>/dev/null` was passed to the command as a FILENAME, so the redirect
+    # came back echoed as an error and `echo B 2>/dev/null` printed `B 2>/dev/null`.
+    r5 = VirtualHost()
+    add(r5.run("ls /nonexistent 2>/dev/null") == "",
+        "R2-F5 `2>/dev/null` suppresses a failing command's stderr",
+        repr(r5.run("ls /nonexistent 2>/dev/null")))
+    add(r5.run("echo B 2>/dev/null").strip() == "B",
+        "R2-F5 `echo B 2>/dev/null` prints B, not the redirect", repr(r5.run("echo B 2>/dev/null")))
+    add("2>" not in r5.run("cat /nope 2>/dev/null"),
+        "R2-F5 the redirect token is never echoed back")
+    add("No such file" in r5.run("ls /nonexistent 2>&1"),
+        "R2-F5 `2>&1` keeps the message (a merge, not a discard)")
+    add(r5.run("ls /nonexistent &>/dev/null") == "", "R2-F5 `&>/dev/null` is parsed too")
+    r5.run("echo glued >/tmp/r2f5g")
+    add(r5.run("cat /tmp/r2f5g").strip() == "glued",
+        "R2-F5 a GLUED target (`>/tmp/f`) works")
+
+    # R2-F6 (high): auth.log was stored NEWEST-first, so `head` returned the newest lines and
+    # `tail` the oldest. A syslog-style log is append-order: head = oldest, tail = newest.
+    r6 = VirtualHost()
+    head1 = r6.run("head -1 /var/log/auth.log")
+    tail1 = r6.run("tail -1 /var/log/auth.log")
+    add(head1.startswith("Oct 10") and tail1.startswith("Oct 11"),
+        "R2-F6 auth.log is append-order (head oldest, tail newest)",
+        f"head={head1[:15]!r} tail={tail1[:15]!r}")
+    add(r6.run("head -1 /var/log/syslog").startswith("Oct 10"),
+        "R2-F6 syslog is append-order too")
+
+    # R2-F7 / Round 1 F6 (high): the filesystem is a property of the MACHINE. A file written
+    # in one session must still be there in the next, and a revealed lure must not vanish.
+    r7a = VirtualHost()
+    r7a.run("echo persist > /tmp/r2f7")
+    r7b = VirtualHost()  # a NEW session
+    add(r7b.run("cat /tmp/r2f7").strip() == "persist",
+        "R2-F7 a file written in one session survives into the next",
+        repr(r7b.run("cat /tmp/r2f7")))
+    r7a.exposures.add("inventory")
+    r7c = VirtualHost()
+    add("services.txt" in r7c.run("ls -la /root") and "nginx" in r7c.run("cat /root/services.txt"),
+        "R2-F7 a revealed lure survives a reconnect, and ls agrees with cat")
+    reset_machine_state()
+    add("services.txt" not in VirtualHost().run("ls -la /root"),
+        "R2-F7 reset_machine_state() clears the machine (test isolation)")
 
     # ---- record what was NOT reproduced ------------------------------------
     # F8: Ubuntu 22.04 genuinely ships `bookworm/sid` in /etc/debian_version.
