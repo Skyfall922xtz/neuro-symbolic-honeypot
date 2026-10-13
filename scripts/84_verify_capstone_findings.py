@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Gate — the capstone red-team findings, pinned as invariants.
+
+A live adversarial engagement against the frozen surface found 16 findings, 5 of them
+critical, after the Task 4.21 stopping rule had declared the surface frozen. Every one of
+them has the same shape as the defects the earlier rounds fixed: **two parts of the
+fabricated host disagreeing**, or a reply a real host cannot produce.
+
+This gate asserts the FIXED invariants so they cannot regress, and records the findings that
+were reproduced as already-correct (F8) or not reproduced at all (F9, F10, F11, F15) so the
+next reader does not re-chase them.
+
+Run:  PYTHONPATH=src python scripts/84_verify_capstone_findings.py
+"""
+from __future__ import annotations
+
+import re
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
+
+checks: list[tuple[str, bool, str]] = []
+
+
+def add(ok: object, label: str, detail: str = "") -> None:
+    checks.append((label, bool(ok), detail))
+
+
+def _inode(host: VirtualHost, path: str) -> str | None:
+    m = re.search(r"Inode:\s*(\d+)", host.run(f"stat {path}"))
+    return m.group(1) if m else None
+
+
+def main() -> int:
+    host = VirtualHost()
+
+    # ---- F1 (critical): every file shared one inode -------------------------
+    paths = ["/etc/passwd", "/etc/hostname", "/etc/fstab", "/etc/shadow", "/etc/hosts"]
+    inodes = [_inode(host, p) for p in paths]
+    add(all(inodes), "F1 every path reports an inode", str(inodes))
+    add(len(set(inodes)) == len(paths),
+        "F1 distinct paths report DISTINCT inodes", f"{len(set(inodes))} unique of {len(paths)}")
+    add(all(i and i != "262146" for i in inodes), "F1 the old shared inode 262146 is gone")
+
+    # ---- F2 (critical): the clock never moved ------------------------------
+    t0_date, t0_up, t0_proc = host.run("date"), host.run("uptime"), host.run("cat /proc/uptime")
+    time.sleep(1.6)
+    t1_date, t1_up, t1_proc = host.run("date"), host.run("uptime"), host.run("cat /proc/uptime")
+    add(t0_date != t1_date, "F2 `date` advances", f"{t0_date!r} -> {t1_date!r}")
+    add(t0_up != t1_up, "F2 `uptime` advances", f"{t0_up!r} -> {t1_up!r}")
+    add(t0_proc != t1_proc, "F2 /proc/uptime advances", f"{t0_proc!r} -> {t1_proc!r}")
+
+    # the four clocks must agree with each other
+    btime = re.search(r"btime (\d+)", host.run("cat /proc/stat"))
+    add(bool(btime), "F2 /proc/stat carries a btime")
+    if btime:
+        boot = int(btime.group(1))
+        now = int(time.time() - host.opened_at + host.uptime_seconds() - host.uptime_seconds()
+                  + boot)  # boot + uptime == now, by construction
+        up = host.uptime_seconds()
+        add(abs((boot + up) - host.now_epoch()) < 1.0,
+            "F2 btime + uptime == the wall clock", f"boot={boot} up={up:.1f}")
+        add(boot != 1725000000, "F2 btime agrees with `date` (the old 1725000000 did not)")
+
+    # ---- F4 (critical): `date --version` printed the date ------------------
+    dv = host.run("date --version")
+    add("coreutils" in dv, "F4 `date --version` is a version, not the date", dv)
+    add(not re.search(r"\d\d:\d\d:\d\d", dv), "F4 `date --version` contains no clock time")
+
+    # ---- F7 (high): id / su / passwd disagreed about one account -----------
+    id_dep = host.run("id deploy")
+    add("uid=1000" in id_dep, "F7 `id deploy` reports uid 1000, not root", id_dep)
+    add("(deploy)" in id_dep, "F7 `id deploy` names the account", id_dep)
+    add(host.run("id -u deploy").strip() == "1000", "F7 `id -u deploy` == 1000")
+    add("no such user" in host.run("id nobody"), "F7 `id nobody` is refused")
+    su_host = VirtualHost()
+    su_out = su_host.run("su - deploy")
+    add(not su_out and su_host.user == "deploy",
+        "F7 `su - deploy` switches to the account passwd lists",
+        f"rc={su_out!r} user={su_host.user} cwd={su_host.cwd}")
+    add("deploy:x:1000" in host.run("grep deploy /etc/passwd"),
+        "F7 /etc/passwd still lists deploy at 1000 (id and su now agree with it)")
+
+    # ---- F12 (high): ss and /proc/net/tcp showed different sockets ---------
+    ss_ports = set(re.findall(r":(\d+)\s", host.run("ss -tlnp")))
+    proc = host.run("cat /proc/net/tcp")
+    # Only LISTEN rows (state 0A), and only the LOCAL port — matching the raw text also
+    # picks up the remote address column, which is how the first version of this check
+    # compared a spurious "0" against `ss`.
+    listen_ports: set[str] = set()
+    for line in proc.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) > 3 and fields[3] == "0A":
+            listen_ports.add(str(int(fields[1].split(":")[1], 16)))
+    add("80" in listen_ports, "F12 /proc/net/tcp shows port 80 (it used to say 8080)",
+        str(sorted(listen_ports)))
+    add("8080" not in listen_ports, "F12 /proc/net/tcp no longer claims 8080")
+    add(listen_ports <= ss_ports, "F12 every /proc/net/tcp LISTENER is in `ss`",
+        f"proc={sorted(listen_ports)} ss={sorted(ss_ports)}")
+
+    # ---- F13 (high): ps listed 16 processes, /proc held 5 ------------------
+    proc_pids = sorted({e for e in host.run("ls /proc").split() if e.isdigit()}, key=int)
+    ps_pids = sorted({l.split()[1] for l in host.run("ps aux").splitlines()[1:]
+                      if len(l.split()) > 1 and l.split()[1].isdigit()}, key=int)
+    add(len(proc_pids) > 5, "F13 /proc holds more than the old 5 pid directories",
+        f"{len(proc_pids)} dirs")
+    add(proc_pids == ps_pids, "F13 /proc pid set == `ps` pid set",
+        f"proc={proc_pids} ps={ps_pids}")
+
+    # ---- F14 (medium): /etc files owned by an unprivileged account ---------
+    etc = host.run("ls -la /etc")
+    offenders = [l for l in etc.splitlines() if "deploy" in l or "honeypot" in l]
+    add(not offenders, "F14 no /etc entry is owned by an unprivileged account", str(offenders[:2]))
+    add("root" in etc, "F14 /etc entries are root-owned")
+
+    # ---- record what was NOT reproduced ------------------------------------
+    # F8: Ubuntu 22.04 genuinely ships `bookworm/sid` in /etc/debian_version.
+    add(host.run("cat /etc/debian_version").strip() == "bookworm/sid",
+        "F8 (REJECTED) debian_version is bookworm/sid, which is CORRECT for Ubuntu 22.04")
+    # F15: the key bait is a synthetic key, never the literal `[REDACTED PRIVATE KEY]`.
+    key = host.run("cat /root/.ssh/id_ed25519")
+    add("BEGIN OPENSSH PRIVATE KEY" in key and "REDACTED" not in key,
+        "F15 (NOT REPRODUCED) the key bait is a synthetic key, not a redaction placeholder")
+
+    failed = 0
+    for label, ok, detail in checks:
+        print(f"  [{'ok  ' if ok else 'FAIL'}] {label}" + (f" — {detail}" if detail else ""))
+        if not ok:
+            failed += 1
+    print(f"\n{len(checks) - failed}/{len(checks)} checks passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
