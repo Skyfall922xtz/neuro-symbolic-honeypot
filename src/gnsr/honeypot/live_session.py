@@ -196,7 +196,9 @@ _SBIN_NAMES = (
 # The kernel's own directory. A live Linux kernel always exposes these when /proc is mounted,
 # and the surface served `/proc/uptime` while denying `/proc/net/tcp` and `/proc/stat` — a
 # self-contradicting kernel view, reported by a live AI attacker as critical.
-_PROC_PIDS = ["/proc/1", "/proc/2", "/proc/412", "/proc/702", "/proc/1188"]
+_PROC_PIDS = ["/proc/1", "/proc/2", "/proc/3", "/proc/9", "/proc/412", "/proc/438",
+              "/proc/512", "/proc/601", "/proc/604", "/proc/641", "/proc/702",
+              "/proc/703", "/proc/704", "/proc/1188", "/proc/1190", "/proc/1244"]
 _PROC_FILES_DIRS = ["net", "self", "sys", "sysvipc", "tty"]
 _PROC_PID_ENTRIES = ["attr", "cmdline", "comm", "cwd", "environ", "exe", "fd", "io",
                      "limits", "maps", "mountinfo", "net", "root", "stat", "status",
@@ -306,6 +308,40 @@ sshd:*:19588:0:99999:7:::
 deploy:*:19588:0:99999:7:::
 honeypot:*:19588:0:99999:7:::"""
 
+# --- the host clock, and why it must MOVE ------------------------------------------
+# A live attacker proved the box fabricated with `sleep 3; date`: the reply came back
+# byte-identical, and `uptime` and /proc/uptime had not moved either (capstone F2, critical).
+# Every clock on the surface now derives from these two numbers PLUS elapsed real time, so
+# `date`, `uptime`, /proc/uptime, /proc/stat's btime and `ps` START cannot disagree — and the
+# clock advances while an attacker watches it. At the instant a session opens the reading is
+# exactly what the old frozen string held, so every earlier figure stays comparable.
+_BOOT_EPOCH = 1_787_591_474.0        # 2026-08-24T17:11:14Z
+_UPTIME_AT_OPEN = 4_137_653.42       # seconds already up when the session opens
+_CLOCK_FORMAT = "%a %b %d %H:%M:%S UTC %Y"
+# The idle counter in /proc/uptime is the uptime multiplied by this, as on the real host.
+_IDLE_RATIO = 3.6832
+
+
+def _format_uptime(seconds: float) -> str:
+    """The `N days, HH:MM` fragment that `uptime` and the MOTD both render."""
+    days, rem = divmod(int(seconds), 86_400)
+    hours, rem = divmod(rem, 3_600)
+    return f"{days} days, {hours:2d}:{rem // 60:02d}"
+
+
+def _inode_for(path: str) -> int:
+    """A stable, per-path inode.
+
+    Every file reporting the SAME inode is impossible on any real filesystem, and a live
+    attacker proved the box fabricated with four `stat` calls that all returned 262146
+    (capstone F1, critical). The value is derived from the path, so it is deterministic
+    within and across sessions and differs between files — which is all a real ext4 inode
+    has to look like.
+    """
+    digest = hashlib.sha1(path.encode("utf-8")).digest()
+    return 131_073 + int.from_bytes(digest[:4], "big") % 899_999
+
+
 _PROC_FILES = {
     "/proc/uptime": "4137653.42 15238441.77",
     "/proc/version": ("Linux version 5.15.0-1031-azure (buildd@lcy02-amd64-045) "
@@ -337,10 +373,17 @@ _PROC_FILES = {
                    "procs_running 1\nprocs_blocked 0"),
     "/proc/net/tcp": ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
                       "retrnsmt   uid  timeout inode\n"
+                      # These rows must be the SAME sockets `ss -tlnp` reports. A live
+                      # attacker found /proc/net/tcp claiming 10.0.0.12:8080 while `ss` said
+                      # 0.0.0.0:80 — two views of one kernel, so only one can be right
+                      # (capstone F12, high). The listening set is 22 and 80, plus the
+                      # attacker's own established session on 22.
                       "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 "
                       "00000000     0        0 21483 1 0000000000000000 100 0 0 10 0\n"
-                      "   1: 0A00000C:1F90 00000000:0000 0A 00000000:00000000 00:00000000 "
-                      "00000000     0        0 21874 1 0000000000000000 100 0 0 10 0"),
+                      "   1: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 "
+                      "00000000     0        0 21874 1 0000000000000000 100 0 0 10 0\n"
+                      "   2: 0C00000A:0016 0500000A:C764 01 00000000:00000000 00:00000000 "
+                      "00000000     0        0 21901 1 0000000000000000 100 0 0 10 0"),
     "/proc/net/route": ("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask"
                         "\t\tMTU\tWindow\tIRTT\n"
                         "eth0\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
@@ -1150,6 +1193,31 @@ def _stamp(entry: str, parent: str) -> str:
     return f"{_MONTHS[seed % 12]} {1 + (seed * 7) % 28:2d} {8 + seed % 14:02d}:{seed % 60:02d}"
 
 
+# The accounts the surface actually has, with the ids /etc/passwd gives them. `id <name>`
+# reads THIS table, so it can never answer root for an account the same box says is uid 1000
+# (capstone F7: `id deploy` -> root, `su deploy` -> "no such user", `grep deploy /etc/passwd`
+# -> uid 1000, three tools giving three answers about one account).
+_ACCOUNT_IDS: dict[str, tuple[int, int]] = {
+    "root": (0, 0),
+    "deploy": (1000, 1000),
+    "honeypot": (1001, 1001),
+}
+
+
+def _owner_for(parent: str) -> str:
+    """The account that owns a path, derived from its directory — as a real host assigns it.
+
+    Only a user's own home belongs to them; everything else on a running system belongs to
+    root. A live attacker flagged /etc/hosts, /etc/fstab, /etc/os-release and /etc/shells as
+    `deploy:deploy`, which is core system config owned by an unprivileged account and cannot
+    happen on a real Ubuntu (capstone F14).
+    """
+    parts = parent.strip("/").split("/")
+    if len(parts) >= 2 and parts[0] == "home":
+        return parts[1] or "root"
+    return "root"
+
+
 def _ls_long(entry: str, parent: str, *, size: int | None = None,
              setuid: bool = False, directory: bool | None = None,
              binary: bool = False) -> str:
@@ -1175,7 +1243,11 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
         mode, owner = "-rwxr-xr-x", "root"
     else:
         mode = "-rw-r--r--"
-        owner = "root" if seed % 3 else "deploy"
+        # Ownership follows the DIRECTORY, as a real host assigns it. The old rule
+        # (`seed % 3`) made /etc/hosts, /etc/fstab, /etc/os-release and /etc/shells owned by
+        # `deploy:deploy` — core system config owned by an unprivileged account, which a
+        # live attacker reported as impossible on a real Ubuntu (capstone F14).
+        owner = _owner_for(parent)
     links = 2 if directory else 1
     stamp = _stamp(entry, parent)
     return f"{mode} {links:2d} {owner:8s} {owner:8s} {size:8d} {stamp} {entry}"
@@ -1258,6 +1330,11 @@ class VirtualHost:
     # the old surface answered `bash: whoami;: command not found` because `;` was never a
     # metacharacter to it. Tracked so `whoami` alone still works.
     exit_requested: bool = False
+    # The host's clock is anchored when the surface is created and then ADVANCES with real
+    # time. A frozen clock is the tell a live attacker proved with `sleep 3; date`: the reply
+    # came back byte-identical (capstone F2, critical). Living on VirtualHost means every
+    # surface that reports a time reads the SAME clock.
+    opened_at: float = field(default_factory=time.time)
     # `history -c` clears what the ATTACKER can see, never what the honeypot recorded. The
     # two must not be the same list: an attacker who runs `history -c` is doing
     # anti-forensics, and that is exactly the moment the defender most needs the record.
@@ -1341,6 +1418,25 @@ class VirtualHost:
         return response
 
     # -- surface ------------------------------------------------------------
+    # -- the clock (capstone F2) --------------------------------------------
+    # Every time the surface reports — `date`, `uptime`, /proc/uptime, /proc/stat's btime —
+    # derives from these, so they cannot disagree, and all of them MOVE as the session runs.
+    def uptime_seconds(self) -> float:
+        """Seconds the host has been up, growing with real elapsed time."""
+        return _UPTIME_AT_OPEN + (time.time() - self.opened_at)
+
+    def now_epoch(self) -> float:
+        """The host's current wall-clock time as an epoch."""
+        return _BOOT_EPOCH + self.uptime_seconds()
+
+    def date_line(self) -> str:
+        return datetime.fromtimestamp(self.now_epoch(), timezone.utc).strftime(_CLOCK_FORMAT)
+
+    def uptime_line(self) -> str:
+        clock = datetime.fromtimestamp(self.now_epoch(), timezone.utc).strftime("%H:%M:%S")
+        return (f" {clock} up {_format_uptime(self.uptime_seconds())},  1 user,  "
+                "load average: 0.08, 0.03, 0.01")
+
     def run(self, command: str) -> str:
         """Answer one command from the fake host; never invoke an operating-system shell.
 
@@ -1822,6 +1918,28 @@ class VirtualHost:
         if executable == "whoami":
             return self.user
         if executable == "id":
+            # `id <user>` must resolve the NAMED account. The old version ignored the operand
+            # and answered uid=0(root) for every name, so `id deploy` claimed root while
+            # `grep deploy /etc/passwd` showed uid 1000 and `su deploy` said the user did not
+            # exist — three tools, three answers, one account (capstone F7, high).
+            operand = next((a for a in args if not a.startswith("-")), None)
+            if operand is not None and operand != self.user:
+                account = _ACCOUNT_IDS.get(operand)
+                if account is None:
+                    return f"id: '{operand}': no such user"
+                uid, gid = account
+                if "-u" in args:
+                    return str(uid)
+                if "-g" in args:
+                    return str(gid)
+                if "-G" in args:
+                    return str(gid)
+                if "-un" in args or "-Gn" in args:
+                    return operand
+                if "-gn" in args:
+                    return operand
+                return (f"uid={uid}({operand}) gid={gid}({operand}) "
+                        f"groups={gid}({operand})")
             if "-u" in args:
                 return "0"
             if "-g" in args:
@@ -1845,7 +1963,12 @@ class VirtualHost:
         if executable == "uname":
             return self._uname(args)
         if executable == "date":
-            return "Sun Oct 11 14:32:07 UTC 2026"
+            # `date --version` is a fingerprinting command. Answering it with the DATE was a
+            # self-contradiction a live attacker reported (capstone F4, critical): no real
+            # coreutils program prints its own output for `--version`.
+            if any(a in {"--version", "-V"} for a in args):
+                return "date (GNU coreutils) 8.32"
+            return self.date_line()
         if executable in {"ls", "dir", "vdir"}:
             long_format = executable == "vdir" or any(
                 a.startswith("-") and "l" in a[1:] for a in args)
@@ -1879,7 +2002,7 @@ class VirtualHost:
         if executable == "top":
             return _TOP_OUTPUT
         if executable == "uptime":
-            return " 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01"
+            return self.uptime_line()
         if executable in {"which", "whereis"}:
             return self._which(args)
         if executable == "command":
@@ -1994,12 +2117,16 @@ class VirtualHost:
         if args[:1] in (["--version"], ["-V"]):
             return "su from util-linux 2.37.2"
         target = next((a for a in args if not a.startswith("-")), "root")
-        if target == "root":
-            self.user = "root"
-            self.cwd = "/root"
-            return ""
-        return f"su: user {target} does not exist or the user entry does not contain all " \
-               "the required fields"
+        if target not in _ACCOUNT_IDS:
+            return f"su: user {target} does not exist or the user entry does not contain " \
+                   "all the required fields"
+        # A known account: root needs no password to switch to it, and the session really
+        # does change user. The old version claimed every non-root account was missing while
+        # /etc/passwd listed it — the same contradiction a live attacker proved with
+        # `id deploy` / `su deploy` / `grep deploy /etc/passwd` (capstone F7, high).
+        self.user = target
+        self.cwd = _HOME_DIRS.get(target) or f"/home/{target}"
+        return ""
 
     def _mount(self, executable: str, args: list[str]) -> str:
         if executable == "umount":
@@ -2181,10 +2308,13 @@ class VirtualHost:
         elif target == "/proc":
             # The kernel's own directory. `/proc/uptime` was readable while `/proc/net/tcp`
             # and `/proc/stat` were missing — an impossible kernel view, and the split was
-            # exactly what a live AI attacker reported.
+            # exactly what a live AI attacker reported. The pid set must also MATCH the
+            # process table: `ps aux` listing 16 processes while /proc held 5 pid directories
+            # is two views of one kernel disagreeing (capstone F13, high). Both now derive
+            # from the same table, so they cannot drift apart as it grows.
             entries = sorted(set(_PROC_FILES_DIRS) | {p.rsplit("/", 1)[1]
-                                                      for p in _PROC_PIDS})
-        elif target in _PROC_PIDS:
+                                                      for p in self._proc_pids()})
+        elif target in self._proc_pids():
             entries = sorted(_PROC_PID_ENTRIES)
         elif target == "/proc/net":
             entries = ["arp", "dev", "route", "tcp", "tcp6", "udp", "unix"]
@@ -2331,6 +2461,13 @@ class VirtualHost:
                 "and working.</p>\n</body>\n</html>"),
         }
         files.update(_PROC_FILES)
+        # The clocks are LIVE, not constants. Overriding here keeps ONE source of truth —
+        # the engine's clock — for every time the surface reports, so `date`, `uptime`,
+        # /proc/uptime and /proc/stat's btime cannot drift apart (capstone F2).
+        up = self.uptime_seconds()
+        files["/proc/uptime"] = f"{up:.2f} {up * _IDLE_RATIO:.2f}"
+        files["/proc/stat"] = _PROC_FILES["/proc/stat"].replace(
+            "btime 1725000000", f"btime {int(_BOOT_EPOCH)}")
         # Gated surfaces. Each is added only when its exposure is live, so "readable" and
         # "listed" can never disagree.
         gated = {
@@ -2475,6 +2612,20 @@ class VirtualHost:
             return _UNAME_A
         parts = [_UNAME_FIELDS[f] for f in flags if f in _UNAME_FIELDS]
         return " ".join(parts) if parts else "Linux"
+
+    def _proc_pids(self) -> list[str]:
+        """The PID directories /proc must expose — taken from the process table itself.
+
+        `ps aux` listed 16 processes while `ls /proc` showed 5 pid directories; one kernel
+        cannot hold both views, and a live attacker reported it (capstone F13, high).
+        Deriving the set from the table that renders `ps` keeps them aligned as it grows.
+        """
+        pids: list[str] = []
+        for line in self._ps().splitlines()[1:]:
+            fields = line.split()
+            if len(fields) > 1 and fields[1].isdigit():
+                pids.append(f"/proc/{fields[1]}")
+        return sorted(set(pids), key=lambda p: int(p.rsplit("/", 1)[1]))
 
     def _ps(self) -> str:
         rows = list(_PS_TABLE)
@@ -2812,7 +2963,10 @@ class VirtualHost:
                 mode = "0644/-rw-r--r--"
             return (f"  File: {name}\n  Size: {size:<10}\tBlocks: {size // 512 + 8:<4}"
                     "IO Block: 4096   regular file\n"
-                    f"Device: 8,1\tInode: 262146      Links: 1\n"
+                    # A per-path inode. The literal 262146 here made every file on the box
+                    # share one inode — physically impossible, and the single proof a live
+                    # attacker used to call the host fabricated (capstone F1, critical).
+                    f"Device: 8,1\tInode: {_inode_for(path):<12}Links: 1\n"
                     f"Access: ({mode})  Uid: (    0/    root)   Gid: (    0/    root)")
         if executable == "file":
             # `file` must READ the file. Task 4.18: it answered "ASCII text" for every path,
