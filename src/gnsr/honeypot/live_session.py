@@ -203,6 +203,28 @@ _PROC_FILES_DIRS = ["net", "self", "sys", "sysvipc", "tty"]
 _PROC_PID_ENTRIES = ["attr", "cmdline", "comm", "cwd", "environ", "exe", "fd", "io",
                      "limits", "maps", "mountinfo", "net", "root", "stat", "status",
                      "task"]
+# The kernel's per-process files, with the deterministic content a reader would find.
+# `cwd`, `exe` and `root` are SYMLINKS on a real host (see `_kernel_link_target`), so
+# they are not content here.
+_PROC_PID_CONTENT = {
+    "attr": "",
+    "cmdline": "/sbin/init\x00splash\x00",
+    "comm": "systemd",
+    "environ": "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\x00"
+               "HOME=/root\x00",
+    "io": "rchar: 0\nwchar: 0\nsyscr: 0\nsyscw: 0\nread_bytes: 0\nwrite_bytes: 0\n"
+          "cancelled_write_bytes: 0\n",
+    "limits": "Limit                     Soft Limit           Hard Limit           Units\n"
+              "Max cpu time              unlimited            unlimited            seconds\n"
+              "Max file size             unlimited            unlimited            bytes\n",
+    "maps": "address           perms offset  dev   inode                       pathname\n"
+            "00400000-00452000 r-xp 00000000 08:01 402123                    /usr/bin/bash\n",
+    "mountinfo": "22 1 0:20 / / rw,relatime shared:2 - ext4 /dev/root rw\n",
+    "stat": "1 (systemd) S 0 1 1 0 -1 4194560 12345 0 0 0 42 7 0 0 20 0 1 0 5 0 0 0 0 0 0\n",
+    "status": "Name:\tsystemd\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t1\nPid:\t1\n"
+              "PPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+    "task": "",
+}
 _SYSTEM_BINARIES: dict[str, int] = {}
 for _name in _BIN_DIR_NAMES:
     _SYSTEM_BINARIES[f"/usr/bin/{_name}"] = 4096 + (sum(ord(c) for c in _name) * 97) % 24576
@@ -1073,6 +1095,154 @@ SUB    = The low-level unit activation state, values depend on unit type.
 # point is to split the TEXT the way bash would, then answer each stage from the
 # fake tables. Nothing here ever reaches an interpreter.
 # ---------------------------------------------------------------------------
+_BRACE_RANGE = re.compile(r"^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$")
+_BRACE_CHARS = re.compile(r"^([A-Za-z])\.\.([A-Za-z])$")
+_BRACE_MAX_WORDS = 100_000
+
+
+def _expand_braces(text: str, depth: int = 0) -> str:
+    """Brace expansion — bash does this FIRST, before variables and globs.
+
+    Round A (2026-10-13): `echo {1..5}` printed the literal `{1..5}`. No real shell does
+    that, and the failure is load-bearing: the enumeration one-liner everyone types in the
+    first minute — `printf 'A%.0s' {1..100}`, `touch file{1..50}`, `echo {a,b,c}` — is
+    either silent or wrong, and an attacker who tries it knows the host is fabricated.
+    Handles comma lists (`{a,b}`), integer ranges (`{1..10}`, `{1..10..2}`), character
+    ranges (`{a..e}`), nested groups, and prefix/suffix attachment (`x{1,2}y`), with the
+    cartesian product across several groups in one word (`{a,b}{1,2}` -> a1 a2 b1 b2).
+    Single quotes protect a group; double quotes do not, exactly as bash behaves.
+    """
+    if depth > 8:
+        return text
+    out: list[str] = []
+    for is_quoted, chunk in _split_single_quotes(text):
+        out.append(chunk if is_quoted else _expand_braces_chunk(chunk, depth))
+    return "".join(out)
+
+
+def _split_single_quotes(text: str) -> list[tuple[bool, str]]:
+    """Split into (is_single_quoted, text) pieces; double quotes stay expandable."""
+    pieces: list[tuple[bool, str]] = []
+    buf: list[str] = []
+    quoted = False
+    for ch in text:
+        if quoted:
+            buf.append(ch)
+            if ch == "'":
+                pieces.append((True, "".join(buf)))
+                buf, quoted = [], False
+            continue
+        if ch == "'":
+            if buf:
+                pieces.append((False, "".join(buf)))
+                buf = []
+            buf.append(ch)
+            quoted = True
+            continue
+        buf.append(ch)
+    if buf:
+        pieces.append((quoted, "".join(buf)))
+    return pieces
+
+
+def _expand_braces_chunk(chunk: str, depth: int) -> str:
+    """Expand brace groups word by word; whitespace and everything else is preserved.
+
+    A WORD ends at whitespace OR at a shell metacharacter — `echo x{1..3}y; echo z` must
+    not turn the `;` into part of every expansion (`x1y; x2y;` — which would run `x2y` as
+    a command). The metacharacters are kept as their own tokens and never expanded.
+    """
+    if "{" not in chunk:
+        return chunk
+    parts = re.split(r"(\s+|[;|&<>()]+)", chunk)
+    for index, part in enumerate(parts):
+        if part and not part.isspace() and not re.fullmatch(r"[;|&<>()]+", part) \
+                and "{" in part:
+            parts[index] = _expand_word(part, depth)
+    return "".join(parts)
+
+
+def _first_group(word: str) -> tuple[int, int, list[str]] | None:
+    """The first brace group in the word that actually expands, or None.
+
+    `{abc}` (no comma, not a range) is literal to bash, so a group that is not an
+    expansion is skipped and the scan keeps looking for a later one.
+    """
+    level = 0
+    start = -1
+    for i, ch in enumerate(word):
+        if ch == "{":
+            if level == 0:
+                start = i
+            level += 1
+        elif ch == "}" and level > 0:
+            level -= 1
+            if level == 0:
+                words = _brace_words(word[start + 1:i], 0)
+                if words is not None:
+                    return (start, i, words)
+                start = -1
+    return None
+
+
+def _expand_word(word: str, depth: int) -> str:
+    """Expand one word; the prefix and suffix attach to EVERY expansion of the group."""
+    if depth > 8:
+        return word
+    found = _first_group(word)
+    if found is None:
+        return word
+    start, end, words = found
+    prefix, suffix = word[:start], word[end + 1:]
+    expanded = [f"{prefix}{w}{suffix}" for w in words[:_BRACE_MAX_WORDS]]
+    # A remaining group inside an expansion forms the cartesian product
+    # (`{a,b}{1,2}` -> a1 a2 b1 b2), which recursion gives for free.
+    return " ".join(_expand_word(w, depth + 1) for w in expanded)
+
+
+def _brace_words(body: str, depth: int) -> list[str] | None:
+    """The word list a brace body expands to, or None if it is not an expansion."""
+    parts: list[str] = []
+    buf: list[str] = []
+    nesting = 0
+    for ch in body:
+        if ch == "{":
+            nesting += 1
+        elif ch == "}":
+            nesting -= 1
+        if ch == "," and nesting == 0:
+            parts.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    parts.append("".join(buf))
+    if len(parts) > 1:
+        words: list[str] = []
+        for part in parts:
+            if "{" in part and depth < 8:
+                part = _expand_braces(part, depth + 1)
+            words.append(part)
+        return words
+    match = _BRACE_RANGE.match(body)
+    if match:
+        start, stop = int(match.group(1)), int(match.group(2))
+        step = int(match.group(3)) if match.group(3) else 1
+        if step == 0 or abs(stop - start) > _BRACE_MAX_WORDS:
+            return [body]
+        if start <= stop:
+            return [str(v) for v in range(start, stop + 1, abs(step))]
+        return [str(v) for v in range(start, stop - 1, -abs(step))]
+    match = _BRACE_CHARS.match(body)
+    if match:
+        start, stop = ord(match.group(1)), ord(match.group(2))
+        if abs(stop - start) > _BRACE_MAX_WORDS:
+            return [body]
+        if start <= stop:
+            return [chr(v) for v in range(start, stop + 1)]
+        return [chr(v) for v in range(start, stop - 1, -1)]
+    return None
+
+
 def _split_operators(command: str) -> list[tuple[str, str]]:
     """Split on unquoted `;`, `&&` and `||`, KEEPING the operator before each segment.
 
@@ -1122,14 +1292,17 @@ def _split_pipe(argv: list[str]) -> list[list[str]]:
     return [s for s in stages if s]
 
 
-def _stream(text: str) -> str:
+def _stream(text: str, no_newline: bool = False) -> str:
     """A program's stdout as the NEXT pipeline stage receives it: newline-terminated.
 
     A real program writes lines, so its reader always sees a trailing newline. Programs here
     return bare strings (the transport adds the terminator for the final stage), which is why
-    the newline has to be added at the pipe boundary rather than in each command.
+    the newline has to be added at the pipe boundary rather than in each command. The
+    exception is a command whose stdout genuinely has NO trailing newline — `printf` without
+    a final `\\n`, `echo -n` — so `printf 'A%.0s' {1..100} | wc -c` counts 100, exactly as it
+    does on a real host (Round A).
     """
-    if not text or text.endswith("\n"):
+    if not text or text.endswith("\n") or no_newline:
         return text
     return text + "\n"
 
@@ -1191,13 +1364,121 @@ def _split_redirect(argv: list[str]) -> tuple[tuple[str, bool] | None, str | Non
     return out_target, in_target, rest, drop_stderr
 
 
+_PRINTF_CONV = re.compile(r"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d+))?([diouxXeEfFgGscb])")
+_PRINTF_ESCAPES = {
+    "n": "\n", "t": "\t", "r": "\r", "e": "\033", "a": "\a",
+    "b": "\b", "f": "\f", "v": "\v", "\\": "\\",
+}
+
+
+def _printf_escape(text: str) -> str:
+    """Interpret the backslash escapes printf does. \\c is not handled (no stream to cut)."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text):
+            nxt = text[i + 1]
+            if nxt in _PRINTF_ESCAPES:
+                out.append(_PRINTF_ESCAPES[nxt])
+                i += 2
+                continue
+            if nxt == "x" and i + 3 < len(text):
+                try:
+                    out.append(chr(int(text[i + 2:i + 4], 16)))
+                    i += 4
+                    continue
+                except ValueError:
+                    pass
+            if nxt == "0" and i + 4 < len(text):
+                try:
+                    out.append(chr(int(text[i + 1:i + 4], 8)))
+                    i += 4
+                    continue
+                except ValueError:
+                    pass
+            out.append(nxt)
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _printf_one_conversion(match: "re.Match[str]", args: list[str], pos: int) -> tuple[str, int]:
+    """Render one conversion spec against one argument. Returns (text, args_consumed)."""
+    flags, width, precision, conv = match.groups()
+    spec = f"%{flags}{width or ''}"
+    if precision is not None:
+        spec += f".{precision}"
+    spec += conv
+    if conv == "s":
+        value = args[pos] if pos < len(args) else ""
+        return spec % value, 1
+    if conv in {"d", "i"}:
+        try:
+            return spec % int(args[pos]), 1
+        except (ValueError, IndexError):
+            return spec % 0, 1
+    if conv in {"o", "u", "x", "X"}:
+        try:
+            value = int(args[pos])
+        except (ValueError, IndexError):
+            value = 0
+        return spec % value, 1
+    if conv in {"e", "E", "f", "F", "g", "G"}:
+        try:
+            return spec % float(args[pos]), 1
+        except (ValueError, IndexError):
+            return spec % 0.0, 1
+    if conv == "c":
+        value = args[pos] if pos < len(args) else ""
+        return (value[:1] if value else ""), 1
+    if conv == "b":
+        # %b interprets backslash escapes in the ARGUMENT, unlike %s.
+        return _printf_escape(args[pos] if pos < len(args) else ""), 1
+    return match.group(0), 1
+
+
 def _printf(args: list[str]) -> str:
+    """printf FORMAT [ARGUMENT...] — bash semantics.
+
+    Round A (2026-10-13): the surface accepted printf and printed the FORMAT literally:
+    `printf 'A%.0s' {1..5}` answered `A%.0s`. A no-op that looks implemented is worse than
+    `command not found`, because the attacker now knows the host fabricates. Format
+    specifiers (width/precision/flags/spec) are honoured, escapes are interpreted, and the
+    format repeats until the arguments run out — the three behaviours every enumeration
+    one-liner (`printf 'A%.0s' {1..100}`, `printf '[%d]' {1..10}`) depends on.
+    """
     if not args:
         return ""
-    out = args[0].replace("\\n", "\n").replace("\\t", "\t")
-    for value in args[1:]:
-        out = out.replace("%s", value, 1)
-    return out
+    text = _printf_escape(args[0])
+    rest = args[1:]
+    if not rest:
+        return text
+    if not _PRINTF_CONV.search(text):
+        # No conversion at all: bash repeats the whole format once per argument.
+        return text * len(rest)
+    out: list[str] = []
+    pos = 0
+    cursor = 0
+    while pos < len(rest):
+        match = _PRINTF_CONV.search(text, cursor)
+        if not match:
+            # bash REUSES the format until the arguments run out: with one conversion and
+            # three args the format is consumed three times. `printf '[%d]' 1 2 3` is
+            # [1][2][3], not [1] — a caller enumerating with printf depends on the repeat,
+            # and the LITERAL text after the conversion repeats with it.
+            out.append(text[cursor:])
+            cursor = 0
+            continue
+        out.append(text[cursor:match.start()])
+        rendered, _ = _printf_one_conversion(match, rest, pos)
+        out.append(rendered)
+        pos += 1
+        cursor = match.end()
+    out.append(text[cursor:])
+    return "".join(out)
 
 
 def _glob_match(name: str, pattern: str) -> bool:
@@ -1282,6 +1563,26 @@ _ACCOUNT_IDS: dict[str, tuple[int, int]] = {
     "deploy": (1000, 1000),
     "honeypot": (1001, 1001),
 }
+# The system accounts a real Ubuntu 22.04 carries. `chown nobody:nogroup f` SUCCEEDS on a
+# real host, so validating against only the three login accounts told an attacker that the
+# box had no `nobody` — a fabricated account table, in one command (Round A). These exist
+# for validation (and for `chown` to resolve numeric ids); the login three above remain
+# the ones /etc/passwd serves.
+_SYSTEM_ACCOUNTS = {
+    "nobody": (65534, 65534), "nogroup": (65534, 65534),
+    "daemon": (1, 1), "bin": (2, 2), "sys": (3, 3), "adm": (4, 4), "tty": (5, 5),
+    "disk": (6, 6), "lp": (7, 7), "mail": (8, 8), "news": (9, 9), "uucp": (10, 10),
+    "man": (12, 12), "proxy": (13, 13), "kmem": (15, 15), "dialout": (20, 20),
+    "fax": (21, 21), "voice": (22, 22), "cdrom": (24, 24), "floppy": (25, 25),
+    "tape": (26, 26), "sudo": (27, 27), "audio": (29, 29), "dip": (30, 30),
+    "www-data": (33, 33), "backup": (34, 34), "operator": (37, 37), "list": (38, 38),
+    "irc": (39, 39), "src": (40, 40), "gnats": (41, 41), "shadow": (42, 42),
+    "utmp": (43, 43), "video": (44, 44), "sasl": (45, 45), "plugdev": (46, 46),
+    "staff": (50, 50), "games": (60, 60), "users": (100, 100), "systemd-journal": (999, 999),
+    "systemd-network": (998, 998), "systemd-resolve": (997, 997), "messagebus": (104, 104),
+    "ssh": (105, 105), "sshd": (105, 105), "syslog": (101, 104), "crontab": (107, 109),
+    "landscape": (106, 110), "fwupd-refresh": (108, 108),
+}
 
 
 def _owner_for(parent: str) -> str:
@@ -1310,6 +1611,30 @@ def _mode_string(mode: int, *, directory: bool = False, setuid: bool = False) ->
     if setuid:
         text = text[:3] + ("s" if mode & 0o4000 else "S") + text[4:]
     return text
+
+
+def _human_size(size: int) -> str:
+    """The `ls -h` size column: one decimal, B/K/M/G, five-wide like GNU."""
+    value = float(size)
+    for unit in ("B", "K", "M", "G", "T"):
+        if value < 1024 or unit == "T":
+            if unit == "B":
+                return f"{int(value)}"
+            return f"{value:.1f}{unit}"
+        value /= 1024
+    return f"{size}"
+
+
+def _symbolic_umask(umask: int) -> str:
+    """The `umask -S` form: the permissions a NEW file would NOT mask away."""
+    fields = []
+    for label, shift in (("u", 6), ("g", 3), ("o", 0)):
+        bits = 7 - ((umask >> shift) & 7)
+        fields.append(f"{label}="
+                      + ("r" if bits & 4 else "-")
+                      + ("w" if bits & 2 else "-")
+                      + ("x" if bits & 1 else "-"))
+    return ",".join(fields)
 
 
 def _apply_mode_spec(current: int, spec: str, *, is_dir: bool) -> int | None:
@@ -1356,6 +1681,108 @@ def _apply_mode_spec(current: int, spec: str, *, is_dir: bool) -> int | None:
     return result & 0o7777
 
 
+_POSIX_CLASSES = {
+    "[:alpha:]": "a-zA-Z",
+    "[:digit:]": "0-9",
+    "[:alnum:]": "a-zA-Z0-9",
+    "[:upper:]": "A-Z",
+    "[:lower:]": "a-z",
+    "[:space:]": r" \t\n\r\f\v",
+    "[:blank:]": r" \t",
+    "[:xdigit:]": "0-9A-Fa-f",
+    "[:cntrl:]": r"\x00-\x1f\x7f",
+    "[:print:]": r"\x20-\x7e",
+    "[:graph:]": r"\x21-\x7e",
+    "[:punct:]": re.escape("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
+}
+
+
+def _copy_bre_class(pattern: str, start: int) -> tuple[str, int] | None:
+    """Translate the character class at pattern[start] == '[' into Python syntax.
+
+    Returns (class, index_after) or None when the class is malformed. `grep '[[:digit:]]'`
+    is the first thing anyone types to check a host's grep is real, so the POSIX names are
+    translated rather than handed to `re` (which does not know them).
+    """
+    n = len(pattern)
+    body: list[str] = []
+    j = start + 1
+    if j < n and pattern[j] == "^":
+        body.append("^")
+        j += 1
+    if j < n and pattern[j] == "]":
+        body.append("\\]")          # a `]` at the class start is a literal member
+        j += 1
+    while j < n and pattern[j] != "]":
+        if pattern[j] == "\\" and j + 1 < n:
+            body.append("\\" + pattern[j + 1])
+            j += 2
+            continue
+        if pattern[j] == "[" and pattern[j + 1:j + 2] == ":":
+            end = pattern.find(":]", j + 2)
+            if end == -1:
+                return None
+            translated = _POSIX_CLASSES.get(pattern[j:end + 2])
+            if translated is None:
+                return None
+            body.append(translated)
+            j = end + 2
+            continue
+        if pattern[j] == "^":
+            body.append("\\^")      # a caret NOT at the class start is literal
+            j += 1
+            continue
+        if pattern[j] == "[":
+            body.append("\\[")
+            j += 1
+            continue
+        body.append(pattern[j])
+        j += 1
+    if j >= n:
+        return None
+    return "[" + "".join(body) + "]", j + 1
+
+
+def _bre_to_python(pattern: str) -> str:
+    """Translate a POSIX Basic Regular Expression into Python `re` syntax.
+
+    Round A (2026-10-13): plain `grep` answered with a literal SUBSTRING test, so
+    `grep -c . /etc/passwd` returned 0 while `wc -l` returned 24, `grep -c '^root'`
+    returned 0 with root on line 1, and `env | grep -E '^(HOME|USER|...)='` silently
+    dropped every alternation but one. Real `grep` without -E is a BRE, where `. * ^ $ [ ]`
+    ARE metacharacters — every shell user relies on it, and two commands disagreeing about
+    the same file is the cheap contradiction an attacker fingerprints. BRE differs from ERE
+    in exactly the direction that matters: `( ) { } + ? |` are literals in BRE, and
+    `\\( \\) \\{ \\} \\+ \\?` are the operators.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = pattern[i + 1]
+            out.append(nxt if nxt in "(){}+?|" else ch + nxt)
+            i += 2
+            continue
+        if ch == "[":
+            copied = _copy_bre_class(pattern, i)
+            if copied is None:
+                out.append("\\[")
+                i += 1
+                continue
+            translated, i = copied
+            out.append(translated)
+            continue
+        if ch in "(){}+?|":
+            out.append("\\" + ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _grep_matcher(pattern: str, *, extended: bool = False, fixed: bool = False,
                   ignore_case: bool = False, word: bool = False) -> "re.Pattern[str]":
     """The matcher for a `grep` pattern.
@@ -1363,12 +1790,17 @@ def _grep_matcher(pattern: str, *, extended: bool = False, fixed: bool = False,
     Round 4: `ls /tmp | grep -E "mal|trig|b1"` returned NOTHING while `ls /tmp` listed all
     three files, because the surface only ever did a substring test — `|` was a literal
     character. `-E` now means extended regex, which is what anyone typing a pipeline
-    expects. The DEFAULT stays a literal substring, so `grep root /etc/passwd` is unchanged.
+    expects. Round A then found the DEFAULT was a substring test too: plain `grep` is a BRE,
+    and `.`/`^`/`$`/`[...]` are metacharacters there, so the same "worked for the trivial
+    case, lied about everything else" defect simply hid one flag over. The default is now a
+    real BRE translation, and `-F` is the literal-substring mode for anyone who wants it.
     """
-    if extended and not fixed:
+    if fixed:
+        expression = re.escape(pattern)
+    elif extended:
         expression = pattern
     else:
-        expression = re.escape(pattern)
+        expression = _bre_to_python(pattern)
     if word:
         expression = rf"(?:^|\W)(?:{expression})(?:\W|$)"
     try:
@@ -1380,7 +1812,9 @@ def _grep_matcher(pattern: str, *, extended: bool = False, fixed: bool = False,
 def _ls_long(entry: str, parent: str, *, size: int | None = None,
              setuid: bool = False, directory: bool | None = None,
              binary: bool = False, mode_override: int | None = None,
-             mtime: float | None = None) -> str:
+             mtime: float | None = None, owner: str | None = None,
+             inode: int | None = None, links: int | None = None,
+             show_inode: bool = False, human: bool = False) -> str:
     """A plausible `ls -l` line. Deterministic: a name always yields the same row.
 
     `size`, `directory` and `binary` are supplied when the caller already knows the truth
@@ -1393,6 +1827,10 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
     `mode_override` is the mode the attacker actually SET with `chmod` (Round 4: chmod used
     to be accepted and ignored, so the column stayed 0644). `mtime` is the path's real write
     time, present for anything the attacker created or modified this machine's lifetime.
+    `owner` is what `chown` set (Round A: ownership that chown changed nowhere), `inode`
+    travels with `mv` because a rename does not change an inode, and `links` counts the
+    hard links so `ln` can imply "one object, two names" to every tool a reader uses.
+    `show_inode`/`human` honour `ls -i` and `ls -h`.
     """
     seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
     if directory is None:
@@ -1400,23 +1838,26 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
     if size is None:
         size = 4096 if directory else 100 + (seed * 37) % 40000
     if directory:
-        mode, owner = "drwxr-xr-x", "root"
+        mode, default_owner = "drwxr-xr-x", "root"
     elif setuid:
-        mode, owner = "-rwsr-xr-x", "root"
+        mode, default_owner = "-rwsr-xr-x", "root"
     elif binary:
-        mode, owner = "-rwxr-xr-x", "root"
+        mode, default_owner = "-rwxr-xr-x", "root"
     else:
         mode = "-rw-r--r--"
         # Ownership follows the DIRECTORY, as a real host assigns it. The old rule
         # (`seed % 3`) made /etc/hosts, /etc/fstab, /etc/os-release and /etc/shells owned by
         # `deploy:deploy` — core system config owned by an unprivileged account, which a
         # live attacker reported as impossible on a real Ubuntu (capstone F14).
-        owner = _owner_for(parent)
+        default_owner = _owner_for(parent)
+    owner = owner or default_owner
     if mode_override is not None:
         mode = _mode_string(mode_override, directory=directory, setuid=setuid)
-    links = 2 if directory else 1
+    link_count = links if links is not None else (2 if directory else 1)
     stamp = _stamp_at(mtime) if mtime is not None else _stamp(entry, parent)
-    return f"{mode} {links:2d} {owner:8s} {owner:8s} {size:8d} {stamp} {entry}"
+    inode_col = f"{inode:>9} " if show_inode and inode is not None else ""
+    size_text = _human_size(size) if human else f"{size:8d}"
+    return f"{inode_col}{mode} {link_count:2d} {owner:8s} {owner:8s} {size_text} {stamp} {entry}"
 
 
 def _wc_line(lines: int, words: int, chars: int, flags: str, name: str) -> str:
@@ -1493,6 +1934,21 @@ _MACHINE_MODES: dict[str, int] = {}
 # baked-in tree keeps its deterministic stamp. Without this, `echo x > f` produced an mtime
 # that predated the boot epoch — a file created now cannot be older than the machine.
 _MACHINE_MTIMES: dict[str, float] = {}
+# Per-path owner as the `ls -l` column shows it ("user:group"). Round A: `chown deploy f`
+# validated the name, exited 0, and left the file root-owned — the same
+# "accepted-and-ignored" defect chmod had in Round 4, found this time by an accountant
+# double-entry-checking ownership through two tools.
+_MACHINE_OWNERS: dict[str, str] = {}
+# Per-path inode. `_inode_for(path)` is a function of the PATH, so `mv a b` changed the
+# inode — on a real filesystem mv renames the object and the inode follows it, which
+# `stat -c %i` shows in two commands. Assigned inodes live here and travel with renames.
+_MACHINE_INODES: dict[str, int] = {}
+# Hard links: path -> the canonical path holding the content. Two names, one inode, one
+# content — writes through either name are visible through the other.
+_MACHINE_LINKS: dict[str, str] = {}
+# Symbolic links: path -> target path. `ln -s` is the reason penetration probing ever
+# works (`ln -s /etc/shadow lure; cat lure`), and a no-op `ln` is a silent fabrication.
+_MACHINE_SYMLINKS: dict[str, str] = {}
 
 
 def reset_machine_state() -> None:
@@ -1503,6 +1959,10 @@ def reset_machine_state() -> None:
     _MACHINE_EXPOSURES.clear()
     _MACHINE_MODES.clear()
     _MACHINE_MTIMES.clear()
+    _MACHINE_OWNERS.clear()
+    _MACHINE_INODES.clear()
+    _MACHINE_LINKS.clear()
+    _MACHINE_SYMLINKS.clear()
 
 
 @dataclass
@@ -1522,6 +1982,16 @@ class VirtualHost:
     # behaves like a filesystem while never touching the real one.
     files: dict[str, str] = field(default_factory=dict)
     dirs: set[str] = field(default_factory=set)
+    # Round A (2026-10-13): mutable metadata tables. A command the attacker can run is a
+    # command the surface must REMEMBER — `chown`/`ln` used to be accepted and dropped,
+    # which is the tell, not the feature.
+    owners: dict[str, str] = field(default_factory=dict)   # "user:group" per path
+    inodes: dict[str, int] = field(default_factory=dict)   # assigned inodes (mv-stable)
+    hardlinks: dict[str, str] = field(default_factory=dict)  # path -> canonical path
+    symlinks: dict[str, str] = field(default_factory=dict)   # path -> target path
+    # The shell's umask. `umask` printed nothing and `umask 077; touch f` still made 0644 —
+    # a builtin that is neither readable nor effective. Applied to every created file.
+    umask: int = 0o022
     # Tombstones. `rm` has to be able to remove a file the GATED surfaces provide (the fake
     # `/root/.bash_history`, say), not only one the overlay created — otherwise `ls` lists it
     # and `rm` denies it exists, which is a direct self-contradiction. A removal is recorded
@@ -1563,15 +2033,102 @@ class VirtualHost:
         self.exposures = _MACHINE_EXPOSURES
         self.modes = _MACHINE_MODES
         self.mtimes = _MACHINE_MTIMES
+        self.owners = _MACHINE_OWNERS
+        self.inodes = _MACHINE_INODES
+        self.hardlinks = _MACHINE_LINKS
+        self.symlinks = _MACHINE_SYMLINKS
 
     def _touch_meta(self, path: str) -> None:
         """Record that `path` was just written: it is now as new as the host's clock."""
         self.mtimes[path] = self.now_epoch()
 
     def _forget_meta(self, path: str) -> None:
-        """A removed path keeps no mode or mtime."""
+        """A removed path keeps no mode, mtime, owner or inode."""
         self.modes.pop(path, None)
         self.mtimes.pop(path, None)
+        self.owners.pop(path, None)
+        self.inodes.pop(path, None)
+        self.hardlinks.pop(path, None)
+        self.symlinks.pop(path, None)
+
+    def _content_path(self, path: str) -> str:
+        """Resolve a hard-link chain to the canonical path that holds the content.
+
+        `ln a b` makes two names for one object: `echo x >> b` must change what `cat a`
+        reads, exactly as on a real filesystem. Every read path goes through this, so the
+        aliasing cannot be forgotten in one of them.
+        """
+        seen: set[str] = set()
+        current = path
+        while current in self.hardlinks and current not in seen:
+            seen.add(current)
+            current = self.hardlinks[current]
+        return current
+
+    def _inode_of(self, path: str) -> int:
+        """The path's inode: assigned one if it has been linked, else path-derived."""
+        return self.inodes.get(path, _inode_for(path))
+
+    def _owner_of(self, path: str) -> str:
+        """The `ls -l` owner column: what `chown` set, else the directory's owner."""
+        if path in self.owners:
+            return self.owners[path]
+        return _owner_for(posixpath.dirname(path))
+
+    def _kernel_link_target(self, path: str) -> str | None:
+        """What a `/proc/<pid>/{cwd,exe,root}` link points at, or None if not one.
+
+        On a real host these are symlinks (cwd -> the working directory, root -> /, exe ->
+        the binary), and `stat` follows them while `ls -l` shows the arrow. Round A found
+        the surface listing them as if they were ordinary files; answering as links is the
+        only answer that agrees with `readlink`, `ls -l` and `stat` at once.
+        """
+        parts = path.split("/")
+        if len(parts) < 4 or parts[1] != "proc" or not parts[2].isdigit():
+            return None
+        entry = parts[3] if len(parts) == 4 else None
+        if entry in {"cwd", "root"}:
+            return "/"
+        if entry == "exe":
+            for line in self._ps().splitlines()[1:]:
+                fields = line.split()
+                if len(fields) > 10 and fields[1] == parts[2]:
+                    command = fields[10].lstrip("[")
+                    return command if command.startswith("/") else f"/usr/bin/{command}"
+            return "/usr/bin/bash"
+        return None
+
+    def _follow_symlink(self, path: str) -> str:
+        """Resolve a symlink the way a write does: follow to the target, chains included."""
+        seen: set[str] = set()
+        while path in self.symlinks and path not in seen:
+            seen.add(path)
+            path = self._resolve(self.symlinks[path])
+        return path
+
+    def _resolve_symlinked(self, path: str) -> str:
+        """Follow the host's static usrmerge symlinks at EVERY path component.
+
+        Round A: `stat /bin/awk` answered "No such file" while `ls /bin` listed awk — on
+        Ubuntu 22.04 `/bin` IS `/usr/bin`, so a real stat resolves the path and shows the
+        metadata of /usr/bin/awk with `File: /bin/awk`. Only the FINAL component is not
+        followed (that is lstat's job, and `stat -L` does it explicitly).
+        """
+        for _ in range(8):
+            if path in _SYMLINKS:
+                path = _SYMLINKS[path]
+                continue
+            parts = path.split("/")
+            replaced = False
+            for i in range(len(parts), 0, -1):
+                prefix = "/".join(parts[:i])
+                if prefix in _SYMLINKS:
+                    path = _SYMLINKS[prefix] + "/" + "/".join(parts[i:])
+                    replaced = True
+                    break
+            if not replaced:
+                return path
+        return path
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -1660,6 +2217,145 @@ class VirtualHost:
         clock = datetime.fromtimestamp(self.now_epoch(), timezone.utc).strftime("%H:%M:%S")
         return (f" {clock} up {_format_uptime(self.uptime_seconds())},  1 user,  "
                 "load average: 0.08, 0.03, 0.01")
+
+    # Round A (2026-10-13): `date` answered every invocation with the canned line, so
+    # `date +%s`, `date '+%H:%M:%S'` and `date -d yesterday` all printed a full date. A
+    # command that IGNORES its arguments is a fabrication tell on its own — the attacker
+    # asked a question and the host recited a poster.
+    _DATE_KEYWORDS = {
+        "now": 0, "today": 0, "yesterday": -86_400, "tomorrow": 86_400,
+        "now - 1 day": -86_400, "now + 1 day": 86_400,
+    }
+
+    def _date(self, args: list[str]) -> str:
+        """`date [-u] [-d TEXT] [+FORMAT]` — the GNU coreutils subset an attacker uses."""
+        base: float | None = None
+        fmt: str | None = None
+        rfc = False
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg in {"-u", "--utc", "--universal"}:
+                pass                     # the host's clock is already UTC; -u is accepted
+            elif arg in {"-R", "--rfc-2822", "--rfc-email"}:
+                rfc = True
+            elif arg in {"-d", "--date"}:
+                value = args[i + 1] if i + 1 < len(args) else ""
+                i += 1
+                base = self._parse_date(value) if value else None
+                if base is None:
+                    return f"date: invalid date '{value}'"
+            elif arg.startswith("--date="):
+                value = arg.split("=", 1)[1]
+                base = self._parse_date(value)
+                if base is None:
+                    return f"date: invalid date '{value}'"
+            elif arg.startswith("+"):
+                fmt = arg[1:]
+            elif arg.startswith("@") and arg[1:].isdigit():
+                base = float(int(arg[1:]))
+            i += 1
+        if base is None:
+            base = self.now_epoch()
+        moment = datetime.fromtimestamp(base, timezone.utc)
+        if rfc:
+            return moment.strftime("%a, %d %b %Y %H:%M:%S +0000")
+        if fmt is None:
+            return moment.strftime(_CLOCK_FORMAT)
+        return self._format_date(moment, fmt)
+
+    def _parse_date(self, text: str) -> float | None:
+        """The `-d` subset: keywords, @epoch, ISO stamps, and 'N units ago' offsets."""
+        key = text.strip().lower()
+        if key in self._DATE_KEYWORDS:
+            return self.now_epoch() + self._DATE_KEYWORDS[key]
+        if key.startswith("@"):
+            try:
+                return float(int(key[1:]))
+            except ValueError:
+                return None
+        match = re.match(r"^(?:now|today)?\s*([+-])\s*(\d+)\s*(second|minute|hour|day|week|"
+                         r"month|year)s?$", key)
+        if match:
+            amount = int(match.group(2)) * (1 if match.group(1) == "+" else -1)
+            unit = match.group(3)
+            seconds = {"second": 1, "minute": 60, "hour": 3600, "day": 86_400,
+                       "week": 604_800}.get(unit)
+            if seconds is None:
+                seconds = {"month": 2_592_000, "year": 31_536_000}[unit]
+            return self.now_epoch() + amount * seconds
+        for shape in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M",
+                      "%Y-%m-%d", "%H:%M:%S", "%H:%M"):
+            try:
+                parsed = datetime.strptime(text.strip(), shape)
+            except ValueError:
+                continue
+            if shape in {"%H:%M:%S", "%H:%M"}:
+                now = datetime.fromtimestamp(self.now_epoch(), timezone.utc)
+                parsed = parsed.replace(year=now.year, month=now.month, day=now.day)
+            return parsed.replace(tzinfo=timezone.utc).timestamp()
+        return None
+
+    def _format_date(self, moment: datetime, fmt: str) -> str:
+        """The strftime specifiers attackers actually use, plus %s and %N."""
+        epoch = int(moment.timestamp())
+        out: list[str] = []
+        i = 0
+        while i < len(fmt):
+            ch = fmt[i]
+            if ch != "%" or i + 1 >= len(fmt):
+                out.append(ch)
+                i += 1
+                continue
+            spec = fmt[i + 1]
+            i += 2
+            if spec == "s":
+                out.append(str(epoch))
+            elif spec == "N":
+                out.append("000000000")
+            elif spec == "e":
+                out.append(f"{moment.day:2d}")
+            elif spec in {"F", "T", "R", "D", "u", "w", "j", "p", "Z", "z"}:
+                if spec == "j":
+                    out.append(f"{moment.timetuple().tm_yday:03d}")
+                elif spec == "u":
+                    out.append(str(moment.isoweekday()))
+                elif spec == "w":
+                    out.append(str((moment.isoweekday() % 7)))
+                else:
+                    out.append(moment.strftime("%" + spec))
+            elif spec == "n":
+                out.append("\n")
+            elif spec == "t":
+                out.append("\t")
+            elif spec == "%":
+                out.append("%")
+            else:
+                try:
+                    out.append(moment.strftime("%" + spec))
+                except ValueError:
+                    out.append("%" + spec)
+        return "".join(out)
+
+    def _sleep(self, args: list[str]) -> str:
+        """`sleep N[s|m|h|d]`. Silent, and actually sleeps — bounded at 60s.
+
+        The bound is documented in the code because it is a deliberate trade: a real host
+        sleeps as long as asked, and this one cannot hold an attacker's session hostage
+        (the operator's engagement has a finite budget). Everything up to a minute is
+        honest, and the clock visibly advances either way.
+        """
+        total = 0.0
+        for token in args:
+            if token.startswith("-"):
+                continue
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", token)
+            if not match:
+                return f"sleep: invalid time interval '{token}'"
+            unit = match.group(2) or "s"
+            total += float(match.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86_400}[unit]
+        time.sleep(min(total, 60.0))
+        return ""
 
     def run(self, command: str) -> str:
         """Answer one command from the fake host; never invoke an operating-system shell.
@@ -1830,13 +2526,20 @@ class VirtualHost:
                 # its own pipe, and a live AI attacker reported it as critical. The FINAL
                 # stage is left alone, because the transport terminates the reply itself.
                 out = self._answer(stage[0], stage[1:], stdin, piped=not last)
-                stdin = out if last else _stream(out)
+                producer = stage[0] if stage else ""
+                no_trailing_newline = producer == "printf" or (
+                    producer == "echo" and "-n" in stage)
+                stdin = out if last else _stream(out, no_newline=no_trailing_newline)
             self.last_status = self._status_of(argv[0], stdin)
             if out_target is not None:
                 # Resolved against the working directory, like the shell does. Writing to the
                 # RAW token meant `echo hi > f` in /tmp stored a file named "f" that
                 # `/tmp/f` could not then read — a self-contradiction in two commands.
                 path = self._resolve(out_target[0])
+                # A redirect writes THROUGH a symlink (to its target) and through a hard
+                # link (to the shared object): `echo x >> link` changing the canonical
+                # file is what one-object-two-names means. Round A's `ln` made this matter.
+                path = self._content_path(self._follow_symlink(path))
                 if out_target[1] and self.files.get(path):
                     self.files[path] = self.files[path] + stdin + "\n"
                 else:
@@ -1845,8 +2548,9 @@ class VirtualHost:
                 self.dirs.discard(path)
                 # A written file is as new as the host's clock. Without this the listing
                 # showed a hash-derived date, so `echo x > f` produced a file older than the
-                # boot epoch (Round 4).
+                # boot epoch (Round 4). A fresh create also takes the umask's default mode.
                 self._touch_meta(path)
+                self.modes.setdefault(path, 0o666 & ~self.umask)
                 stdin = ""
             if drop_stderr and self.last_status != 0:
                 # `2>/dev/null` on a failing command: real bash prints NOTHING. This surface
@@ -1867,6 +2571,7 @@ class VirtualHost:
         Task 4.20. Before this, `echo $HOME` printed the literal `$HOME`. That is not a subtle
         fidelity gap — it is a shell that is not a shell, and it is answerable in one command.
         """
+        text = _expand_braces(text)
         text = self._expand_substitution(text)
         out: list[str] = []
         i = 0
@@ -2268,7 +2973,40 @@ class VirtualHost:
             return self._test(args)
         if executable == "locale":
             return _LOCALE
-        if executable in {"export", "set", "unset", "alias", "unalias", "umask", "read",
+        if executable == "umask":
+            # Round A (2026-10-13): umask was swallowed with the other no-op builtins —
+            # it printed nothing, and `umask 077; touch f` still created 0644. A builtin
+            # that is neither readable nor effective answers "0022" as silent acceptance.
+            symbolic = any(a in {"-S", "--symbolic"} for a in args)
+            value = next((a for a in args if not a.startswith("-")), None)
+            if value is None:
+                return _symbolic_umask(self.umask) if symbolic else f"{self.umask:04o}"
+            if value.startswith("-S"):
+                return _symbolic_umask(self.umask)
+            if re.fullmatch(r"[0-7]{1,4}", value):
+                self.umask = int(value, 8)
+                return ""
+            match = re.fullmatch(r"([ugoa]*)([-+=])([rwxst]*)", value)
+            if match:
+                who, op, perms = match.groups()
+                if not who or who == "a" or "a" in who:
+                    who = "ugo"
+                bits = 0
+                for ch in perms:
+                    bits |= {"r": 4, "w": 2, "x": 1, "s": 0, "t": 0}[ch]
+                for scope in who:
+                    shift = {"u": 6, "g": 3, "o": 0}[scope]
+                    current = (self.umask >> shift) & 7
+                    if op == "+":
+                        updated = current & ~bits
+                    elif op == "-":
+                        updated = current | bits
+                    else:
+                        updated = 7 & ~bits
+                    self.umask = (self.umask & ~(7 << shift)) | (updated << shift)
+                return ""
+            return f"umask: '{value}': invalid symbolic mode"
+        if executable in {"export", "set", "unset", "alias", "unalias", "read",
                           "true", "false", ":", "test", "["}:
             return ""
 
@@ -2310,10 +3048,32 @@ class VirtualHost:
             # coreutils program prints its own output for `--version`.
             if any(a in {"--version", "-V"} for a in args):
                 return "date (GNU coreutils) 8.32"
-            return self.date_line()
+            return self._date(args)
+        if executable == "sleep":
+            # Round A (2026-10-13): sleep had NO handler — a silent no-op. The clock was
+            # already live, but `sleep 3; date` still printed the same second, which is the
+            # EXACT probe a live attacker used to prove fabrication in Round 1 (F2). A fixed
+            # clock and a no-op sleep are indistinguishable from the outside.
+            return self._sleep(args)
         if executable in {"ls", "dir", "vdir"}:
+            # Round A (2026-10-13): `ls` read only `-l` and ignored `-a`, `-A`, `-d`, `-i`
+            # and `-h`. Two of those are instant fabrication tells: `ls -ld /root` listed the
+            # directory's CONTENTS instead of the directory itself, and `ls /root` showed
+            # dotfiles that plain `ls` hides on every real system. Flags must change the
+            # ANSWER, not be decoration.
             long_format = executable == "vdir" or any(
-                a.startswith("-") and "l" in a[1:] for a in args)
+                a.startswith("-") and not a.startswith("--") and "l" in a[1:]
+                for a in args)
+            all_entries = any(a.startswith("-") and not a.startswith("--") and "a" in a[1:]
+                              for a in args)
+            almost_all = any(a.startswith("-") and not a.startswith("--") and "A" in a[1:]
+                             for a in args)
+            self_dir = any(a.startswith("-") and not a.startswith("--") and "d" in a[1:]
+                           for a in args)
+            show_inode = any(a.startswith("-") and not a.startswith("--") and "i" in a[1:]
+                             for a in args)
+            human = any(a.startswith("-") and not a.startswith("--") and "h" in a[1:]
+                        for a in args)
             # Multiple operands list EACH path, and a path that does not exist is an error
             # alongside the ones that do — `ls /etc /nonexistent` printing only the error and
             # silently dropping /etc is not what ls does.
@@ -2324,15 +3084,41 @@ class VirtualHost:
                     path = self._resolve(target)
                     if path in self._virtual_files():
                         chunks.append(self._list_dir([target], long_format=long_format,
-                                                     piped=piped))
+                                                     piped=piped, show_inode=show_inode,
+                                                     human=human))
                     elif path in self._known_dirs():
-                        body = self._list_dir([target], long_format=long_format, piped=piped)
+                        body = self._list_dir([target], long_format=long_format, piped=piped,
+                                              show_inode=show_inode, human=human)
                         chunks.append(f"{target}:\n{body}" if body else f"{target}:")
                     else:
                         chunks.append(f"ls: cannot access '{target}': "
                                       "No such file or directory")
                 return "\n\n".join(chunks)
-            return self._list_dir(args, long_format=long_format, piped=piped)
+            if self_dir and targets:
+                # `-d` lists the operand ITSELF, and `-ld` on a directory prints one long
+                # row for the directory — `ls -ld /root` showing the directory's contents is
+                # a lie about what -d means that an accountant trips in two commands.
+                path = self._resolve(targets[0])
+                if path in self.symlinks:
+                    # `ls -ld link` succeeds and shows the LINK (lstat), even when the
+                    # target is missing — the same one command must work for both.
+                    owner = self._owner_of(posixpath.dirname(path))
+                    return (f"lrwxrwxrwx  1 {owner:8s}         "
+                            f"{len(self.symlinks[path]):8d} "
+                            f"{_stamp(posixpath.basename(path), posixpath.dirname(path))} "
+                            f"{targets[0]} -> {self.symlinks[path]}")
+                if path in self._virtual_files():
+                    return self._list_dir(targets, long_format=long_format, piped=piped,
+                                          show_inode=show_inode, human=human)
+                if path in self._known_dirs():
+                    if not long_format:
+                        return targets[0]
+                    return self._dir_long_row(path, targets[0], show_inode=show_inode,
+                                              human=human)
+                return f"ls: cannot access '{targets[0]}': No such file or directory"
+            return self._list_dir(args, long_format=long_format, piped=piped,
+                                  show_all=all_entries, almost_all=almost_all,
+                                  show_inode=show_inode, human=human)
         if executable == "cat":
             return self._cat(args, stdin)
         if executable in {"head", "tail"}:
@@ -2688,18 +3474,54 @@ class VirtualHost:
                 "/usr/local/bin", "/usr/local/sbin", "/usr/share", "/usr/include",
                 "/opt", "/srv", "/etc/systemd", "/etc/systemd/system",
                 "/etc/apt", "/etc/apt/sources.list.d", "/etc/apt/apt.conf.d",
-                "/root/shared", "/root/.ssh", "/proc", "/proc/self", "/proc/net",
+                "/root/shared", "/root/.ssh", "/root/.cache", "/proc", "/proc/self",
+                "/proc/net",
                 "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/vm",
                 "/dev", "/run", "/sys",
                 "/var/log/journal", "/var/lib", "/var/lib/dpkg", "/var/lib/dpkg/info",
                 "/var/lib/apt", "/var/lib/apt/lists", "/var/cache", "/var/spool",
                 "/var/www/html", "/var/backups", "/var/mail", "/var/opt", "/var/local",
-                "/var/spool/cron", "/var/spool/cron/crontabs"}
+                "/var/spool/cron", "/var/spool/cron/crontabs",
+                # Round A (2026-10-13): every one of these is a name a listing shows, and a
+                # listed path that answers "No such file or directory" is the cheap
+                # cross-command contradiction an accountant finds in two commands
+                # (LISTED => ANSWERABLE). `/usr/games` is listed by `ls /usr`; `/lib/apt`
+                # is listed by `ls /lib` through the usrmerge link; the /proc pid trees are
+                # listed by `ls /proc/<pid>`. They are directories now, with content to
+                # match, so listing, stat, cd and find cannot disagree.
+                "/usr/games", "/usr/libexec", "/usr/src",
+                "/usr/lib/apt", "/usr/lib/dbus-1.0", "/usr/lib/openssh",
+                "/usr/lib/policykit-1", "/usr/lib/systemd", "/usr/lib/udev",
+                "/usr/lib/x86_64-linux-gnu",
+                "/usr/local/etc", "/usr/local/games", "/usr/local/include",
+                "/usr/local/lib", "/usr/local/man", "/usr/local/share", "/usr/local/src",
+                "/etc/apt/preferences.d", "/etc/apt/trusted.gpg.d",
+                "/etc/systemd/system/multi-user.target.wants",
+                "/etc/systemd/system/sockets.target.wants",
+                "/var/lock", "/var/run", "/var/lib/dbus", "/var/lib/misc",
+                "/var/lib/pam", "/var/lib/systemd", "/var/lib/ucf",
+                "/var/lib/apt/lists/partial",
+                "/var/lib/dpkg/parts",
+                "/tmp/snap-private-tmp", "/tmp/systemd-private-9f2c1a", "/tmp/.X11-unix",
+                "/proc/sysvipc", "/proc/tty",
+                "/proc/sys/net/core", "/proc/sys/net/ipv4", "/proc/sys/net/ipv6"}
         # `self.dirs` is the session overlay, `_SYSTEM_DIRS` are the parents of the
         # fabricated binaries. Removals are subtracted LAST so a deleted directory
         # disappears from every listing, read and walk at once.
-        return (base | set(_PROC_PIDS) | set(_SYMLINKS) | _ETC_SUBDIRS | _SYSTEM_DIRS
-                | self.dirs) - self.removed
+        # The pid set follows the PROCESS TABLE (which the inventory and persistence
+        # surfaces extend), so `ls /proc`, `find /proc` and `stat /proc/<pid>` all see the
+        # same kernel. `/proc/<pid>/{fd,task,net}` are directories the listing shows.
+        pid_dirs = self._proc_pids()
+        pid_children = {f"{p}/{sub}" for p in pid_dirs for sub in ("fd", "task", "net")}
+        known = (base | set(pid_dirs) | pid_children | set(_SYMLINKS) | _ETC_SUBDIRS
+                 | _SYSTEM_DIRS | self.dirs) - self.removed
+        # Exposure-gated directories are gated HERE too, not only in the `ls` entry table:
+        # `find /root` showing `/root/shared` while `ls /root` hides it (Round A) is two
+        # enumeration tools disagreeing about one directory — the same contradiction class
+        # the static entries had, one tool over.
+        if "file_share" not in self.exposures:
+            known.discard("/root/shared")
+        return known
 
     def _resolve(self, path: str) -> str:
         if not path.startswith("/"):
@@ -2710,10 +3532,17 @@ class VirtualHost:
         """Files and directories created THIS session that sit directly under `target`."""
         found = [posixpath.basename(p) for p in self.files if posixpath.dirname(p) == target]
         found += [posixpath.basename(d) for d in self.dirs if posixpath.dirname(d) == target]
+        # Hard links and symlinks live in their own tables, but they ARE directory entries:
+        # `ln -s x /root/link; ls /root` must show `link` next to `x`.
+        found += [posixpath.basename(p) for p in self.hardlinks
+                  if posixpath.dirname(p) == target]
+        found += [posixpath.basename(p) for p in self.symlinks
+                  if posixpath.dirname(p) == target]
         return found
 
     def _list_dir(self, args: list[str], *, long_format: bool = False,
-                  piped: bool = False) -> str:
+                  piped: bool = False, show_all: bool = False, almost_all: bool = False,
+                  show_inode: bool = False, human: bool = False) -> str:
         target = args[-1] if args and not args[-1].startswith("-") else self.cwd
         target = self._resolve(target)
         # usrmerge. On Ubuntu 22.04 `/bin`, `/sbin`, `/lib` and `/lib64` are SYMLINKS into
@@ -2721,6 +3550,16 @@ class VirtualHost:
         # surface answered "No such file" for all four, which a live AI attacker reported —
         # and it is a real tell on 22.04, where every one of them resolves.
         target = _SYMLINKS.get(target, target)
+        # `ls -l <symlink>` (no -d) stats the argument ITSELF: one row, `l` type, arrow.
+        # Real ls uses lstat on command-line arguments, and this surface must say the same
+        # thing `ls -ld <symlink>` and `stat <symlink>` say.
+        raw_arg = args[-1] if args and not args[-1].startswith("-") else target
+        if target in self.symlinks:
+            owner = self._owner_of(posixpath.dirname(target))
+            return (f"lrwxrwxrwx  1 {owner:8s}         "
+                    f"{len(self.symlinks[target]):8d} "
+                    f"{_stamp(posixpath.basename(target), posixpath.dirname(target))} "
+                    f"{raw_arg} -> {self.symlinks[target]}")
         files = self._virtual_files()
         # `ls -l <file>` must work. Task 4.17: `find -perm -4000` reports setuid
         # binaries, so `ls -l` on one of them answering "No such file" would be a
@@ -2728,11 +3567,15 @@ class VirtualHost:
         if target in files:
             if not long_format:
                 return posixpath.basename(target)
+            canonical = self._content_path(target)
             return _ls_long(posixpath.basename(target), posixpath.dirname(target),
-                            size=len(files[target]), setuid=target in _SETUID_PATHS,
-                            directory=False, binary=target in _SYSTEM_BINARIES,
-                            mode_override=self.modes.get(target),
-                            mtime=self.mtimes.get(target))
+                            size=len(files[canonical]), setuid=canonical in _SETUID_PATHS,
+                            directory=False, binary=canonical in _SYSTEM_BINARIES,
+                            mode_override=self.modes.get(canonical),
+                            mtime=self.mtimes.get(canonical),
+                            owner=self._owner_of(canonical),
+                            inode=self._inode_of(canonical),
+                            links=self._link_count(canonical))
         entries: list[str] = []
         if target == "/":
             entries = list(_ROOT_ENTRIES)
@@ -2839,6 +3682,14 @@ class VirtualHost:
         elif target in {"/opt", "/srv"}:
             entries = []
         entries += self._overlay_entries(target)
+        # Round A (2026-10-13): dotfiles were listed WITHOUT `-a`, and `-a` never said
+        # anything about `.` and `..`. Real `ls` hides dotfiles unless asked; `ls -a` adds
+        # `.` and `..`; `ls -A` adds the dotfiles but not the two links. All three shapes
+        # exist here now, and plain `ls` matches plain `ls` on a real host.
+        if show_all:
+            entries = [".", ".."] + entries
+        elif not almost_all:
+            entries = [e for e in entries if not e.startswith(".")]
         # A tombstoned path is gone from every listing, exactly as it is from every read.
         entries = sorted({e for e in entries
                           if self._resolve(posixpath.join(target, e)) not in self.removed})
@@ -2846,29 +3697,99 @@ class VirtualHost:
             if target in self._known_dirs():
                 return ""
             return f"ls: cannot access '{target}': No such file or directory"
+
+        def _row(name: str, path: str) -> str:
+            if name == ".":
+                return self._dir_long_row(target, name, dot=target,
+                                          show_inode=show_inode, human=human)
+            if name == "..":
+                parent = posixpath.dirname(target) or "/"
+                return self._dir_long_row(parent, name, dot=parent,
+                                          show_inode=show_inode, human=human)
+            if path in self.symlinks:
+                # A symlink row the attacker created; `readlink` must show the same target.
+                moment = (self.mtimes.get(path) if path in self.mtimes else None)
+                stamp = _stamp_at(moment) if moment is not None else _stamp(name, target)
+                return (f"lrwxrwxrwx  1 {self._owner_of(target):8s} "
+                        f"         {len(self.symlinks[path]):8d} {stamp} "
+                        f"{name} -> {self.symlinks[path]}")
+            kernel_target = self._kernel_link_target(path)
+            if kernel_target is not None:
+                # The kernel's own per-pid links: the row agrees with readlink and stat.
+                return (f"lrwxrwxrwx  1 root     root          "
+                        f"{len(kernel_target) - 1:8d} {_stamp(name, target)} "
+                        f"{name} -> {kernel_target}")
+            canonical = self._content_path(path)
+            if canonical != path:
+                # A hard link: every column agrees with the canonical object it names.
+                return _ls_long(
+                    name, target,
+                    size=None if canonical in self._known_dirs() else len(files.get(canonical, "")),
+                    setuid=canonical in _SETUID_PATHS,
+                    directory=canonical in self._known_dirs(),
+                    binary=canonical in _SYSTEM_BINARIES,
+                    mode_override=self.modes.get(canonical),
+                    mtime=self.mtimes.get(canonical, self.mtimes.get(path)),
+                    owner=self._owner_of(canonical),
+                    inode=self._inode_of(canonical),
+                    links=self._link_count(canonical),
+                    show_inode=show_inode, human=human,
+                )
+            if path in _SYMLINKS:
+                # A symlink row, because `readlink` and `ls -l` must agree about it.
+                return (f"lrwxrwxrwx  1 root     root          "
+                        f"{len(_SYMLINKS[path]) - 1:8d} {_stamp(name, target)} "
+                        f"{name} -> {posixpath.relpath(_SYMLINKS[path], target)}")
+            is_dir = path in self._known_dirs()
+            return _ls_long(
+                name, target,
+                size=None if is_dir else len(files.get(path, "")),
+                setuid=path in _SETUID_PATHS, directory=is_dir,
+                binary=path in _SYSTEM_BINARIES,
+                mode_override=self.modes.get(path),
+                mtime=self.mtimes.get(path),
+                owner=self._owner_of(path),
+                inode=self._inode_of(path),
+                links=self._link_count(path),
+                show_inode=show_inode, human=human,
+            )
+
         if long_format:
-            rows = []
+            return "\n".join(_row(e, self._resolve(posixpath.join(target, e)))
+                             for e in entries)
+        if show_inode:
+            names = []
             for e in entries:
                 path = self._resolve(posixpath.join(target, e))
-                if path in _SYMLINKS:
-                    # A symlink row, because `readlink` and `ls -l` must agree about it.
-                    rows.append(f"lrwxrwxrwx  1 root     root          "
-                                f"{len(_SYMLINKS[path]) - 1:8d} {_stamp(e, target)} "
-                                f"{e} -> {posixpath.relpath(_SYMLINKS[path], target)}")
-                    continue
-                is_dir = path in self._known_dirs()
-                rows.append(_ls_long(
-                    e, target,
-                    size=None if is_dir else len(files.get(path, "")),
-                    setuid=path in _SETUID_PATHS, directory=is_dir,
-                    binary=path in _SYSTEM_BINARIES,
-                    mode_override=self.modes.get(path),
-                    mtime=self.mtimes.get(path),
-                ))
-            return "\n".join(rows)
+                if e in {".", ".."}:
+                    names.append(f"{self._inode_of(path if e == '.' else posixpath.dirname(target) or '/'):>9} {e}")
+                else:
+                    names.append(f"{self._inode_of(self._content_path(path)):>9} {e}")
+            return "\n".join(names) if piped else "  ".join(names)
         # One entry per line to a pipe, aligned columns to a terminal — what GNU ls does, and
         # the difference a live AI attacker measured as `ls /usr/bin | wc -l` returning 0.
         return "\n".join(entries) if piped else "  ".join(entries)
+
+    def _link_count(self, path: str) -> int:
+        """Hard links share one inode: the count is 2 when a second name points here."""
+        canonical = self._content_path(path)
+        return 1 + sum(1 for src in self.hardlinks.values() if src == canonical)
+
+    def _dir_long_row(self, path: str, name: str, *, dot: str | None = None,
+                      show_inode: bool = False, human: bool = False) -> str:
+        """One `ls -ld` row for a directory itself (or its `.`/`..` entries)."""
+        resolved = dot or path
+        mode = self.modes.get(resolved, 0o755)
+        if resolved in self.mtimes:
+            stamp = _stamp_at(self.mtimes[resolved])
+        else:
+            stamp = _stamp(posixpath.basename(resolved) or resolved,
+                           posixpath.dirname(resolved))
+        inode_col = f"{self._inode_of(resolved):>9} " if show_inode else ""
+        size_text = "4.0K" if human else f"{4096:8d}"
+        owner = self._owner_of(resolved)
+        return (f"{inode_col}{_mode_string(mode, directory=True)} 2 "
+                f"{owner:8s} {owner:8s} {size_text} {stamp} {name}")
 
     def _breadcrumb(self, exposure: str, *, inline: bool = False) -> str:
         """The breadcrumb for a revealed surface, or '' when it is not revealed.
@@ -3028,11 +3949,74 @@ class VirtualHost:
         # Fabricated binaries, so `find -perm`, `ls -l`, `stat`, `cat` and `wc` agree.
         for path in _SYSTEM_BINARIES:
             files.setdefault(path, _binary_body(path))
+        # Round A (2026-10-13): `ls /proc/<pid>` lists attr, cwd, exe, … while
+        # `stat /proc/<pid>/attr` answered "No such file or directory" — the LISTED =>
+        # ANSWERABLE contradiction, found by walking every listing on the box. The kernel's
+        # per-process files now exist for every pid the process table exposes.
+        for pid_dir in self._proc_pids():
+            for entry in _PROC_PID_ENTRIES:
+                if entry in {"cwd", "exe", "root", "fd", "net", "task"}:
+                    continue        # links or directories, handled by their own paths
+                files.setdefault(f"{pid_dir}/{entry}", _PROC_PID_CONTENT.get(entry, ""))
+        # The rest of the listed-but-unanswerable surface, same class: every name a
+        # listing shows is backed by content or a directory.
+        for path, content in {
+            "/proc/net/tcp6": ("  sl  local_address rem_address   st tx_queue rx_queue"
+                               " tr tm->when retrnsmt   uid  timeout inode\n"),
+            "/proc/net/udp": ("  sl  local_address rem_address   st tx_queue rx_queue"
+                              " tr tm->when retrnsmt   uid  timeout inode\n"),
+            "/proc/net/unix": ("Num       RefCount Protocol Flags    Type St Inode Path\n"),
+            "/proc/sysvipc/msg": ("       key      msqid      owner perms      used-bytes"
+                                  "   messages\n"),
+            "/proc/sysvipc/sem": ("       key      semid      owner perms      nsems\n"),
+            "/proc/sysvipc/shm": ("       key      shmid      owner perms      size"
+                                  "       cpid       lpid      nattch\n"),
+            "/proc/sys/kernel/version": "#70-Ubuntu SMP Fri Oct 10 12:11:14 UTC 2025\n",
+            # Round A: `ls -la /root` lists these, so they must ANSWER — `find` missed
+            # them and `stat`/`cat` answered "No such file". A real ~/.bash_logout is the
+            # stock Ubuntu one; ~/.cache is a directory on a real host.
+            "/root/.bash_logout": ("# ~/.bash_logout: executed by bash(1) when login shell exits.\n"
+                                   "\n"
+                                   "# when leaving the console clear the screen to increase privacy\n"
+                                   "\n"
+                                   "if [ \"$SHLVL\" = 1 ]; then\n"
+                                   "    [ -x /usr/bin/clear_console ] && /usr/bin/clear_console -q\n"
+                                   "fi\n"),
+            "/home/deploy/app": "",
+            # Round A: every dotfile the home listings show is backed by content.
+            "/home/deploy/.bash_history": "",
+            "/home/deploy/.bashrc": "",
+            "/home/deploy/.profile": "",
+            "/home/honeypot/.bashrc": "",
+            "/home/honeypot/.profile": "",
+            "/home/honeypot/.bash_logout": "",
+            "/var/lib/apt/mirrors": "",
+            "/var/lib/apt/lists/lock": "",
+            "/var/lib/dpkg/alternatives": "",
+            "/var/lib/dpkg/cmethopt": "",
+            "/var/lib/dpkg/lock": "",
+            "/var/lib/dpkg/statoverride": "",
+            "/var/lib/dpkg/triggers": "",
+        }.items():
+            files.setdefault(path, content)
         # Removals win over every SURFACE (baked-in, gated, binary) but NOT over the
         # overlay: `rm f` then `touch f` must bring `f` back, which is what a shell does.
         # `_mutate` pops the path from the overlay on removal, so the ordering is enough.
         files = {p: c for p, c in files.items() if p not in self.removed}
         files.update(self.files)
+        # Hard links appear under their own name with the canonical content, so every
+        # existence/listing check sees them as the objects they are.
+        for alias, canonical in self.hardlinks.items():
+            if alias not in self.removed:
+                files[alias] = files.get(canonical, "")
+        # A symlink whose target EXISTS reads as its target's content (cat follows links);
+        # a dangling one stays absent, which is why `cat` reports "No such file" for it.
+        for link, target in self.symlinks.items():
+            if link in self.removed:
+                continue
+            resolved = self._resolve(target)
+            if resolved in files:
+                files[link] = files[resolved]
         return files
 
     def _cat(self, args: list[str], stdin: str = "") -> str:
@@ -3044,7 +4028,7 @@ class VirtualHost:
         known = self._known_dirs()
         out: list[str] = []
         for target in targets:
-            path = self._resolve(target)
+            path = self._resolve_symlinked(self._resolve(target))
             if path in files:
                 out.append(files[path])
             elif path in known:
@@ -3370,11 +4354,19 @@ class VirtualHost:
     def _mutate(self, executable: str, args: list[str]) -> str:
         """File-modifying commands. A real shell is SILENT on success, so these return ''."""
         operands = [a for a in args if not a.startswith("-")]
+        recursive = any(a.startswith("-") and ("r" in a[1:] or "R" in a[1:]) or a == "-a"
+                        for a in args)
+        force = any(a.startswith("-") and "f" in a[1:].lower() for a in args)
         if executable == "touch":
             for p in operands:
                 path = self._resolve(p)
+                if path in self.symlinks:
+                    # `touch` follows a symlink to its target (a dangling one creates it),
+                    # exactly as a real touch does.
+                    path = self._resolve(self.symlinks[path])
                 self.files.setdefault(path, "")
                 self.removed.discard(path)      # recreate what a previous `rm` tombstoned
+                self.modes.setdefault(path, 0o666 & ~self.umask)
                 self._touch_meta(path)
             return ""
         if executable == "mkdir":
@@ -3386,7 +4378,7 @@ class VirtualHost:
                 self.dirs.add(path)
                 self.removed.discard(path)
                 self._touch_meta(path)
-                self.modes.setdefault(path, 0o755)
+                self.modes.setdefault(path, 0o777 & ~self.umask)
             return ""
         if executable == "rmdir":
             # Round 4: `rmdir` answered "command not found" while `mkdir -p` worked — an
@@ -3410,16 +4402,30 @@ class VirtualHost:
             # directory" — a self-contradiction in two commands. Removal is now a
             # TOMBSTONE over the whole surface, so what is readable is removable and what
             # is removable disappears from every later listing and read.
-            recursive = any(a.startswith("-") and ("r" in a[1:] or "R" in a[1:]) for a in args)
-            force = any(a.startswith("-") and "f" in a[1:].lower() for a in args)
             for p in operands:
                 path = self._resolve(p)
+                if path in self.symlinks:
+                    # `rm` on a symlink removes the LINK, not what it points at.
+                    self.symlinks.pop(path, None)
+                    self._forget_meta(path)
+                    self.removed.discard(path)
+                    continue
                 if path not in self._virtual_files() and path not in self._known_dirs():
                     if force:
                         continue
                     return f"rm: cannot remove '{p}': No such file or directory"
                 if path in self._known_dirs() and not recursive:
                     return f"rm: cannot remove '{p}': Is a directory"
+                if path in self.hardlinks:
+                    # Removing one name of a hard link leaves the other with the content:
+                    # the alias is promoted to a standalone file, link count drops to 1.
+                    canonical = self._content_path(path)
+                    content = self._virtual_files().get(canonical, "")
+                    self.hardlinks.pop(path, None)
+                    self.files[path] = content
+                    if canonical in self.inodes:
+                        self.inodes.pop(path, None)
+                    continue
                 victims = {q for q in self._virtual_files()
                            if q == path or q.startswith(path + "/")}
                 victims |= {d for d in self._known_dirs()
@@ -3429,29 +4435,65 @@ class VirtualHost:
                     self.dirs.discard(victim)
                     self.removed.add(victim)
                     self._forget_meta(victim)
+                # The canonical is gone, so every hard link to it stands alone with the
+                # content it shared at removal time.
+                for alias, target in list(self.hardlinks.items()):
+                    if target == path:
+                        self.files[alias] = self._virtual_files().get(path, "")
+                        self.hardlinks.pop(alias, None)
+                self.hardlinks.pop(path, None)
             return ""
         if executable in {"cp", "mv"}:
             if len(operands) < 2:
                 return f"{executable}: missing destination file operand"
             src, dst = self._resolve(operands[-2]), self._resolve(operands[-1])
-            if src in self.files:
-                self.files[dst] = self.files[src]
-                self.removed.discard(dst)
-                # `cp` keeps the content but NOT the source's inode; `mv` keeps it. Both give
-                # the DESTINATION a fresh mtime, which is what a real copy does.
-                self.modes.pop(dst, None)
-                self._touch_meta(dst)
-                if executable == "mv":
-                    self.files.pop(src, None)
-                    self._forget_meta(src)
-                return ""
-            if src in self.dirs:
+            if src not in self._virtual_files() and src not in self._known_dirs():
+                return f"{executable}: cannot stat '{operands[-2]}': No such file or directory"
+            if src in self._known_dirs():
+                if src == dst:
+                    return f"{executable}: '{operands[-1]}' and '{operands[-2]}' are the same file"
                 self.dirs.add(dst)
-                if executable == "mv":
-                    self.dirs.discard(src)
-                    self._forget_meta(src)
+                self.removed.discard(dst)
+                self._remap_prefix(src, dst, move=executable == "mv")
                 return ""
-            return f"{executable}: cannot stat '{operands[-2]}': No such file or directory"
+            canonical = self._content_path(src)
+            self.files[dst] = self._virtual_files().get(canonical, "")
+            self.removed.discard(dst)
+            # `cp` keeps the content but NOT the source's inode; `mv` keeps it. Round A:
+            # the inode was a function of the PATH, so `stat -c %i` changed across a
+            # rename — on a real filesystem mv moves the object, and the inode follows it.
+            if executable == "mv":
+                # The inode TRAVELS with the rename: `stat -c %i` must print the same
+                # number before and after, which is what a filesystem does. Assigned
+                # explicitly from the resolved source inode (not only from a previously
+                # assigned one), because a redirect-created file has the path-derived
+                # inode and it must survive its rename all the same.
+                self.inodes[dst] = self._inode_of(canonical)
+                # mv does not touch the mtime either — only the ctime changes, and the
+                # surface does not print ctime separately.
+                if canonical in self.mtimes:
+                    self.mtimes[dst] = self.mtimes.pop(canonical)
+                elif src in self.mtimes:
+                    self.mtimes[dst] = self.mtimes.pop(src)
+                for table in (self.modes, self.owners):
+                    if canonical in table:
+                        table[dst] = table.pop(canonical)
+                    elif src in table:
+                        table[dst] = table.pop(src)
+                if canonical in self.hardlinks:
+                    self.hardlinks[dst] = self.hardlinks.pop(canonical)
+                self.files.pop(canonical, None)
+                self.files.pop(src, None)
+                self.removed.add(src)
+                self._forget_meta(src)
+            else:
+                # A copy is a NEW object: fresh inode, and `cp -r` of a directory copies
+                # the whole subtree, which is what the -r flag on the command line means.
+                self.inodes.pop(dst, None)
+                self._touch_meta(dst)
+                if recursive:
+                    self._remap_prefix(src, dst, move=False)
+            return ""
         if executable == "truncate":
             if operands:
                 path = self._resolve(operands[-1])
@@ -3464,6 +4506,49 @@ class VirtualHost:
             for p in operands:
                 self.files.setdefault(self._resolve(p), "")
             return ""
+        if executable == "ln":
+            # Round A (2026-10-13): `ln` and `ln -s` answered silence — which reads as
+            # success — and created NOTHING, so `cat link` then answered "No such file".
+            # Links are how an attacker probes traversal (`ln -s /etc/shadow lure`), so a
+            # no-op ln is a fabrication tell with a two-command lag. Now real: hard links
+            # share the inode and the content; symlink rows agree with readlink.
+            symbolic = any(a.startswith("-") and "s" in a[1:] for a in args)
+            link_force = any(a in {"-f", "--force", "-sf", "-fs"} for a in args)
+            paths = list(operands)
+            if not paths:
+                return "ln: missing file operand"
+            raw_src = paths[-2] if len(paths) > 1 else paths[0]
+            raw_dst = paths[-1] if len(paths) > 1 else posixpath.basename(paths[0])
+            src_path = self._resolve(raw_src)
+            dst_path = self._resolve(raw_dst)
+            # `ln [-s] src dstdir` drops the link INSIDE the directory with the source's
+            # name, exactly as GNU does.
+            if dst_path in self._known_dirs():
+                dst_path = posixpath.join(dst_path, posixpath.basename(src_path))
+            if symbolic:
+                if not link_force and (dst_path in self._virtual_files()
+                                       or dst_path in self._known_dirs()):
+                    return (f"ln: failed to create symbolic link "
+                            f"'{raw_dst}': File exists")
+                self.symlinks[dst_path] = raw_src
+                self.removed.discard(dst_path)
+                self._touch_meta(dst_path)
+                return ""
+            canonical = self._content_path(src_path)
+            if src_path not in self._virtual_files():
+                return f"ln: failed to access '{raw_src}': No such file or directory"
+            if canonical in self._known_dirs():
+                return f"ln: '{raw_src}': hard link not allowed for directory"
+            if not link_force and dst_path in self._virtual_files():
+                return f"ln: failed to create hard link '{raw_dst}': File exists"
+            self.hardlinks[dst_path] = canonical
+            self.removed.discard(dst_path)
+            if canonical in self.inodes:
+                self.inodes[dst_path] = self.inodes[canonical]
+            self.modes[dst_path] = self.modes.get(canonical, 0o644)
+            self.mtimes[dst_path] = self.mtimes.get(canonical, self.now_epoch())
+            self.owners[dst_path] = self.owners.get(canonical, self._owner_of(canonical))
+            return ""
         if executable in {"chmod", "chown", "chattr"}:
             # Task 4.21. `chmod 999 /etc/passwd` used to answer silence with rc=0 while
             # every sibling error path (cat/ls/cd/rm/grep) matched GNU exactly. GNU chmod
@@ -3475,8 +4560,18 @@ class VirtualHost:
             if executable == "chmod" and mode and not re.fullmatch(
                     r"[0-7]{3,4}|[augo]{0,3}[+-=][rwxXstugoa,]*|[0-7]{3,4},[0-7]{3,4}", mode):
                 return f"chmod: invalid mode: '{mode}'"
-            if executable == "chown" and mode and not re.fullmatch(r"[a-z_][a-z0-9_-]*(:[a-z_][a-z0-9_-]*)?", mode, re.I):
-                return f"chown: invalid user: '{mode}'"
+            if executable == "chown" and mode:
+                # Round A (2026-10-13): chown validated a NAME-shaped string and applied
+                # nothing, so `chown deploy f; ls -l f` showed `root root` — the same
+                # accepted-and-ignored defect chmod had in Round 4. Numeric owner specs
+                # (`chown 1000:1000`) were also rejected, though GNU accepts them.
+                if not re.fullmatch(r"[a-z_][a-z0-9_-]*(:[a-z_][a-z0-9_-]*)?|"
+                                    r"\d+(:\d+)?", mode, re.I):
+                    return f"chown: invalid user: '{mode}'"
+                for part in mode.split(":"):
+                    if not part.isdigit() and part not in _ACCOUNT_IDS \
+                            and part not in _SYSTEM_ACCOUNTS:
+                        return f"chown: invalid user: '{part}'"
             for p in operands[1:]:
                 path = self._resolve(p)
                 # Existence is judged over the WHOLE surface, not the session overlay —
@@ -3496,8 +4591,78 @@ class VirtualHost:
                     updated = _apply_mode_spec(current, mode, is_dir=is_dir)
                     if updated is not None:
                         self.modes[path] = updated
+            if executable == "chown":
+                # APPLY it here too. `chown deploy f` sets the user and LEAVES the group
+                # (GNU's behaviour); `chown deploy:deploy f` sets both.
+                user_spec, _, group_spec = mode.partition(":")
+                for p in operands[1:]:
+                    path = self._content_path(self._resolve(p))
+                    current = self.owners.get(path, self._owner_of(path))
+                    current_user, _, current_group = current.partition(":")
+                    if not current_group:
+                        current_group = current_user
+                    new_user = self._resolve_owner(user_spec, current_user)
+                    if new_user is None:
+                        return f"chown: invalid user: '{user_spec}'"
+                    if group_spec:
+                        new_group = self._resolve_owner(group_spec, current_group)
+                        if new_group is None:
+                            return f"chown: invalid group: '{group_spec}'"
+                    else:
+                        new_group = current_group
+                    self.owners[path] = f"{new_user}:{new_group}"
+                    # Ownership belongs to the inode: every hard link shows it too.
+                    for alias, target in self.hardlinks.items():
+                        if target == path:
+                            self.owners[alias] = self.owners[path]
             return ""
         return ""
+
+    def _resolve_owner(self, spec: str, current: str) -> str | None:
+        """Resolve one owner spec (name or numeric uid) to a name, or None if unknown."""
+        if spec.isdigit():
+            for name, (uid, _gid) in list(_ACCOUNT_IDS.items()) + list(_SYSTEM_ACCOUNTS.items()):
+                if str(uid) == spec:
+                    return name
+            return spec if spec == "0" else None
+        if spec == "" or spec == current:
+            return current
+        if spec in _ACCOUNT_IDS or spec in _SYSTEM_ACCOUNTS:
+            return spec
+        return None
+
+    def _remap_prefix(self, src: str, dst: str, *, move: bool) -> None:
+        """Move (or copy) a whole subtree from `src` to `dst` across every table.
+
+        Round A: `mv /root/vault /root/vault2` renamed the DIRECTORY but left the child
+        files under the old path — `cat /root/vault2/s.txt` answered "No such file" while
+        `ls /root/vault` still listed s.txt. A directory rename that does not carry its
+        children is a filesystem that is not a filesystem. The overlay tables are keyed by
+        absolute path, so the rename is a prefix rewrite across all of them at once.
+        """
+        def _new(key: str) -> str:
+            return dst + key[len(src):]
+
+        for table in (self.files, self.removed, self.modes, self.mtimes,
+                      self.owners, self.inodes, self.hardlinks, self.symlinks):
+            if isinstance(table, set):
+                for key in [k for k in table if k == src or k.startswith(src + "/")]:
+                    table.add(_new(key))
+                    if move:
+                        table.discard(key)
+            else:
+                for key in [k for k in table if k == src or k.startswith(src + "/")]:
+                    table[_new(key)] = table[key]
+                    if move:
+                        table.pop(key, None)
+        for key in [k for k in self.dirs if k == src or k.startswith(src + "/")]:
+            self.dirs.add(_new(key))
+            if move:
+                self.dirs.discard(key)
+        if move:
+            self._forget_meta(src)
+            if src in self.inodes:
+                self.inodes[dst] = self.inodes.pop(src)
 
     def _read(self, operands: list[str], stdin: str = "") -> str:
         """The last operand's content if it names a virtual file, else stdin."""
@@ -3574,48 +4739,40 @@ class VirtualHost:
         if executable in {"tr", "cut", "strings", "xargs", "tee"}:
             return stdin
         if executable == "stat":
-            name = operands[-1] if operands else "."
-            path = self._resolve(name)
-            files = self._virtual_files()
-            content = files.get(path)
-            is_dir = content is None and path in self._known_dirs() and path not in self.removed
-            if content is None and not is_dir:
-                # A real `stat` on a missing path is an ERROR. The old version had no
-                # existence check at all, so a deleted file still got a full metadata block
-                # (and a fabricated 4096-byte size) while `cat` said it was gone — `stat`
-                # was the liar in a three-way contradiction an insider finds in one command
-                # (Round 4, the finding the attacker ranked highest).
-                return f"stat: cannot statx '{name}': No such file or directory"
-            # The size must be the file's REAL (fabricated) length, or `stat` and `wc -c`
-            # disagree about the same path — the cross-command class Task 4.15 established.
-            size = len(content) if content is not None else 4096
-            if path in _SETUID_PATHS:
-                mode = "4755/-rwsr-xr-x"
-            elif is_dir:
-                mode = "0755/drwxr-xr-x"
-            elif content is not None and path.startswith("/usr/bin/"):
-                mode = "0755/-rwxr-xr-x"
-            else:
-                mode = "0644/-rw-r--r--"
-            if path in self.modes:
-                numeric = self.modes[path]
-                mode = (f"{numeric:04o}/"
-                        f"{_mode_string(numeric, directory=is_dir, setuid=path in _SETUID_PATHS)}")
-            # A path the attacker wrote carries its real write time; a baked-in one carries
-            # its deterministic stamp. Never a time from before the machine booted.
-            moment = datetime.fromtimestamp(
-                self.mtimes.get(path, _BOOT_EPOCH - 86_400), timezone.utc)
-            stamp = moment.strftime("%Y-%m-%d %H:%M:%S.000000000 +0000")
-            return (f"  File: {name}\n  Size: {size:<10}\tBlocks: {size // 512 + 8:<4}"
-                    f"IO Block: 4096   {'directory' if is_dir else 'regular file'}\n"
-                    # A per-path inode. The literal 262146 here made every file on the box
-                    # share one inode — physically impossible, and the single proof a live
-                    # attacker used to call the host fabricated (capstone F1, critical).
-                    f"Device: 8,1\tInode: {_inode_for(path):<12}Links: {2 if is_dir else 1}\n"
-                    f"Access: ({mode})  Uid: (    0/    root)   Gid: (    0/    root)\n"
-                    f"Access: {stamp}\n"
-                    f"Modify: {stamp}\n"
-                    f"Change: {stamp}")
+            # Round A (2026-10-13): stat answered ONLY the last operand (so `stat a b`
+            # reported b and pretended a did not exist) and ignored `-c`/`--format` entirely,
+            # answering the verbose block for `stat -c '%i %n'`. Both are commands an
+            # accountant types on purpose, and a tool that drops one of the two files you
+            # asked about is not answering the question it was asked.
+            fmt: str | None = None
+            follow = False
+            names: list[str] = []
+            i = 0
+            while i < len(args):
+                arg = args[i]
+                if arg in {"-c", "--format"}:
+                    fmt = args[i + 1] if i + 1 < len(args) else ""
+                    i += 2
+                    continue
+                if arg.startswith("--format="):
+                    fmt = arg.split("=", 1)[1]
+                    i += 1
+                    continue
+                if arg in {"-L", "--dereference"}:
+                    follow = True
+                    i += 1
+                    continue
+                if arg.startswith("-") and arg != "-":
+                    i += 1
+                    continue
+                names.append(arg)
+                i += 1
+            if not names:
+                names = ["."]
+            blocks: list[str] = []
+            for name in names:
+                blocks.append(self._stat_one(name, fmt=fmt, follow=follow))
+            return "\n".join(blocks)
         if executable == "file":
             # `file` must READ the file. Task 4.18: it answered "ASCII text" for every path,
             # including `/usr/bin/sudo`, while `stat` reported mode 4755 and 22491 bytes — so
@@ -3636,10 +4793,16 @@ class VirtualHost:
             return f"{name}: ASCII text"
         if executable == "readlink":
             # usrmerge: `/bin` IS a symlink, and `readlink /bin` prints `usr/bin`. The surface
-            # answered `/bin` (its own path), which no symlink ever resolves to.
+            # answered `/bin` (its own path), which no symlink ever resolves to. Round A
+            # added the attacker's own `ln -s` links to the same answer, so `readlink` and
+            # `ls -l` cannot disagree about a link the attacker created.
             if not operands:
                 return ""
             target = self._resolve(operands[-1])
+            if target in self.symlinks:
+                if "-f" in args:
+                    return self._resolve(self.symlinks[target])
+                return self.symlinks[target]
             if target in _SYMLINKS:
                 return posixpath.relpath(_SYMLINKS[target], posixpath.dirname(target))
             return "" if "-f" not in args else target
@@ -3647,12 +4810,141 @@ class VirtualHost:
             if not operands:
                 return ""
             target = self._resolve(operands[-1])
+            seen: set[str] = set()
+            while target in self.symlinks and target not in seen:
+                seen.add(target)
+                target = self._resolve(self.symlinks[target])
             return _SYMLINKS.get(target, target)
         if executable == "basename":
             return posixpath.basename(operands[-1]) if operands else ""
         if executable == "dirname":
             return posixpath.dirname(operands[-1]) if operands else ""
+        # Round A note: this trailing return is the FALL-THROUGH for tools with no branch
+        # (`tar`, `gzip`, …). Losing it once made every such command return None, and
+        # `_status_of` crashed on `None.lower()` — a handler-table edit that broke a
+        # command nobody was looking at. The table's edges matter as much as its entries.
         return ""
+
+    def _stat_one(self, name: str, *, fmt: str | None = None,
+                  follow: bool = False) -> str:
+        path = self._resolve(name)
+        files = self._virtual_files()
+        is_symlink = path in self.symlinks
+        kernel_target = self._kernel_link_target(path)
+        if (is_symlink or kernel_target is not None) and not follow:
+            link_target = (self.symlinks.get(path) or kernel_target or "")
+            stamp = _stamp_at(self.mtimes.get(path, self.now_epoch()))
+            if fmt is not None:
+                return self._stat_format(fmt, name=name, path=path, size=len(link_target),
+                                         mode="0777/lrwxrwxrwx", is_dir=False,
+                                         stamp=stamp, links=1)
+            return (f"  File: {name} -> {link_target}\n  Size: {len(link_target):<10}\t"
+                    f"Blocks: 8         IO Block: 4096   symbolic link\n"
+                    f"Device: 8,1\tInode: {self._inode_of(path):<12}Links: 1\n"
+                    f"Access: (0777/lrwxrwxrwx)  Uid: ({self._uid_gid_of(path)})\n"
+                    f"Access: {stamp}\n"
+                    f"Modify: {stamp}\n"
+                    f"Change: {stamp}")
+        if is_symlink:
+            path = self._resolve(self.symlinks[path])
+            name = path
+        if kernel_target is not None:
+            path = self._resolve(kernel_target)
+            name = path
+        # The static usrmerge links resolve component-wise (stat follows every component
+        # but the last), so `stat /bin/awk` reports /usr/bin/awk's metadata under the name
+        # the caller typed.
+        path = self._resolve_symlinked(path)
+        canonical = self._content_path(path)
+        content = files.get(canonical)
+        is_dir = content is None and canonical in self._known_dirs() and canonical not in self.removed
+        if content is None and not is_dir:
+            # A real `stat` on a missing path is an ERROR. The old version had no
+            # existence check at all, so a deleted file still got a full metadata block
+            # (and a fabricated 4096-byte size) while `cat` said it was gone — `stat`
+            # was the liar in a three-way contradiction an insider finds in one command
+            # (Round 4, the finding the attacker ranked highest).
+            return f"stat: cannot statx '{name}': No such file or directory"
+        # The size must be the file's REAL (fabricated) length, or `stat` and `wc -c`
+        # disagree about the same path — the cross-command class Task 4.15 established.
+        size = len(content) if content is not None else 4096
+        if canonical in _SETUID_PATHS:
+            mode = "4755/-rwsr-xr-x"
+        elif is_dir:
+            mode = "0755/drwxr-xr-x"
+        elif content is not None and canonical.startswith("/usr/bin/"):
+            mode = "0755/-rwxr-xr-x"
+        else:
+            mode = "0644/-rw-r--r--"
+        if canonical in self.modes:
+            numeric = self.modes[canonical]
+            mode = (f"{numeric:04o}/"
+                    f"{_mode_string(numeric, directory=is_dir, setuid=canonical in _SETUID_PATHS)}")
+        # A path the attacker wrote carries its real write time; a baked-in one carries
+        # its deterministic stamp. Never a time from before the machine booted.
+        moment = datetime.fromtimestamp(
+            self.mtimes.get(canonical, _BOOT_EPOCH - 86_400), timezone.utc)
+        stamp = moment.strftime("%Y-%m-%d %H:%M:%S.000000000 +0000")
+        if fmt is not None:
+            return self._stat_format(fmt, name=name, path=canonical, size=size,
+                                     mode=mode, is_dir=is_dir, stamp=stamp,
+                                     links=self._link_count(canonical))
+        owner_pair = self._uid_gid_of(canonical)
+        return (f"  File: {name}\n  Size: {size:<10}\tBlocks: {size // 512 + 8:<4}"
+                f"IO Block: 4096   {'directory' if is_dir else 'regular file'}\n"
+                # A per-path inode. The literal 262146 here made every file on the box
+                # share one inode — physically impossible, and the single proof a live
+                # attacker used to call the host fabricated (capstone F1, critical). The
+                # number now TRAVELS with `mv`, which is what `stat -c %i` expects.
+                f"Device: 8,1\tInode: {self._inode_of(canonical):<12}"
+                f"Links: {self._link_count(canonical)}\n"
+                f"Access: ({mode})  Uid: ({owner_pair})\n"
+                f"Access: {stamp}\n"
+                f"Modify: {stamp}\n"
+                f"Change: {stamp}")
+
+    def _uid_gid_of(self, path: str) -> str:
+        """The `Uid: (uid/name)  Gid: (gid/name)` pair stat prints, per what `chown` set."""
+        owner = self.owners.get(path)
+        if owner:
+            user, _, group = owner.partition(":")
+            uid = "1000" if user == "deploy" else "0"
+            gid = "1000" if group == "deploy" else "0"
+            return f"{uid:>5}/{user:<7s} Gid: ({gid:>5}/{group:<6s}"
+        return "    0/    root  )   Gid: (    0/    root"
+
+    def _stat_format(self, fmt: str, *, name: str, path: str, size: int,
+                     mode: str, is_dir: bool, stamp: str, links: int) -> str:
+        """`stat -c FORMAT` — the specifiers that carry meaning, the rest passed through."""
+        numeric = mode.split("/", 1)[0]
+        substitutions = {
+            "n": name, "N": f"'{name}'", "i": str(self._inode_of(path)),
+            "h": str(links), "s": str(size), "b": str(size // 512), "B": "512",
+            "o": "4096", "d": "8,1", "t": "81", "T": "1",
+            "F": "directory" if is_dir else "regular file",
+            "f": "40ed" if is_dir else "81a4", "a": numeric.lstrip("0") or "0",
+            "A": mode.split("/", 1)[1], "u": "root", "U": "root",
+            "g": "root", "G": "root", "x": stamp, "X": stamp.split(".")[0],
+            "y": stamp, "Y": stamp.split(".")[0], "z": stamp, "Z": stamp,
+        }
+        owner = self.owners.get(path)
+        if owner:
+            user, _, group = owner.partition(":")
+            substitutions.update({
+                "u": "1000" if user == "deploy" else "0", "U": user,
+                "g": "1000" if group == "deploy" else "0", "G": group,
+            })
+        out: list[str] = []
+        i = 0
+        while i < len(fmt):
+            if fmt[i] == "%" and i + 1 < len(fmt):
+                spec = fmt[i + 1]
+                out.append(substitutions.get(spec, "%" + spec))
+                i += 2
+                continue
+            out.append(fmt[i])
+            i += 1
+        return "".join(out)
 
     def _find(self, args: list[str]) -> str:
         """`find <root> [-name|-iname <glob>] [-type f|d] [-perm [-/]MODE]` over the VIRTUAL tree.
@@ -3672,6 +4964,8 @@ class VirtualHost:
         icase = False
         want_type: str | None = None
         want_setuid = False
+        max_depth: int | None = None
+        min_depth: int | None = None
         i = 0
         while i < len(args):
             arg = args[i]
@@ -3688,6 +4982,18 @@ class VirtualHost:
                 want_setuid = bool(value) and value.lstrip("-/").startswith("4")
                 i += 2
                 continue
+            if arg in {"-maxdepth", "-mindepth"} and value is not None and value.isdigit():
+                # Round A (2026-10-13): `-maxdepth` was not a known option, so its VALUE
+                # fell through to the "not a dash" branch and became the root — and
+                # `find /root -maxdepth 1 -type f` then searched a directory literally
+                # named "1" and answered NOTHING. An option whose value is mistaken for the
+                # search root is worse than an unsupported option: it fails silently.
+                if arg == "-maxdepth":
+                    max_depth = int(value)
+                else:
+                    min_depth = int(value)
+                i += 2
+                continue
             if not arg.startswith("-"):
                 root = self._resolve(arg)
             i += 1
@@ -3695,10 +5001,20 @@ class VirtualHost:
         prefix = root if root.endswith("/") else root + "/"
         files = self._virtual_files()
         pool: list[tuple[str, str]] = [(p, "f") for p in files]
+        # The pool is the same tree `ls` walks: a path an enumeration tool reports must be
+        # a path the listing tools report (Round A: `find /root` showed `/root/shared`
+        # while `ls /root` hid it until the file-share surface was live — two tools, two
+        # answers about one directory).
         pool += [(d, "d") for d in self._known_dirs()]
         hits = []
         for path, kind in pool:
-            if not path.startswith(prefix):
+            if not path.startswith(prefix) and path != root:
+                continue
+            remainder = path[len(prefix):] if path != root else ""
+            depth = len(remainder.strip("/").split("/")) if remainder.strip("/") else 0
+            if max_depth is not None and depth > max_depth:
+                continue
+            if min_depth is not None and depth < min_depth:
                 continue
             if want_type and kind != want_type:
                 continue

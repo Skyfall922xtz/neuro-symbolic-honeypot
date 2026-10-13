@@ -1,0 +1,74 @@
+# =====================================================================
+# ROUND A PROBES — root-cause isolation for the accountant's findings
+# =====================================================================
+# Each block isolates one suspected defect with the smallest command
+# that distinguishes "works" from "silently wrong".
+
+# P1 — brace expansion / printf repetition (A-F1)
+echo {1..5}
+echo {1..100} | wc -w
+printf 'A%.0s' {1..5}; echo
+printf '[%d]' 1 2 3; echo
+
+# P2 — the clock must advance with REAL elapsed time (Round 1 critical re-audit)
+date '+%H:%M:%S'; sleep 3; date '+%H:%M:%S'
+date +%s; sleep 2; date +%s
+
+# P3 — mv must preserve the inode
+echo aaa > /root/mvprobe.txt; stat -c '%i %n' /root/mvprobe.txt
+mv /root/mvprobe.txt /root/mvprobe2.txt; stat -c '%i %n' /root/mvprobe2.txt
+
+# P4 — mv of a directory must carry its children
+mkdir -p /root/dprobe; echo kid > /root/dprobe/kid.txt
+mv /root/dprobe /root/dprobe2; ls -la /root/dprobe2; cat /root/dprobe2/kid.txt 2>&1
+ls /root/dprobe 2>&1
+
+# P5 — grep pattern family: regex metacharacters must match
+grep -c . /etc/passwd
+grep -c '^root' /etc/passwd
+grep -c 'r[o]t' /etc/passwd
+grep -c 'x:' /etc/passwd
+grep root /etc/passwd
+
+# P6 — find predicates beyond -name
+find /root -maxdepth 1 -type f
+find /root -type d
+find /root -name '*.txt'
+
+# P7 — ls -d must list the directory itself; ls -la shows . and ..
+ls -ld /root
+ls -la /root | head -2
+ls -ld /root/.cache
+
+# P8 — chown must apply
+chown deploy /root/u1; ls -l /root/u1
+chown deploy:deploy /root/u1; ls -l /root/u1
+chown 1000:1000 /root/u1; ls -l /root/u1
+
+# P9 — umask state and its effect on created files
+umask
+umask 077; umask
+touch /root/u3; ls -l /root/u3; umask 022
+
+# P10 — env must list what echo expands
+env | sort
+echo "PWD check:"; pwd; echo "PWD=$PWD"
+
+# P11 — stat with multiple operands reports EVERY operand
+stat /root/u1 /root/u2 2>&1 | grep File
+stat -c '%n %h' /root/u1
+
+# P12 — hardlink: one inode, shared content, Links count
+ln /root/u1 /root/u1_hard 2>&1
+stat -c '%n %i %h' /root/u1 /root/u1_hard 2>&1
+echo x >> /root/u1; cat /root/u1_hard 2>&1
+
+# P13 — symlink: created, readable, stat-shows-link
+ln -s /root/u1 /root/u1_sym 2>&1
+ls -la /root/u1_sym
+readlink /root/u1_sym
+cat /root/u1_sym
+
+# P14 — df with a path argument filters to that path
+df -h / | head -3
+df -h /root | head -3

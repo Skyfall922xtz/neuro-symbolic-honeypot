@@ -286,7 +286,9 @@ def test_crontab_exists_and_agrees_with_the_schedule() -> None:
 def test_root_ssh_directory_is_listed_and_readable() -> None:
     """`ls /root` advertised `.ssh` while `ls -la /root/.ssh` said "No such file"."""
     host = VirtualHost()
-    assert ".ssh" in host.run("ls /root").split()
+    # Round A: a real plain `ls` hides dotfiles, so presence reads through `ls -a`; the
+    # contradiction this test pins (.ssh listed but unreadable) is flag-independent.
+    assert ".ssh" in host.run("ls -a /root").split()
     listing = host.run("ls -la /root/.ssh")
     assert "No such file" not in listing and "cannot access" not in listing
     for name in ("authorized_keys", "id_ed25519", "known_hosts"):
@@ -355,7 +357,8 @@ def test_bash_history_is_present_without_any_deception() -> None:
     """The live AI attacker read its ABSENCE as evidence about the host. A root who has
     logged in has a history file, so the file is ordinary and the DECEPTION adds the lead."""
     host = VirtualHost()
-    assert ".bash_history" in host.run("ls /root").split()
+    # Round A: plain `ls` hides dotfiles now, so the presence claim reads `ls -a`.
+    assert ".bash_history" in host.run("ls -a /root").split()
     assert host.run("cat /root/.bash_history").strip()
     assert "id_ed25519" not in host.run("cat /root/.bash_history")
     host.apply_action("expose_shell")
@@ -518,7 +521,8 @@ def test_the_authenticated_account_exists() -> None:
     assert "honeypot:x:1001" in host.run("grep honeypot /etc/group")
     assert "honeypot:" in host.run("grep honeypot /etc/shadow")
     assert "honeypot" in host.run("ls /home").split()
-    assert ".ssh" in host.run("ls /home/honeypot").split()
+    # Round A: dotfiles need `-a` on a real ls; the invariant is the .ssh is there.
+    assert ".ssh" in host.run("ls -a /home/honeypot").split()
     assert "authorized_keys" in host.run("ls /home/honeypot/.ssh").split()
 
 
