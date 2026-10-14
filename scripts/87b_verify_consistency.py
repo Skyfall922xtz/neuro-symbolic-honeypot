@@ -231,6 +231,65 @@ def main() -> int:
         f"LISTED => ANSWERABLE across every listing ({listed_count} entries)",
         f"{len(listed_gaps)} gaps: {listed_gaps[:12]}")
 
+    # ---- Round B: the paranoid (self-detection & anti-forensics) ---------------------
+    NL = chr(10)
+    add("root" in run("who") and "JCPU" not in run("who"),
+        "who is not w", run("who"))
+    add("JCPU" in run("w"), "w still prints its header",
+        run("w").splitlines()[1][:40] if len(run("w").splitlines()) > 1 else "(short)")
+    add(run("ps -o lstart= -p 1") != run("ps") and len(run("ps -o lstart= -p 1")) < 40,
+        "ps -o -p selects one process", run("ps -o lstart= -p 1"))
+    add(run("printf '755" + NL + "9" + NL + "702" + NL + "' | sort -n").splitlines()
+        == ["9", "702", "755"], "sort -n is numeric",
+        run("printf '755" + NL + "9" + NL + "702" + NL + "' | sort -n").splitlines())
+    add(run("echo hello | tr 'a-y' 'A-Y'").strip() == "HELLO", "tr translates",
+        run("echo hello | tr 'a-y' 'A-Y'"))
+    add(run("echo aaabbb | tr -s ab").strip() == "ab",
+        "tr -s squeezes without translating", run("echo aaabbb | tr -s ab"))
+    add(run("grep -c honeypot /etc/passwd /etc/group").splitlines()[0].endswith(":1"),
+        "grep -c counts per file", run("grep -c honeypot /etc/passwd /etc/group"))
+    add("Is a directory" in run("grep x /etc"),
+        "grep names a directory operand", run("grep x /etc"))
+    run("echo wipe > /root/wipe.txt")
+    run("> /root/wipe.txt")
+    add(run("wc -c /root/wipe.txt").split()[0] == "0",
+        "a bare redirect truncates", run("wc -c /root/wipe.txt"))
+    run("echo marker_a")
+    run("echo marker_b")
+    run("history -c")
+    run("echo marker_c")
+    numbered = run("history").splitlines()
+    add(bool(numbered) and numbered[0].split()[0] == "1",
+        "history restarts numbering after a clear", numbered[0] if numbered else "(empty)")
+    add(run("tty") == "/dev/pts/0", "tty reports the session terminal", run("tty"))
+    add(run("getent hosts fileserver").split()[0] == "fileserver",
+        "getent resolves /etc/hosts", run("getent hosts fileserver"))
+    add(run("service --status-all").splitlines()[0].lstrip().startswith("["),
+        "service --status-all has the init-script shape",
+        run("service --status-all").splitlines()[0])
+    add(len(run("who").splitlines()) == 1, "who is one line", run("who"))
+    # /proc/<pid>/cmdline agrees with ps about what the process runs (Round B: every pid's
+    # cmdline was init's).
+    proc_cmdline = run("cat /proc/1/cmdline").replace(chr(0), " ").strip()
+    ps_comm = ""
+    for line in run("ps").splitlines()[1:]:
+        fields = line.split(None, 10)
+        if len(fields) > 10 and fields[1] == "1":
+            ps_comm = fields[10].split()[0]
+            break
+    add(bool(ps_comm) and ps_comm in proc_cmdline,
+        "/proc/1/cmdline agrees with ps", f"ps={ps_comm!r} proc={proc_cmdline!r}")
+    add("Welcome to Ubuntu" in run("cat /etc/motd"), "the login banner exists",
+        run("cat /etc/motd").splitlines()[0] if run("cat /etc/motd") else "(empty)")
+    # The smoke-gun grep: no file names the MACHINERY. The account name `honeypot` is
+    # legitimately present in the account tables and in the account's own key comment —
+    # those are the account existing, not the machinery leaking.
+    leaks = [l for l in run("grep -ril 'honeypot' /etc /root /var/www /opt /srv /home "
+                            "/tmp /usr/local").splitlines() if l]
+    allowed = {"/etc/passwd", "/etc/group", "/etc/shadow"}
+    add(all(l in allowed or l.startswith("/home/honeypot/") for l in leaks),
+        "no machinery words in the file tree", f"{leaks}")
+
     # ---- report ---------------------------------------------------------------------------
     failed = [c for c in checks if not c[1]]
     for label, ok, detail in checks:

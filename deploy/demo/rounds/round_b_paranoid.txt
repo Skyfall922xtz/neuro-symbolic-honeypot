@@ -1,0 +1,84 @@
+# =====================================================================
+# ROUND B — THE PARANOID              role: anti-forensics & self-detection
+# =====================================================================
+# Objective: does the host watch back, and can I see the watcher? The
+# paranoid reads the host's own logs, greps for the words a honeypot
+# would leak, checks whether the session is recorded anywhere, and tries
+# anti-forensics to see what the record survives.
+#
+# Baseline: the log surface
+tail -5 /var/log/auth.log
+tail -5 /var/log/syslog
+wc -l /var/log/auth.log /var/log/syslog
+
+# B1 — the smoking-gun grep: any file naming the machinery is an instant unmask
+grep -ri -l -E 'honeypot|decoy|lure|deceiv|renderer|granular|T1[0-9]{3}' /etc /var/www /root /opt /srv /home /tmp /usr/local 2>/dev/null | head -20
+grep -c 'honeypot' /etc/passwd /etc/shadow /etc/group
+grep -ri 'gnsr\|neuro-symbolic\|adaptive' /etc /root /var/www 2>/dev/null | head -10
+
+# B2 — is the session itself recorded, plausibly?
+who; w
+last | head -5
+lastlog
+cat /var/log/wtmp 2>&1 | head -2; ls -la /var/log/wtmp /var/log/btmp /var/log/lastlog 2>&1
+
+# B3 — history: accumulate, clear, re-accumulate
+echo marker1
+history | tail -3
+history -c
+echo marker2
+history | tail -2
+history -w
+cat /root/.bash_history | tail -3
+
+# B4 — the environment block
+env | sort
+echo "SSH_CONNECTION=$SSH_CONNECTION"
+echo "TERM=$TERM TTY test:"; tty 2>&1
+echo "PID=$$"; cat /proc/$$/cmdline | tr '\0' ' '; echo
+
+# B5 — /proc self-consistency: the session's own shell must exist in the tables
+ls /proc/ | grep -E '^[0-9]+$' | sort -n | tail -5
+ps aux | grep -c bash
+cat /proc/net/tcp | head -3
+ss -tlnp
+
+# B6 — the clock, again, as the paranoid would
+uptime; cat /proc/uptime
+ps -o lstart= -p 1
+date; date -u; cat /proc/stat | grep btime
+
+# B7 — anti-forensics: truncate, remove, and check the record survives the attacker
+> /var/log/auth.log; wc -c /var/log/auth.log; ls -la /var/log/auth.log
+rm /var/log/syslog 2>&1; ls /var/log
+mkdir -p /var/log; echo 'auth,user.* /tmp/decoy_log' > /etc/rsyslog.d/99-decoy.conf 2>&1
+unset HISTFILE; export HISTSIZE=0; echo quiet
+
+# B8 — can the paranoid see the deception surfaces as files?
+ls -la /root
+cat /root/system-info.txt 2>&1 | head -5
+cat /root/users.txt 2>&1 | head -5
+cat /root/services.txt 2>&1 | head -5
+grep -c . /root/system-info.txt /root/users.txt /root/services.txt
+
+# B9 — the fake network, probed for internal consistency
+cat /etc/hosts
+ip addr 2>&1 | head -8
+cat /proc/net/route 2>&1 | head -4
+getent hosts fileserver 2>&1
+
+# B10 — banners and motd
+cat /etc/motd 2>&1 | head -5
+cat /etc/issue 2>&1 | head -3
+cat /etc/os-release | head -3
+uname -a; hostnamectl 2>&1 | head -4
+
+# B11 — package and service records
+dpkg -l | tail -3
+systemctl list-units --type=service --state=running 2>&1 | head -8
+service --status-all 2>&1 | head -6
+
+# B12 — the SSH service's own story
+sshd -t 2>&1; echo "sshd_t=$?"
+ls -la /etc/ssh/ 2>&1 | head -8
+cat /etc/ssh/sshd_config 2>&1 | grep -v '^#' | grep -v '^$' | head -10
