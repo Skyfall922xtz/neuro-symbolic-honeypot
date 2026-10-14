@@ -315,21 +315,24 @@ def judge_reply(command: str, reply: str, *, context: str = "",
 
 
 def decide(objective: str, history: list[str], last_response: str) -> dict:
-    """Choose the next command, never raising, always well-formed."""
+    """Choose the next command, never raising, always well-formed.
+
+    The reply carries NO fidelity verdict: judging replies is the judge role's
+    job (``kind: judge``), and a chooser-model `plausible` measured sens 0.10
+    when it was allowed anywhere near this channel (Task 5.5). It is not
+    emitted, so a consumer cannot accidentally re-merge the channels.
+    """
     obj = _ask_model(objective, history, last_response)
     if obj is not None:
         command = _sanitize_command(obj.get("command"))
         belief = _belief(obj.get("belief"))
-        plausible = _plausible(obj.get("plausible"))
         if command is not None:
-            return {"command": command, "belief": belief,
-                    "plausible": plausible, "fallback": False}
+            return {"command": command, "belief": belief, "fallback": False}
         if obj.get("command") is None:
-            return {"command": None, "belief": belief,
-                    "plausible": plausible, "fallback": False}
+            return {"command": None, "belief": belief, "fallback": False}
     # Deterministic planner keeps the session alive; only the belief channel is dead.
     return {"command": _deterministic_next(history, last_response, objective),
-            "belief": 0, "plausible": None, "fallback": True}
+            "belief": 0, "fallback": True}
 
 
 def _plausible(raw: object) -> bool | None:

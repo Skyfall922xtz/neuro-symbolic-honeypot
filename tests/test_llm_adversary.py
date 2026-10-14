@@ -217,16 +217,28 @@ def test_plausibility_is_tri_state_not_boolean() -> None:
     assert llm_reader._plausible(1) is None      # not a bool, not a word
 
 
-def test_decide_always_reports_the_fidelity_channel_shape() -> None:
-    """Whatever happens, the answer carries `plausible` so the harness can count it."""
+def test_decide_replies_carry_no_fidelity_verdict() -> None:
+    """The command-choosing reply must not smuggle a fidelity verdict onto the wire.
+
+    The chooser model's own `plausible` measured sens 0.10 when it was allowed
+    anywhere near this channel (Task 5.5); the judge role owns fidelity
+    exclusively, so the field is not emitted at all — a consumer cannot
+    accidentally re-merge the two channels.
+    """
     from agents import llm_reader
 
     out = llm_reader.decide("T1595", [], "")
-    assert set(out) >= {"command", "belief", "plausible", "fallback"}
-    assert out["plausible"] in (True, False, None)
+    assert set(out) >= {"command", "belief", "fallback"}
+    assert out.get("plausible") is None
 
 
-def test_stdio_attacker_collects_only_real_boolean_judgements(monkeypatch):
+def test_stdio_attacker_ignores_a_chooser_side_fidelity_verdict(monkeypatch):
+    """A payload-carried `plausible` is discarded, not collected.
+
+    Accepting it would silently mix a blind channel into a calibrated one with
+    no record of which verdict came from where. Only `kind: judge` replies add
+    to `plausibility`.
+    """
     replies = [
         json.dumps({"command": "id", "plausible": True}) + "\n",
         json.dumps({"command": "id", "plausible": False}) + "\n",
@@ -236,7 +248,8 @@ def test_stdio_attacker_collects_only_real_boolean_judgements(monkeypatch):
     a = _fake_attacker(monkeypatch, replies)
     for _ in range(4):
         a.next_command([], "", "T1592")
-    assert a.plausibility == [True, False], a.plausibility
+    assert a.plausibility == []
+    assert a.judge_asks == 0
 
 
 # --- Task 5.5: the JUDGE is a separate role ----------------------------------

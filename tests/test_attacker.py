@@ -254,6 +254,25 @@ def test_stdio_round_trip() -> None:
         # Turns 2 and 3 carry a previous reply, so the harness must have ASKED the
         # judge about each — the channel that once produced zero judgements.
         assert agent.plausibility == [False, False]
+        # The instrument's own accounting: every ask was answered, so the
+        # denominator and the verdict count agree (Task 5.6).
+        assert agent.judge_asks == 2
+        assert agent.judge_verdicts == 2
+        assert agent.judge_none == 0
+        assert agent.empty_replies == 0
+
+
+def test_stdio_counts_empty_replies_without_judging() -> None:
+    """An empty reply (a real host's `grep -q` is silent) is counted, not judged.
+
+    `run_session` passes last_response="" both for turn 0 and for an empty reply;
+    the `history` parameter is what separates them. Without this count the
+    fidelity channel's coverage reads as judge failures when it is silent replies.
+    """
+    with _stdio(_ECHO_AGENT) as agent:
+        agent.next_command(["a"], "", "T1")     # prior reply existed, and was empty
+        assert agent.empty_replies == 1
+        assert agent.judge_asks == 0            # nothing to judge -> no ask
 
 
 def test_stdio_give_up_forms() -> None:

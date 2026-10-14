@@ -129,6 +129,23 @@ def main() -> int:
         "the per-reply fidelity channel produced judgements",
         f"{canned['replies_judged']} replies judged in the canned arm")
 
+    # 2c. The INSTRUMENT's own coverage (Task 5.6). A verdict the judge DECLINED to
+    # give is a lost sample, not evidence about the reply — and a reply with EMPTY
+    # text (a real host's `grep -q` is silent too) is skipped by the harness, so the
+    # fidelity channel covers non-empty replies only. Both numbers are recorded so
+    # the sample floor can be read: verdicts are only ever asked of non-empty replies.
+    for _name, _arm in (("canned", canned), ("rendered", rendered),
+                        ("generative", generated)):
+        _asks = _arm.get("judge_asks", 0)
+        _none = _arm.get("judge_none", 0)
+        _empty = _arm.get("empty_replies", 0)
+        _why = _arm.get("judge_none_why", {})
+        add(True, f"judge coverage is recorded in {_name}",
+            f"{_asks} judge asks -> {_arm['replies_judged']} verdicts, {_none} unanswered"
+            + (f" ({'; '.join(f'{k}: {v}' for k, v in sorted(_why.items()))})"
+               if _why else " (no unanswered asks)")
+            + f"; {_empty} replies were EMPTY (grep -q / no-match) and judged nothing")
+
     # 3. The fidelity channel is a WORKING INSTRUMENT -----------------------------
     # A gate must not assert a claim the data cannot carry. What is assertable is that
     # the instrument is valid: it produced judgements, its rate is not degenerate
