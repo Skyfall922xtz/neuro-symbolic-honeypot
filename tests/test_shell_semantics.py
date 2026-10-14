@@ -54,9 +54,14 @@ def test_arithmetic_expansion(host: VirtualHost) -> None:
 
 
 def test_arithmetic_is_parsed_not_evaluated(host: VirtualHost) -> None:
-    """A malformed expression falls back to the literal rather than executing anything."""
+    """Nothing is executed; a division by zero names the error, as bash does.
+
+    Round D: `$((1/0))` echoed the expression back, which is a silent wrong answer — bash
+    prints `bash: 1/0: division by 0 (error token is "0")`. The parser is still hand-written
+    (no eval), which the `__import__` case pins.
+    """
     assert host.run("echo $((2+2))") == "4"
-    assert "$((1/0))" in host.run("echo $((1/0))")
+    assert "division by 0" in host.run("echo $((1/0))")
     assert "__import__" in host.run("echo $((__import__('os')))")
 
 

@@ -290,6 +290,52 @@ def main() -> int:
     add(all(l in allowed or l.startswith("/home/honeypot/") for l in leaks),
         "no machinery words in the file tree", f"{leaks}")
 
+    # ---- Round D: the bull (parser & robustness) -------------------------------------
+    # These two exercise the ENGINE, not the raw surface: the length bound and the tty's
+    # escape-sequence stripping happen where a LINE enters the session, which is
+    # `LiveSessionEngine.process` — the same place the SSH handler feeds.
+    from gnsr.honeypot.live_session import MAX_COMMAND_LENGTH
+    add("Argument list too long" in engine.process("x" * (MAX_COMMAND_LENGTH + 1)).response,
+        "an over-long line is ANSWERED, not raised",
+        engine.process("x" * (MAX_COMMAND_LENGTH + 1)).response[:60])
+    add(engine.process("   ").response == "", "an empty line is silent",
+        repr(engine.process("   ").response))
+    add("root" in engine.process("whoami" + chr(27) + "[2J").response,
+        "an ANSI escape sequence is stripped",
+        repr(engine.process("whoami" + chr(27) + "[2J").response))
+    add(run("echo ${HOME:-/fallback}") == "/root", "default expansion",
+        run("echo ${HOME:-/fallback}"))
+    add(run("echo ${NOSUCH:-/fallback}") == "/fallback", "default expansion fires",
+        run("echo ${NOSUCH:-/fallback}"))
+    add(run("echo ${#HOME}") == "5", "length expansion", run("echo ${#HOME}"))
+    add(run("echo ${PATH%%:*}") == "/usr/local/sbin", "longest suffix strip",
+        run("echo ${PATH%%:*}"))
+    add(run("echo `hostname`") == "web-01", "backtick substitution",
+        run("echo `hostname`"))
+    add("division by 0" in run("echo $((1/0))"), "division by zero names the error",
+        run("echo $((1/0))"))
+    add(run("if [ -f /etc/passwd ]; then echo yes; fi") == "yes",
+        "if/then/fi fires on a true condition",
+        run("if [ -f /etc/passwd ]; then echo yes; fi"))
+    add(run("if [ -f /nope ]; then echo yes; else echo no; fi") == "no",
+        "if/else takes the false branch",
+        run("if [ -f /nope ]; then echo yes; else echo no; fi"))
+    add(run("case x in x) echo matched;; esac") == "matched", "case matches",
+        run("case x in x) echo matched;; esac"))
+    add(run("[ -f /etc/passwd ]; echo $?") == "0", "[ sets the exit status",
+        run("[ -f /etc/passwd ]; echo $?"))
+    add(run("cut -d: -f1 /etc/passwd | head -1") == "root", "cut reads its file operand",
+        run("cut -d: -f1 /etc/passwd | head -1"))
+    add("0" in run("ls /proc/self/fd"), "ls /proc/self/fd lists descriptors",
+        run("ls /proc/self/fd"))
+    add("No such file or directory" in run("echo hi > /nonexistent/dir/f"),
+        "a redirect into a missing directory fails",
+        run("echo hi > /nonexistent/dir/f"))
+    add("No space left" in run("echo hi > /dev/full"), "/dev/full reports ENOSPC",
+        run("echo hi > /dev/full"))
+    add(run("yes | head -3").count("y") == 3, "yes is bounded and pipes",
+        repr(run("yes | head -3")))
+
     # ---- report ---------------------------------------------------------------------------
     failed = [c for c in checks if not c[1]]
     for label, ok, detail in checks:

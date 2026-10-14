@@ -80,12 +80,21 @@ def test_fake_file_operations_do_not_modify_any_files() -> None:
 
 
 def test_input_is_bounded_to_one_line(engine) -> None:
-    with pytest.raises(ValueError, match="512 characters"):
-        engine.process("x" * 513)
-    with pytest.raises(ValueError, match="control characters"):
-        engine.process("whoami\x1b[2J")
-    with pytest.raises(ValueError, match="must not be empty"):
-        engine.process("   ")
+    """Round D: the bounds ANSWER instead of raising.
+
+    A limit that announces itself is a fingerprint: the old code raised out of `process()`,
+    so the interactive path dropped the session and the exec path printed "Input rejected:
+    ..." — a sentence no shell says. The bounds are still enforced (an over-long line never
+    reaches the pipeline), but the surface answers the way a shell does.
+    """
+    from gnsr.honeypot.live_session import MAX_COMMAND_LENGTH
+
+    over = engine.process("x" * (MAX_COMMAND_LENGTH + 1))
+    assert "Argument list too long" in over.response
+    # Control characters are stripped the way a tty strips them, and the line still runs.
+    assert "root" in engine.process("whoami\x1b[2J").response
+    # An empty line is a turn with no output — a prompt, not an error.
+    assert engine.process("   ").response == ""
 
 
 # ---------------------------------------------------------------------------

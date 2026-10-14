@@ -59,7 +59,17 @@ from ..reasoning.granular_engine import (
 from ..reasoning.log_parser import Observation, Session, session_features
 from .semantic import SemanticArm, normalized
 
-MAX_COMMAND_LENGTH = 512
+# A defensive bound on one command line. Linux' ARG_MAX is ~2 MiB, so this is a honeypot
+# limit, not a shell limit — and a limit that ANNOUNCES itself is a fingerprint. Round D
+# found the old 512-char cap raising out of `process()` (the interactive path dropped the
+# session; the exec path printed "Input rejected: …", which no shell says). The bound is
+# now generous enough for any realistic one-liner, and an over-long line is answered with
+# the error a shell gives when an argument list cannot be built.
+MAX_COMMAND_LENGTH = 8192
+
+# The session shell's pid: the process table row that owns the login, what `$$` reports,
+# and what `/proc/self` resolves to. One constant so the three cannot disagree.
+_SESSION_PID = "1188"
 
 LOG = logging.getLogger(__name__)
 
@@ -1404,6 +1414,103 @@ _PATH_TECHNIQUE_PRIOR: tuple[tuple["re.Pattern[str]", str], ...] = (    (re.comp
 _ARCHIVE_STUB = ("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03synthetic-archive\n{members}\n")
 
 
+def _strip_glob(value: str, pattern: str, *, suffix: bool, longest: bool) -> str:
+    """`${VAR#pat}`-family removal: drop the shortest/longest matching prefix or suffix."""
+    if not pattern or not value:
+        return value
+    candidates: list[str] = []
+    for index in range(len(value) + 1):
+        head, tail = value[:index], value[index:]
+        if suffix and _glob_match(tail, pattern):
+            candidates.append(head)
+        elif not suffix and _glob_match(head, pattern):
+            candidates.append(tail)
+    if not candidates:
+        return value
+    # Suffix: a LATER index is a SHORTER tail, so the last candidate is the shortest match.
+    # Prefix: a later index is a LONGER head, so the last candidate is the longest match.
+    if suffix:
+        return candidates[0] if longest else candidates[-1]
+    return candidates[-1] if longest else candidates[0]
+
+
+def _cut(args: list[str], operands: list[str], stdin: str,
+         files: dict[str, str], resolve) -> str:
+    """`cut -d DELIM -f LIST [-s]`, `cut -c LIST` — reading FILE operands too.
+
+    Round D: `cut -d: -f1 /etc/passwd` returned nothing because the operand was ignored
+    and stdin was empty. Account enumeration is `cut -d: -f1 /etc/passwd`, so a cut that
+    does not cut is a one-command tell.
+    """
+    delimiter = "\t"
+    fields: list[int] = []
+    chars: list[int] = []
+    suppress = "-s" in args or any("s" in a for a in args if a.startswith("-")
+                                   and not a.startswith("--"))
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "-d" and i + 1 < len(args):
+            delimiter = args[i + 1][:1] or "\t"
+            i += 2
+            continue
+        if arg.startswith("-d") and len(arg) > 2:
+            delimiter = arg[2:3] or "\t"
+        elif arg == "-f" and i + 1 < len(args):
+            fields = _parse_ranges(args[i + 1])
+            i += 2
+            continue
+        elif arg.startswith("-f") and len(arg) > 2:
+            fields = _parse_ranges(arg[2:])
+        elif arg == "-c" and i + 1 < len(args):
+            chars = _parse_ranges(args[i + 1])
+            i += 2
+            continue
+        elif arg.startswith("-c") and len(arg) > 2:
+            chars = _parse_ranges(arg[2:])
+        i += 1
+    text = stdin
+    if operands:
+        text = files.get(resolve(operands[-1]), "")
+    out: list[str] = []
+    for line in text.splitlines():
+        if chars:
+            out.append("".join(line[c - 1] for c in chars if 0 < c <= len(line)))
+            continue
+        parts = line.split(delimiter)
+        if len(parts) == 1 and suppress:
+            continue
+        picked = [parts[f - 1] for f in fields if 0 < f <= len(parts)]
+        if picked:
+            out.append(delimiter.join(picked))
+    return "\n".join(out)
+
+
+def _parse_ranges(spec: str) -> list[int]:
+    """`1,3-5` -> [1, 3, 4, 5]."""
+    values: list[int] = []
+    for part in spec.split(","):
+        if "-" in part:
+            start, _, stop = part.partition("-")
+            if start.isdigit() and stop.isdigit():
+                values.extend(range(int(start), int(stop) + 1))
+        elif part.isdigit():
+            values.append(int(part))
+    return values
+
+
+def _tee(args: list[str], operands: list[str], stdin: str, files: dict[str, str],
+         resolve, removed: set[str], touch) -> str:
+    """`tee FILE…` — write stdin to each file AND pass it through."""
+    for name in operands:
+        path = resolve(name)
+        append = any(a.startswith("-") and "a" in a[1:] for a in args)
+        files[path] = (files.get(path, "") + stdin) if append else stdin
+        removed.discard(path)
+        touch(path)
+    return stdin
+
+
 def _split_operators(command: str) -> list[tuple[str, str]]:
     """Split on unquoted `;`, `&&` and `||`, KEEPING the operator before each segment.
 
@@ -1711,6 +1818,12 @@ _INTERNAL_HOSTS: dict[str, str] = {
 _FOR_LOOP_RE = re.compile(
     r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.*?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
 _WHILE_LOOP_RE = re.compile(r"^while\s+(.+?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
+# Round D: `if`/`then`/`fi` and `case`/`esac` answered `bash: if: command not found` — the
+# control-flow constructs an attacker's own scripts are made of. Single-level, like the
+# loops above: nested blocks are a documented limitation, not a silent wrong answer.
+_IF_RE = re.compile(
+    r"^if\s+(.+?)\s*;\s*then\s+(.*?)(?:\s*;\s*else\s+(.*?))?\s*;\s*fi$", re.S)
+_CASE_RE = re.compile(r"^case\s+(.+?)\s+in\s+(.*?)\s*;\s*esac$", re.S)
 # The same forms located ANYWHERE in a line, so `i=1; while …; done` is recognised before
 # the `;` split tears the loop into four separate "commands".
 _LOOP_RE = re.compile(
@@ -2275,6 +2388,10 @@ class VirtualHost:
         parts = path.split("/")
         if len(parts) < 4 or parts[1] != "proc" or not parts[2].isdigit():
             return None
+        if len(parts) == 5 and parts[3] == "fd" and parts[4].isdigit():
+            # `/proc/<pid>/fd/N` is a link to the file the descriptor names; for a login
+            # shell those are the tty, which is what `ls -l /proc/self/fd` shows.
+            return self.env.get("SSH_TTY", "/dev/pts/0")
         entry = parts[3] if len(parts) == 4 else None
         if entry in {"cwd", "root"}:
             return "/"
@@ -2561,6 +2678,34 @@ class VirtualHost:
         self.history.append(command)
         return self._execute(command)
 
+    def _expand_conditional(self, command: str) -> str | None:
+        """Run an `if …; then …; [else …;] fi` or a `case … in …; esac`, or None.
+
+        Round D: these answered `bash: if: command not found` / `bash: case: command not
+        found`. An attacker's own scripts are built out of them, and `command not found`
+        for a shell keyword is a louder tell than for an obscure binary.
+        """
+        flat = re.sub(r"\s*\n\s*", " ; ", command.strip())
+        match = _IF_RE.match(flat)
+        if match:
+            condition, then_body, else_body = match.groups()
+            branch = then_body if self._test_condition(condition) else (else_body or "")
+            return self._execute(branch) if branch.strip() else ""
+        match = _CASE_RE.match(flat)
+        if match:
+            subject, body = match.groups()
+            subject = self._expand(subject).strip()
+            for clause in re.split(r";;", body):
+                clause = clause.strip()
+                if not clause:
+                    continue
+                patterns, _, action = clause.partition(")")
+                for pattern in patterns.split("|"):
+                    if _glob_match(subject, pattern.strip()):
+                        return self._execute(action.strip()) if action.strip() else ""
+            return ""
+        return None
+
     def _expand_loop(self, command: str) -> str | None:
         """Run a `for`/`while` loop the shell would run, or None when this is not a loop.
 
@@ -2631,7 +2776,12 @@ class VirtualHost:
         return ""
 
     def _test_condition(self, condition: str) -> bool:
-        """A minimal `[ ... ]` / `test` predicate, enough for a loop condition."""
+        """A minimal `[ ... ]` / `test` predicate, enough for a loop or an `if`.
+
+        Round D: only 1-part and 3-part forms were handled, so `[ -f /etc/passwd ]` (the
+        two-part FILE test, and the single most common condition anyone writes) was always
+        FALSE — an `if` that never fires is a silent wrong answer.
+        """
         text = condition.strip()
         if text.startswith("[") and text.endswith("]"):
             text = text[1:-1].strip()
@@ -2641,6 +2791,23 @@ class VirtualHost:
         parts = text.split()
         if len(parts) == 1:
             return bool(parts[0])
+        if len(parts) == 2:
+            flag, operand = parts
+            path = self._resolve(operand)
+            exists = path in self._virtual_files() or path in self._known_dirs()
+            return {
+                "-e": exists,
+                "-f": path in self._virtual_files(),
+                "-d": path in self._known_dirs(),
+                "-s": bool(self._virtual_files().get(path, "")),
+                "-r": exists,
+                "-w": exists,
+                "-x": path in _SYSTEM_BINARIES or path in _SETUID_PATHS,
+                "-L": path in self.symlinks,
+                "-h": path in self.symlinks,
+                "-z": operand == "",
+                "-n": operand != "",
+            }.get(flag, False)
         if len(parts) == 3:
             left, operator, right = parts
             try:
@@ -2670,6 +2837,9 @@ class VirtualHost:
         loop = self._expand_loop(command)
         if loop is not None:
             return loop
+        conditional = self._expand_conditional(command)
+        if conditional is not None:
+            return conditional
         outputs: list[str] = []
         for segment, operator in _split_operators(command):
             # `&&` and `||` are conditionals. `echo one || echo two` prints ONE line, because
@@ -2745,6 +2915,29 @@ class VirtualHost:
                 # link (to the shared object): `echo x >> link` changing the canonical
                 # file is what one-object-two-names means. Round A's `ln` made this matter.
                 path = self._content_path(self._follow_symlink(path))
+                # Round D: a redirect into a directory that does not exist silently
+                # "succeeded" — the overlay got a file whose parent cannot be listed, so
+                # `cat /nonexistent/dir/f` worked while `ls /nonexistent` failed. A real
+                # shell refuses the write and says so.
+                parent = posixpath.dirname(path)
+                if parent not in self._known_dirs() and parent not in {"/dev", "/proc",
+                                                                      "/sys"}:
+                    outputs.append(f"bash: {out_target[0]}: No such file or directory")
+                    self.last_status = 1
+                    stdin = ""
+                    continue
+                if path in {"/dev/full"}:
+                    outputs.append(f"bash: {out_target[0]}: write error: No space left "
+                                   "on device")
+                    self.last_status = 1
+                    stdin = ""
+                    continue
+                if path == "/dev/null":
+                    # The bit bucket: the write succeeds and nothing is stored, which is
+                    # what `/dev/null` means.
+                    stdin = ""
+                    self.last_status = 0
+                    continue
                 if out_target[1] and self.files.get(path):
                     self.files[path] = self.files[path] + stdin + "\n"
                 else:
@@ -2816,13 +3009,47 @@ class VirtualHost:
         return self._expand_globs(expanded)
 
     def _expand_variable(self, text: str) -> tuple[str, int, str]:
-        """Resolve one `$…` reference. Returns (name, characters consumed, value)."""
+        """Resolve one `$…` reference. Returns (name, characters consumed, value).
+
+        Round D: `${VAR}` worked but `${VAR:-default}` and `${#VAR}` answered NOTHING —
+        `echo ${HOME:-/fallback}` printed an empty line, which is a silent wrong answer
+        (worse than the literal text, because it looks like the variable was empty). The
+        parameter-expansion operators an attacker actually types are handled now.
+        """
         if text.startswith("${"):
             end = text.find("}")
             if end == -1:
                 return "", 0, ""
-            name = text[2:end]
-            return name, end + 1, self._env_value(name)
+            body = text[2:end]
+            consumed = end + 1
+            # ${#VAR} — the length of the value.
+            if body.startswith("#"):
+                value = self._env_value(body[1:])
+                return body, consumed, str(len(value))
+            for operator in (":-", ":=", ":+", "-"):
+                name, _, default = body.partition(operator)
+                if _ != operator or not name:
+                    continue
+                value = self._env_value(name)
+                if operator in {":-", ":="}:
+                    return name, consumed, value if value else self._expand(default)
+                if operator == ":+":
+                    return name, consumed, self._expand(default) if value else ""
+                return name, consumed, value if value else self._expand(default)
+            # ${VAR#pattern} / ${VAR##pattern} / ${VAR%pattern} / ${VAR%%pattern} —
+            # remove a matching prefix (shortest/longest) or suffix. `${PATH%%:*}` is the
+            # idiom for "everything but the last PATH entry", and answering "" was a silent
+            # wrong answer.
+            for operator in ("##", "%%", "#", "%"):
+                name, sep, pattern = body.partition(operator)
+                if not sep or not name:
+                    continue
+                value = self._env_value(name)
+                return name, consumed, _strip_glob(value, pattern,
+                                                   suffix=operator.startswith("%"),
+                                                   longest=len(operator) == 2)
+            return body, consumed, self._env_value(body)
+            return body, consumed, self._env_value(body)
         match = re.match(r"\$(\?|\$|!|#|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
         if not match:
             return "", 0, ""
@@ -2833,7 +3060,7 @@ class VirtualHost:
         if name == "?":
             return str(self.last_status)
         if name == "$":
-            return "1188"
+            return _SESSION_PID
         if name == "#":
             return "0"
         if name == "!":
@@ -2878,6 +3105,15 @@ class VirtualHost:
                 out.append(self._execute(inner).strip())
                 i = j
                 continue
+            if text[i] == "`":
+                # Round D: backtick command substitution was left literal (`echo `hostname``
+                # printed the backticks). Old-style, but every shell script written before
+                # 1995 uses it, and an attacker's one-liners still do.
+                end = text.find("`", i + 1)
+                if end != -1:
+                    out.append(self._execute(text[i + 1:end]).strip())
+                    i = end + 1
+                    continue
             out.append(text[i])
             i += 1
         return "".join(out)
@@ -2966,7 +3202,11 @@ class VirtualHost:
 
         try:
             result = expr()
-        except (ZeroDivisionError, ValueError, IndexError):
+        except ZeroDivisionError:
+            # Round D: a division by zero echoed the expression back (`$((1/0))`), which
+            # is a silent wrong answer — bash names the error and the token.
+            return f"bash: {expression.strip()}: division by 0 (error token is \"0\")"
+        except (ValueError, IndexError):
             return f"$(({expression}))"
         return str(result) if position == len(tokens) else f"$(({expression}))"
 
@@ -3214,8 +3454,29 @@ class VirtualHost:
                     self.umask = (self.umask & ~(7 << shift)) | (updated << shift)
                 return ""
             return f"umask: '{value}': invalid symbolic mode"
+        if executable in {"test", "["}:
+            # Round D: `test`/`[` were swallowed by the no-op builtin group, so
+            # `if [ -f x ]` could never be true and `[ -f x ]; echo $?` always said 0.
+            ok = self._test_condition(" ".join(args))
+            self.last_status = 0 if ok else 1
+            return ""
+        if executable == "yes":
+            # Bounded on purpose: a real `yes` floods the terminal until interrupted, and
+            # the surface cannot yield mid-line. `yes | head -3` (the shape anyone types)
+            # is exact; a bare `yes` prints a long run and stops.
+            text = " ".join(args) if args else "y"
+            return "\n".join(text for _ in range(10_000))
+        if executable == "exec":
+            # `exec 3>&1` and friends: a redirect with no command is a no-op here, and
+            # `exec <cmd>` runs the command. A real exec REPLACES the shell; the observable
+            # difference is that the session ends after a long-running command, which the
+            # surface does not model.
+            remaining = [a for a in args if ">&" not in a and "<&" not in a]
+            if not remaining:
+                return ""
+            return self._execute(" ".join(remaining))
         if executable in {"export", "set", "unset", "alias", "unalias", "read",
-                          "true", "false", ":", "test", "["}:
+                          "true", "false", ":"}:
             return ""
 
         # ---- externals -----------------------------------------------------
@@ -3757,6 +4018,8 @@ class VirtualHost:
         # same kernel. `/proc/<pid>/{fd,task,net}` are directories the listing shows.
         pid_dirs = self._proc_pids()
         pid_children = {f"{p}/{sub}" for p in pid_dirs for sub in ("fd", "task", "net")}
+        # `/proc/<pid>/task/<pid>` is the per-thread directory a thread listing shows.
+        pid_children |= {f"{p}/task/{p.rsplit('/', 1)[1]}" for p in pid_dirs}
         known = (base | set(pid_dirs) | pid_children | set(_SYMLINKS) | _ETC_SUBDIRS
                  | _SYSTEM_DIRS | self.dirs) - self.removed
         # Exposure-gated directories are gated HERE too, not only in the `ls` entry table:
@@ -3770,7 +4033,16 @@ class VirtualHost:
     def _resolve(self, path: str) -> str:
         if not path.startswith("/"):
             path = posixpath.join(self.cwd, path)
-        return posixpath.normpath(path)
+        resolved = posixpath.normpath(path)
+        # Round D: `/proc/self` is a symlink to the calling process's own pid directory, so
+        # `/proc/self/fd` and `/proc/self/cmdline` resolve to THIS session's shell. The
+        # surface answered "No such file" for them while `ls /proc` listed the pid — the
+        # LISTED => ANSWERABLE class, one directory over.
+        if resolved == "/proc/self":
+            return f"/proc/{_SESSION_PID}"
+        if resolved.startswith("/proc/self/"):
+            return f"/proc/{_SESSION_PID}/" + resolved[len("/proc/self/"):]
+        return resolved
 
     def _overlay_entries(self, target: str) -> list[str]:
         """Files and directories created THIS session that sit directly under `target`."""
@@ -3892,6 +4164,14 @@ class VirtualHost:
                                                       for p in self._proc_pids()})
         elif target in self._proc_pids():
             entries = sorted(_PROC_PID_ENTRIES)
+        elif re.fullmatch(r"/proc/\d+/fd", target):
+            # Round D: `ls /proc/self/fd` was empty while the directory existed — the fds
+            # are the first thing a script enumerates to find a session's tty or socket.
+            entries = ["0", "1", "2", "3"]
+        elif re.fullmatch(r"/proc/\d+/task", target):
+            entries = [target.split("/")[2]]
+        elif re.fullmatch(r"/proc/\d+/net", target):
+            entries = ["arp", "dev", "route", "tcp", "tcp6", "udp", "unix"]
         elif target == "/proc/net":
             entries = ["arp", "dev", "route", "tcp", "tcp6", "udp", "unix"]
         elif target == "/proc/sys":
@@ -4206,18 +4486,6 @@ class VirtualHost:
             fields = line.split(None, 10)
             if len(fields) > 10 and fields[1].isdigit():
                 pid_commands[fields[1]] = fields[10]
-        for pid_dir in self._proc_pids():
-            command = pid_commands.get(pid_dir.rsplit("/", 1)[1], "/sbin/init")
-            for entry in _PROC_PID_ENTRIES:
-                if entry in {"cwd", "exe", "root", "fd", "net", "task"}:
-                    continue        # links or directories, handled by their own paths
-                if entry == "cmdline":
-                    body = "".join(part + "\x00" for part in command.split())
-                elif entry == "comm":
-                    body = posixpath.basename(command.split()[0])
-                else:
-                    body = _PROC_PID_CONTENT.get(entry, "")
-                files.setdefault(f"{pid_dir}/{entry}", body)
         # The rest of the listed-but-unanswerable surface, same class: every name a
         # listing shows is backed by content or a directory.
         for path, content in {
@@ -4269,6 +4537,30 @@ class VirtualHost:
             "/var/lib/dpkg/triggers": "",
         }.items():
             files.setdefault(path, content)
+        # The pid trees are filled AFTER the static /proc files exist, so each pid's
+        # `net/` children can copy the same kernel view (measured: registering them before
+        # the static block left `/proc/<pid>/net/tcp6` listed but unanswerable).
+        pid_commands: dict[str, str] = {}
+        for line in self._ps().splitlines()[1:]:
+            fields = line.split(None, 10)
+            if len(fields) > 10 and fields[1].isdigit():
+                pid_commands[fields[1]] = fields[10]
+        for pid_dir in self._proc_pids():
+            command = pid_commands.get(pid_dir.rsplit("/", 1)[1], "/sbin/init")
+            for entry in _PROC_PID_ENTRIES:
+                if entry in {"cwd", "exe", "root", "fd", "net", "task"}:
+                    continue        # links or directories, handled by their own paths
+                if entry == "cmdline":
+                    body = "".join(part + "\x00" for part in command.split())
+                elif entry == "comm":
+                    body = posixpath.basename(command.split()[0])
+                else:
+                    body = _PROC_PID_CONTENT.get(entry, "")
+                files.setdefault(f"{pid_dir}/{entry}", body)
+            for name in ("arp", "dev", "route", "tcp", "tcp6", "udp", "unix"):
+                source = files.get(f"/proc/net/{name}")
+                if source is not None:
+                    files.setdefault(f"{pid_dir}/net/{name}", source)
         # Removals win over every SURFACE (baked-in, gated, binary) but NOT over the
         # overlay: `rm f` then `touch f` must bring `f` back, which is what a shell does.
         # `_mutate` pops the path from the overlay on removal, so the ordering is enough.
@@ -5129,6 +5421,14 @@ class VirtualHost:
                 # standard way to read a process table's command lines. A filter that
                 # does not filter is the same silent-failure class as `sort` without -n.
                 return _tr(args, stdin)
+            if executable == "cut":
+                # Round D: `cut -d: -f1 /etc/passwd` returned NOTHING — the file operand
+                # was ignored, so the filter only ever saw empty stdin. `cut -d: -f1` on
+                # /etc/passwd is the first half of every account-enumeration pipeline.
+                return _cut(args, operands, stdin, self._virtual_files(), self._resolve)
+            if executable == "tee":
+                return _tee(args, operands, stdin, self.files, self._resolve,
+                            self.removed, self._touch_meta)
             return stdin
         if executable in {"kill", "killall", "pkill"}:
             # Round C: `killall rsyslogd` printed nothing (reads as success) and `ps aux`
@@ -5751,6 +6051,31 @@ class LiveSessionEngine:
                 out[technique] = Fraction(str(round(score, 6)))
         return out
 
+    def _refusal(self, command: str, text: str) -> LiveTurn:
+        """A turn that answers without classifying (an empty line, an over-long line).
+
+        The shell answers these itself — bash never classifies a blank line, and an
+        argument list that cannot be built never reaches a program. They are still TURNS
+        (the session counter advances, the operator's log records them), which is why this
+        returns a LiveTurn rather than raising or returning None.
+        """
+        index = len(self.observations)
+        return LiveTurn(
+            session_id=self.session_id,
+            index=index,
+            command=command,
+            response=text,
+            action="none",
+            mode="explore",
+            verdict="unknown",
+            confidence=0.0,
+            candidate_count=0,
+            top_candidates=[],
+            uncertainty=1.0,
+            survivors=len(self.state.survivors) if self.state.survivors is not None else 0,
+            latency_ms=0.0,
+        )
+
     def _apply_path_prior(self, observed, command: str):
         """Promote the canonical technique for a well-known sensitive path (Round C).
 
@@ -5962,13 +6287,27 @@ class LiveSessionEngine:
             raise RuntimeError("session is closed")
         if not isinstance(command, str):
             raise TypeError("command must be a string")
+        # Round D: the length and control-character limits used to RAISE, and the exec path
+        # answered `Input rejected: command exceeds 512 characters` — a sentence no shell
+        # says, and the interactive path dropped the session outright. A limit is fine; a
+        # limit that announces itself is a fingerprint. The bound is now realistic
+        # (ARG_MAX-style) and an over-long line is answered the way a shell answers it.
         if len(command) > MAX_COMMAND_LENGTH:
-            raise ValueError(f"command exceeds {MAX_COMMAND_LENGTH} characters")
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in command):
-            raise ValueError("commands must not contain control characters")
+            return self._refusal(
+                command,
+                f"bash: /usr/bin/{command.split()[0][:24] if command.split() else 'sh'}: "
+                "Argument list too long")
+        # A NUL is not a character a terminal delivers — the line discipline drops it, and
+        # an ANSI escape SEQUENCE (`\x1b[2J`) is consumed by the tty before bash sees the
+        # line. Stripping only the ESC byte left `whoami[2J`, which bash would never see.
+        command = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", command)
+        command = "".join(ch for ch in command if ch == "\t" or ord(ch) >= 32)
+        command = command.replace("\t", " ")
         normalized_command = command.strip()
         if not normalized_command:
-            raise ValueError("command must not be empty")
+            # An empty line at a shell prompt produces a prompt and nothing else. It must
+            # not be an error, and it must not be silent-by-accident either: it is a turn.
+            return self._refusal(command, "")
 
         started = time.perf_counter()
         index = len(self.observations)

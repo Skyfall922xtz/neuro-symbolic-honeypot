@@ -163,6 +163,14 @@ def main() -> int:
                   f"{str(turn.action)[:34]:34} {command[:34]:34} -> {head}",
                   flush=True)
 
+        # Round D: `exit`/`logout` closes the session, and a closed engine refuses further
+        # turns (the live shell loop checks the same flag). The harness stops there rather
+        # than treating the refusal as a surface fault — the attack is over, by design.
+        if getattr(turn, "closed", False):
+            print(f"[round {args.role}] session closed by `{command}` at turn {i}",
+                  flush=True)
+            break
+
     # ---- write the evidence ------------------------------------------------
     with (out_dir / "transcript.jsonl").open("w", encoding="utf-8") as fh:
         for record in records:
