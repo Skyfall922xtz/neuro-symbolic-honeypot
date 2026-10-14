@@ -27,6 +27,7 @@ import json
 import os
 import re
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -104,6 +105,18 @@ class Reasoner(ABC):
                 context: dict | None = None) -> list[TTPProposal]:
         """Rank `candidates` for `command`, best first."""
 
+    def propose_open(self, command: str, vocabulary: set[str] | None = None,
+                     limit: int = 8, context: dict | None = None) -> list[TTPProposal]:
+        """Open recall: propose techniques with NO candidate set supplied.
+
+        The scope's "SLM-only" arm needs the model to name techniques on its own. This is
+        a concrete (non-abstract) method with a null default, so a reasoner that cannot do
+        open recall — the stub, or any model that only re-orders — degrades to "no
+        proposals" instead of breaking the interface. `vocabulary`, when given, is the set
+        of ids that are real: anything outside it is a hallucination and is dropped.
+        """
+        return []
+
 
 # ---------------------------------------------------------------------------
 # Stub — deterministic, no model
@@ -156,6 +169,19 @@ _SYSTEM_PROMPT = (
     "technique_id values supplied."
 )
 
+# The scope's "SLM-only" arm: the model proposes with NO candidate set supplied by the
+# granular layer and no symbolic constraint. Kept as a SEPARATE prompt from the re-rank
+# prompt on purpose — one prompt gets one job (Task 5.5), and asking the same model to
+# both recall and re-rank measurably degrades the recall.
+_OPEN_SYSTEM_PROMPT = (
+    "You are a cyber-defence analyst. You are given ONE attacker command observed by a "
+    "honeypot on a Linux host. Name the MITRE ATT&CK techniques that best explain the "
+    "command, using ONLY real ATT&CK technique IDs. Reply with JSON ONLY, no prose and no "
+    'markdown fences, using exactly this shape: {"ranked":[{"technique_id":"T####",'
+    '"confidence":0.0,"rationale":"short reason"}]}. Confidence is 0..1 and the list is '
+    "best first."
+)
+
 
 def build_prompt(command: str, candidates: list[str], context: dict | None = None) -> str:
     """Build the user message. Kept separate so it can be unit-tested without a server."""
@@ -173,6 +199,21 @@ def build_prompt(command: str, candidates: list[str], context: dict | None = Non
     return (
         f"Observed command:\n```\n{command}\n```{ctx_block}\n\n"
         f"Candidate techniques:\n{listing}\n\n"
+        "Return the JSON object now."
+    )
+
+
+def build_open_prompt(command: str, limit: int = 8) -> str:
+    """User message for OPEN RECALL (the SLM-only arm). No candidate list is given.
+
+    `limit` is the model's budget, NOT a filter: anything it returns beyond the limit is
+    dropped after parsing, and anything it returns that is not a real ATT&CK id is dropped
+    too. The limit exists so the SLM-only arm's candidate set is comparable to the other
+    arms' budgets rather than growing with the model's verbosity.
+    """
+    return (
+        f"Observed command:\n```\n{command}\n```\n\n"
+        f"Name at most {limit} MITRE ATT&CK techniques that explain it. "
         "Return the JSON object now."
     )
 
@@ -279,6 +320,42 @@ def extract_ranked(text: str) -> list[dict]:
     return items
 
 
+def extract_proposals(text: str) -> list[dict]:
+    """Like `extract_ranked`, but also tolerates the model RENAMING the key.
+
+    `extract_ranked` handles the two malformations Task 4.3 measured (a repeated `ranked`
+    key; concatenated objects). It does not handle the model simply calling the list
+    something else — and a small model does: a first SLM-only smoke run scored **0 on
+    every turn** because qwen2.5-3b answered ``{"techniques":[...]}`` and a parser that
+    only knows `ranked` silently returned nothing for all of them. A silent empty result
+    is the same failure class as the Task 4.3 truncation: the arm looks broken, not the
+    parser.
+
+    This keeps `extract_ranked`'s tolerance and adds: any list-valued key whose items are
+    objects carrying a `technique_id`, in document order. Order is preserved because order
+    IS the ranking.
+    """
+    if not text:
+        return []
+    items = extract_ranked(text)
+    if items:
+        return items
+    cleaned = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    found: list[dict] = []
+    for blob in _iter_json_objects(cleaned):
+        try:
+            obj = json.loads(blob)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        for value in obj.values():
+            if isinstance(value, list):
+                found.extend(x for x in value
+                             if isinstance(x, dict) and x.get("technique_id"))
+    return found
+
+
 class LlamaServerReasoner(Reasoner):
     """Client for a RUNNING llama-server. Never starts the server."""
 
@@ -316,6 +393,18 @@ class LlamaServerReasoner(Reasoner):
                 context: dict | None = None) -> list[TTPProposal]:
         if not candidates:
             return []
+        content, proposals = self._rerank_once(command, candidates, context)
+        self.last_raw = content
+        return proposals
+
+    def _rerank_once(self, command: str, candidates: list[str],
+                     context: dict | None) -> tuple[str, list[TTPProposal]]:
+        """One re-rank call, returning (raw reply, proposals) and touching NO shared state.
+
+        Split out from `propose` so it can run in a thread pool: the concurrent prefetch
+        (see `CachedReasoner.prefetch_rerank`) needs the raw reply back per call, and
+        `last_raw` is a single slot that would race between workers.
+        """
         payload: dict = {
             "messages": [
                 {"role": "system", "content": _SYSTEM_PROMPT},
@@ -335,8 +424,69 @@ class LlamaServerReasoner(Reasoner):
         )
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
-        self.last_raw = content          # kept so a cache can store the unparsed reply
-        return self._parse(content, candidates, context)
+        return content, self._parse(content, candidates, context)
+
+    def propose_open(self, command: str, vocabulary: set[str] | None = None,
+                     limit: int = 8, context: dict | None = None) -> list[TTPProposal]:
+        """Open recall over the ATT&CK vocabulary (the SLM-only arm).
+
+        Different PROMPT from `propose`, not a different code path, because the two do
+        different jobs: `propose` re-orders a supplied set, `propose_open` has to recall
+        one. The vocabulary gate is what keeps a hallucinated id out of the candidate set
+        — a model that invents `T9999` is answering with something that is not a technique,
+        and counting it would inflate the arm's candidate set with noise.
+        """
+        if not command:
+            return []
+        content, proposals = self._open_once(command, vocabulary, limit)
+        self.last_raw = content
+        return proposals
+
+    def _open_once(self, command: str, vocabulary: set[str] | None,
+                   limit: int) -> tuple[str, list[TTPProposal]]:
+        """One open-recall call. Thread-safe: no shared state, returns the raw reply."""
+        payload: dict = {
+            "messages": [
+                {"role": "system", "content": _OPEN_SYSTEM_PROMPT},
+                {"role": "user", "content": build_open_prompt(command, limit)},
+            ],
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        payload.update(self.extra_body)
+
+        resp = requests.post(f"{self.base_url}/v1/chat/completions", json=payload,
+                             timeout=self.timeout)
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+        return content, self._parse_open(content, vocabulary, limit)
+
+    def _parse_open(self, content: str, vocabulary: set[str] | None,
+                    limit: int) -> list[TTPProposal]:
+        proposals: list[TTPProposal] = []
+        seen: set[str] = set()
+        for item in extract_proposals(content):
+            tid = str(item.get("technique_id", "")).strip().upper()
+            if not tid or tid in seen:
+                continue
+            if vocabulary is not None and tid not in vocabulary:
+                continue                     # not a real technique — dropped, not counted
+            seen.add(tid)
+            try:
+                conf = float(item.get("confidence", 0.0))
+            except (TypeError, ValueError):
+                conf = 0.0
+            proposals.append(TTPProposal(
+                technique_id=tid,
+                confidence=max(0.0, min(1.0, conf)),
+                rationale=(item.get("rationale") or "")[:300] or None,
+                source="llm-open",
+            ))
+            if len(proposals) >= limit:
+                break
+        return proposals
 
     def _parse(self, content: str, candidates: list[str],
                context: dict | None) -> list[TTPProposal]:
@@ -344,7 +494,7 @@ class LlamaServerReasoner(Reasoner):
         allowed = set(candidates)
         proposals: list[TTPProposal] = []
         seen: set[str] = set()
-        for item in extract_ranked(content):
+        for item in extract_proposals(content):
             tid = str(item.get("technique_id", "")).strip()
             if tid not in allowed or tid in seen:   # model must not invent or repeat
                 continue
@@ -474,6 +624,58 @@ class CachedReasoner(Reasoner):
     def _key(name: str, command: str, candidates: list[str]) -> str:
         return json.dumps([name, command, list(candidates)], ensure_ascii=False)
 
+    def _open_key(self, command: str, limit: int) -> str:
+        return json.dumps(["open", self.name, command, limit], ensure_ascii=False)
+
+    def prefetch_open(self, commands: list[str], vocabulary: set[str] | None = None,
+                      limit: int = 8, workers: int = 8) -> int:
+        """Fill the open-recall cache CONCURRENTLY; `propose_open` then replays it.
+
+        WHY THIS EXISTS. The model's COMPUTE is fast — measured `eval_duration` 0.3 s for a
+        23-token reply — but one sequential HTTP request to Ollama costs ~5 s of wall time
+        on this host, so per-request overhead dominates by ~15x. Eight concurrent requests
+        cut the per-call cost to ~1.1 s (measured), the difference between a 393-command
+        sweep taking ~33 minutes and taking ~7. The ANSWERS ARE IDENTICAL — same prompt,
+        same `temperature=0`, same parser; only the transport is parallel. The latency a
+        single-command deployment actually sees is measured SEPARATELY and reported as
+        such, because a concurrent throughput figure would flatter it.
+        """
+        inner = getattr(self.inner, "_open_once", None)
+        todo = [c for c in dict.fromkeys(commands)
+                if c and self._open_key(c, limit) not in self._cache]
+        if not todo or inner is None:
+            return 0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outs = list(pool.map(lambda c: inner(c, vocabulary, limit), todo))
+        for command, (raw, proposals) in zip(todo, outs):
+            self._cache[self._open_key(command, limit)] = {
+                "raw": raw, "proposals": [p.as_dict() for p in proposals]}
+        # Each prefilled entry WAS a model request — count it, exactly like the
+        # single-call path in `propose`. Without this the stats under-count every
+        # prefetch-driven run to model_calls=0, which the gate (rightly) reads as
+        # "the model was never queried". That false negative made gate 89 fail on a
+        # run that had spent 1899 s of real inference filling the cache.
+        self.misses += len(todo)
+        self.flush()
+        return len(todo)
+
+    def prefetch_rerank(self, calls: list[tuple[str, list[str], dict | None]],
+                        workers: int = 8) -> int:
+        """The same concurrent fill for the re-rank path. `calls` are (cmd, cands, ctx)."""
+        inner = getattr(self.inner, "_rerank_once", None)
+        todo = [(c, list(cands), ctx) for c, cands, ctx in calls
+                if c and cands and self._key(self.name, c, list(cands)) not in self._cache]
+        if not todo or inner is None:
+            return 0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outs = list(pool.map(lambda t: inner(t[0], t[1], t[2]), todo))
+        for (command, candidates, _ctx), (raw, proposals) in zip(todo, outs):
+            self._cache[self._key(self.name, command, candidates)] = {
+                "raw": raw, "proposals": [p.as_dict() for p in proposals]}
+        self.misses += len(todo)   # same accounting as prefetch_open
+        self.flush()
+        return len(todo)
+
     def propose(self, command: str, candidates: list[str],
                 context: dict | None = None) -> list[TTPProposal]:
         if not candidates:
@@ -490,6 +692,32 @@ class CachedReasoner(Reasoner):
         # is undiagnosable after the fact — which is exactly what happened in Task 4.3,
         # where 23% of replies were discarded by a too-strict parser and the only way to
         # find out why was to re-query the model.
+        self._cache[key] = {
+            "raw": getattr(self.inner, "last_raw", None),
+            "proposals": [p.as_dict() for p in proposals],
+        }
+        self.flush()
+        return proposals
+
+    def propose_open(self, command: str, vocabulary: set[str] | None = None,
+                     limit: int = 8, context: dict | None = None) -> list[TTPProposal]:
+        """Memoised open recall. Cached on (name, command, limit).
+
+        The vocabulary is NOT part of the key: it is a validity filter applied to the
+        model's answer, not an input to the model, so the same question has the same
+        answer whether the filter is the full active set or a closed one. Putting it in
+        the key would re-query the model once per label-space condition for no reason.
+        """
+        if not command:
+            return []
+        key = self._open_key(command, limit)
+        cached = self._cache.get(key)
+        if cached is not None:
+            self.hits += 1
+            stored = cached["proposals"] if isinstance(cached, dict) else cached
+            return [TTPProposal(**p) for p in stored]
+        self.misses += 1
+        proposals = self.inner.propose_open(command, vocabulary, limit, context)
         self._cache[key] = {
             "raw": getattr(self.inner, "last_raw", None),
             "proposals": [p.as_dict() for p in proposals],

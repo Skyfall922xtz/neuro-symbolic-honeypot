@@ -236,6 +236,49 @@ def test_cache_stats_are_reported() -> None:
     assert cache.stats == {"cached_calls": 1, "model_calls": 1, "cache_entries": 1}
 
 
+class _Prefetchable(_Counting):
+    """Inner reasoner exposing the thread-safe hooks that prefetch fills call."""
+
+    name = "prefetchable"
+
+    def _open_once(self, command, vocabulary, limit):
+        self.calls += 1
+        return ("{\"ranked\":[]}", [TTPProposal("T1", 0.5, source="llm-open")])
+
+    def _rerank_once(self, command, candidates, context):
+        self.calls += 1
+        return ("raw", [TTPProposal(t, 0.5, source="llm") for t in candidates])
+
+
+def test_prefetch_fill_counts_as_model_calls(tmp_path: Path) -> None:
+    """A prefilled cache entry WAS a model request — stats must say so.
+
+    The concurrent fill wrote straight into `_cache` without touching `misses`, so
+    every prefetch-driven artifact recorded model_calls=0 even after 1899 s of real
+    inference. Gate 89 reads that as "the model was never queried" and (correctly)
+    refuses the run — the counter, not the gate, was wrong.
+    """
+    inner = _Prefetchable()
+    cache = CachedReasoner(inner, tmp_path / "c.json")
+    assert cache.prefetch_open(["whoami", "id", "uname"], vocabulary=None) == 3
+    assert inner.calls == 3
+    assert cache.stats["model_calls"] == 3
+    # Replaying a prefetched key is a HIT, not a second model call.
+    cache.propose_open("whoami", None)
+    assert cache.stats == {"cached_calls": 1, "model_calls": 3, "cache_entries": 3}
+
+
+def test_prefetch_rerank_counts_as_model_calls(tmp_path: Path) -> None:
+    """Same accounting on the re-rank path."""
+    inner = _Prefetchable()
+    cache = CachedReasoner(inner, tmp_path / "c.json")
+    n = cache.prefetch_rerank([("whoami", ["T1", "T2"], None),
+                               ("id", ["T1"], None)])
+    assert n == 2
+    assert inner.calls == 2
+    assert cache.stats == {"cached_calls": 0, "model_calls": 2, "cache_entries": 2}
+
+
 # --- Task 4.3: extract_ranked — the repeated-object bug ----------------------
 from gnsr.reasoning.reasoner import extract_ranked  # noqa: E402
 
