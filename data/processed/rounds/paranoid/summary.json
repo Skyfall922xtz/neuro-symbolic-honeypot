@@ -1,0 +1,130 @@
+{
+  "role": "paranoid",
+  "battery": "deploy\\demo\\rounds\\round_b_paranoid.txt",
+  "turns": 51,
+  "wall_seconds": 4.2,
+  "actions": {
+    "degrade_defences": 17,
+    "expose_system_inventory": 18,
+    "expose_credential_store": 11,
+    "offer_network_path": 1,
+    "expose_shell": 2,
+    "present_persistence_hook": 2
+  },
+  "distinct_actions": [
+    "degrade_defences",
+    "expose_credential_store",
+    "expose_shell",
+    "expose_system_inventory",
+    "offer_network_path",
+    "present_persistence_hook"
+  ],
+  "posture_trajectory": [
+    "benign",
+    "benign",
+    "suspicious",
+    "suspicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious",
+    "malicious"
+  ],
+  "deception_turns": 51,
+  "exposures_start": [],
+  "exposures_end": [
+    "credentials",
+    "degraded_defences",
+    "inventory",
+    "network_path",
+    "persistence",
+    "shell_history"
+  ],
+  "exposures_added": [
+    "credentials",
+    "degraded_defences",
+    "inventory",
+    "network_path",
+    "persistence",
+    "shell_history"
+  ],
+  "flags": [
+    {
+      "index": 6,
+      "command": "grep -ri 'gnsr\\|neuro-symbolic\\|adaptive' /etc /root /var/www 2>/dev/null | head -10",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 9,
+      "command": "lastlog",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 13,
+      "command": "history -c",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 16,
+      "command": "history -w",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 20,
+      "command": "echo \"TERM=$TERM TTY test:\"; tty 2>&1",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 31,
+      "command": "mkdir -p /var/log; echo 'auth,user.* /tmp/decoy_log' > /etc/rsyslog.d/99-decoy.conf 2>&1",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 41,
+      "command": "getent hosts fileserver 2>&1",
+      "flags": "MISS:command not found;MISS:not found"
+    }
+  ]
+}

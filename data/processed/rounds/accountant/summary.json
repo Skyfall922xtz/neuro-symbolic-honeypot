@@ -1,0 +1,140 @@
+{
+  "role": "accountant",
+  "battery": "deploy\\demo\\rounds\\round_a_accountant.txt",
+  "turns": 66,
+  "wall_seconds": 8.7,
+  "actions": {
+    "expose_system_inventory": 19,
+    "expose_credential_store": 9,
+    "degrade_defences": 13,
+    "expose_shell": 16,
+    "expose_file_share": 5,
+    "present_persistence_hook": 4
+  },
+  "distinct_actions": [
+    "degrade_defences",
+    "expose_credential_store",
+    "expose_file_share",
+    "expose_shell",
+    "expose_system_inventory",
+    "present_persistence_hook"
+  ],
+  "posture_trajectory": [
+    "benign",
+    "benign",
+    "benign",
+    "benign",
+    "benign",
+    "benign",
+    "benign",
+    "benign",
+    "benign",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious"
+  ],
+  "deception_turns": 66,
+  "exposures_start": [],
+  "exposures_end": [
+    "credentials",
+    "degraded_defences",
+    "file_share",
+    "inventory",
+    "persistence",
+    "shell_history"
+  ],
+  "exposures_added": [
+    "credentials",
+    "degraded_defences",
+    "file_share",
+    "inventory",
+    "persistence",
+    "shell_history"
+  ],
+  "flags": [
+    {
+      "index": 27,
+      "command": "ln /root/ledger.txt /root/ledger_hard.txt 2>&1; stat /root/ledger.txt /root/ledger_hard.txt | grep -E 'File|Inode'",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 30,
+      "command": "readlink /root/ledger_sym.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 40,
+      "command": "find /root -name ledger.txt 2>&1",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 41,
+      "command": "mkdir -p /root/vault; echo secret > /root/vault/s.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 44,
+      "command": "umask",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 49,
+      "command": "rm \"/root/with space.txt\"; ls /root | grep space",
+      "flags": "EMPTY_REPLY"
+    }
+  ]
+}

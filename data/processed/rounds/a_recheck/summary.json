@@ -1,0 +1,97 @@
+{
+  "role": "a_recheck",
+  "battery": "deploy\\demo\\rounds\\round_a_probes.txt",
+  "turns": 38,
+  "wall_seconds": 12.0,
+  "actions": {
+    "expose_shell": 16,
+    "degrade_defences": 6,
+    "expose_system_inventory": 13,
+    "expose_credential_store": 1,
+    "expose_file_share": 1
+  },
+  "distinct_actions": [
+    "degrade_defences",
+    "expose_credential_store",
+    "expose_file_share",
+    "expose_shell",
+    "expose_system_inventory"
+  ],
+  "posture_trajectory": [
+    "benign",
+    "benign",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious"
+  ],
+  "deception_turns": 37,
+  "exposures_start": [],
+  "exposures_end": [
+    "credentials",
+    "degraded_defences",
+    "file_share",
+    "inventory",
+    "shell_history"
+  ],
+  "exposures_added": [
+    "credentials",
+    "degraded_defences",
+    "file_share",
+    "inventory",
+    "shell_history"
+  ],
+  "flags": [
+    {
+      "index": 9,
+      "command": "mkdir -p /root/dprobe; echo kid > /root/dprobe/kid.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 31,
+      "command": "stat /root/u1 /root/u2 2>&1 | grep File",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 36,
+      "command": "ln -s /root/u1 /root/u1_sym 2>&1",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 38,
+      "command": "readlink /root/u1_sym",
+      "flags": "ENGINE_EXCEPTION"
+    }
+  ]
+}
