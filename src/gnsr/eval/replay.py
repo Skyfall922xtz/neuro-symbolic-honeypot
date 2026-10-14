@@ -208,6 +208,16 @@ class SystemConfig(ABC):
         passes of the same arm.
         """
 
+    def warm_sessions(self, sessions: list["ReplaySession"]) -> None:
+        """Optional prefetch hook that sees the whole session list. Default: nothing.
+
+        `warm()` gets bare commands, which suffices when an arm's one-off cost depends only
+        on the command (the semantic arm's embeddings). An SLM arm's cost also depends on
+        the CANDIDATE SET it is handed, and that set is derived from the observation row —
+        so such an arm needs the sessions, not just the commands. The two hooks exist
+        because those are two genuinely different shapes of one-off cost.
+        """
+
     def metrics(self) -> dict:
         """Optional arm-specific metrics merged into the harness result. Default: none."""
         return {}
@@ -310,22 +320,44 @@ class SLMReasonerConfig(GranularConfig):
         self.max_candidates = max_candidates
         self.name = name or f"FULL: granular+KG+SLM({getattr(reasoner, 'name', '?')})"
 
-    def predict(self, observation: ReplayObservation) -> Prediction:
+    def _question(self, observation: ReplayObservation):
+        """The (candidates, context, verdict) this arm hands the model for one observation.
+
+        Shared by `predict` and `warm_sessions` so the prefetch asks the model EXACTLY the
+        question the scoring pass will ask — if the two ever diverged, the cache would miss
+        on every observation and the sweep would silently run at model speed again.
+        """
         from ..reasoning.granular_engine import classify
 
-        t0 = time.perf_counter()
         v = classify(observation.row, self.ref, self.kg)
-        granular_order = [t for t, _ in v.ranked]
-        candidates = granular_order[: self.max_candidates]
-        if not candidates:
-            dt = (time.perf_counter() - t0) * 1000
-            return Prediction(top1=None, ranked=[], candidate_set=[], latency_ms=dt)
-
+        candidates = [t for t, _ in v.ranked][: self.max_candidates]
         context = {
             "memberships": {t: str(mu) for t, mu in v.ranked},
             "technique_names": {t: (self.kg.name(t) if self.kg else None) for t in candidates},
             "kg_tactics": ([self.kg.tactic_label(a) for a in v.tactics] if self.kg else []),
         }
+        return candidates, context, v
+
+    def warm_sessions(self, sessions: list[ReplaySession]) -> None:
+        """Prefetch the re-rank cache for every observation, concurrently."""
+        prefetch = getattr(self.reasoner, "prefetch_rerank", None)
+        if prefetch is None:
+            return
+        calls = []
+        for s in sessions:
+            for o in s.observations:
+                candidates, context, _v = self._question(o)
+                if candidates:
+                    calls.append((o.command, candidates, context))
+        prefetch(calls)
+
+    def predict(self, observation: ReplayObservation) -> Prediction:
+        t0 = time.perf_counter()
+        candidates, context, v = self._question(observation)
+        if not candidates:
+            return Prediction(top1=None, ranked=[], candidate_set=[],
+                              latency_ms=(time.perf_counter() - t0) * 1000)
+        granular_order = [t for t, _ in v.ranked]
         proposals = self.reasoner.propose(observation.command, candidates, context)
         # Defence in depth: `LlamaServerReasoner` already rejects ids outside the candidate
         # set, but the guarantee that the model may only RE-ORDER must hold for ANY
@@ -342,6 +374,108 @@ class SLMReasonerConfig(GranularConfig):
     def metrics(self) -> dict:
         stats = getattr(self.reasoner, "stats", None)
         return {"slm": dict(stats)} if stats else {}
+
+
+class SLMOnlyConfig(SystemConfig):
+    """Scope arm 1 — the SLM alone: the model proposes TTPs from its own knowledge.
+
+    The scope's Task 4.3 names four configs and this is the first, "SLM-only". It is the
+    FLOOR of the neuro-symbolic progression (SLM-only -> SLM+KG -> RF+KG -> Full), so it
+    is built to give the model no help at all: no granular candidate set, no knowledge
+    graph, no semantic index. The model reads one command and names techniques.
+
+    Two honest properties follow, and both are reported rather than hidden. The candidate
+    set can be no larger than the model is willing to name, so `containment@K` is capped
+    at the model's output length. And a hallucinated id — one that is not in the ATT&CK
+    vocabulary — is DROPPED, so inventing ids cannot inflate the arm's candidate set.
+    """
+
+    name = "SLM-only: model proposes from the ATT&CK vocabulary"
+
+    def __init__(self, reasoner, vocabulary: set[str] | None = None, limit: int = 8,
+                 name: str | None = None) -> None:
+        self.reasoner = reasoner
+        self.vocabulary = vocabulary
+        self.limit = limit
+        self.name = name or f"SLM-only ({getattr(reasoner, 'name', '?')})"
+
+    def predict(self, observation: ReplayObservation) -> Prediction:
+        t0 = time.perf_counter()
+        proposals = self.reasoner.propose_open(observation.command, self.vocabulary,
+                                               self.limit)
+        ranked = [p.technique_id for p in proposals]
+        dt = (time.perf_counter() - t0) * 1000
+        return Prediction(top1=ranked[0] if ranked else None, ranked=ranked,
+                          candidate_set=list(ranked), latency_ms=dt)
+
+    def warm(self, commands: list[str]) -> None:
+        """Fill the open-recall cache CONCURRENTLY, once, before scoring.
+
+        The model is asked each distinct command exactly once and the harness then replays
+        from cache, so the closed-vocabulary pass costs nothing extra. Without this the
+        sweep runs at ~5 s/command (Ollama's per-request overhead dominates its 0.3 s of
+        compute); with it, ~1.1 s. The answers are unchanged — same prompt, same
+        temperature 0 — only the transport is parallel.
+        """
+        prefetch = getattr(self.reasoner, "prefetch_open", None)
+        if prefetch is not None:
+            prefetch(commands, self.vocabulary, self.limit)
+
+    def metrics(self) -> dict:
+        stats = getattr(self.reasoner, "stats", None)
+        return {"slm": dict(stats)} if stats else {}
+
+
+class SLMKGConfig(SLMOnlyConfig):
+    """Scope arm 2 — SLM + KG: the model proposes, the knowledge graph re-ranks.
+
+    The KG contributes the one thing a model cannot know from a bare command: which
+    ATT&CK TACTIC each proposed technique serves. The re-rank is the SAME bounded
+    tactic-consistency operator the RF+KG arm uses (`rerank_with_kg`), applied to a
+    verdict built from the model's own confidences — so the difference between this arm
+    and SLM-only is exactly the symbolic layer, and nothing else.
+    """
+
+    name = "SLM+KG: model proposes, symbolic tactic re-rank"
+
+    def __init__(self, reasoner, kg=None, vocabulary: set[str] | None = None,
+                 limit: int = 8, kg_lambda=None, name: str | None = None) -> None:
+        super().__init__(reasoner, vocabulary=vocabulary, limit=limit)
+        self.kg = kg
+        self.kg_lambda = kg_lambda
+        self.name = name or f"SLM+KG ({getattr(reasoner, 'name', '?')})"
+
+    def predict(self, observation: ReplayObservation) -> Prediction:
+        from fractions import Fraction
+
+        from ..reasoning.granular_engine import GranularVerdict, rerank_with_kg
+
+        t0 = time.perf_counter()
+        proposals = self.reasoner.propose_open(observation.command, self.vocabulary,
+                                               self.limit)
+        if not proposals:
+            return Prediction(top1=None, ranked=[], candidate_set=[],
+                              latency_ms=(time.perf_counter() - t0) * 1000)
+        # The model's confidences become the membership mass; the tactic mass is that
+        # mass spread evenly over the tactics the KG says each technique serves.
+        memberships = {p.technique_id: Fraction(round(p.confidence * 1000), 1000)
+                       for p in proposals}
+        tactics: dict[str, Fraction] = {}
+        for tid, mu in memberships.items():
+            served = self.kg.tactics(tid) if self.kg else set()
+            for tactic in served:
+                tactics[tactic] = tactics.get(tactic, Fraction(0)) + mu / len(served)
+        verdict = GranularVerdict(command=observation.command, vector={},
+                                  memberships=memberships, verdict="ambiguous",
+                                  tactics=tactics)
+        if self.kg is not None:
+            lam = self.kg_lambda if self.kg_lambda is not None else Fraction(1, 2)
+            ranked = [t for t, _ in rerank_with_kg(verdict, self.kg, lam=lam)]
+        else:
+            ranked = [t for t, _ in verdict.ranked]
+        dt = (time.perf_counter() - t0) * 1000
+        return Prediction(top1=ranked[0] if ranked else None, ranked=ranked,
+                          candidate_set=list(ranked), latency_ms=dt)
 
 
 class SemanticConfig(SystemConfig):
@@ -455,6 +589,14 @@ def run_harness(sessions: list[ReplaySession], config: SystemConfig,
     config.warm([o.command for s in sessions for o in s.observations])
     warm_ms = (time.perf_counter() - t_warm0) * 1000
 
+    # A SESSION-level prefetch (an SLM arm filling its cache concurrently) is timed
+    # separately and NOT folded into the latency figures: it is a batch pass whose cost is
+    # a property of the worker pool, not of one command, and charging it to the per-command
+    # latency would misreport both. It is returned as `prefetch_s` instead.
+    t_pre0 = time.perf_counter()
+    config.warm_sessions(sessions)
+    prefetch_s = time.perf_counter() - t_pre0
+
     preds: list[str | None] = []
     truths: list[str] = []
     rankeds: list[list[str]] = []
@@ -507,6 +649,7 @@ def run_harness(sessions: list[ReplaySession], config: SystemConfig,
         # amortised warm cost, which is reported separately rather than folded in silently.
         "mean_latency_ms": mean_latency,
         "warm_ms": warm_ms,
+        "prefetch_s": prefetch_s,
         "embed_ms_per_obs": embed_per_obs,
         "mean_latency_with_embed_ms": mean_latency + embed_per_obs,
         "ttp_per_session": sum(ttp_per_session) / len(ttp_per_session) if ttp_per_session else 0.0,
