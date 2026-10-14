@@ -227,6 +227,13 @@ _ECHO_AGENT = (
     "import sys, json\n"
     "for line in sys.stdin:\n"
     "    req = json.loads(line)\n"
+    # The harness asks for a per-reply FIDELITY verdict on its own message
+    # (`kind: judge`, Task 5.5 split it into a separate role). A protocol peer
+    # must answer it — crashing here killed the process and the NEXT turn's
+    # write failed with a dead pipe.
+    "    if req.get('kind') == 'judge':\n"
+    "        print(json.dumps({'plausible': False}), flush=True)\n"
+    "        continue\n"
     "    n = len(req['history'])\n"
     "    if n >= 2:\n"
     "        print(json.dumps({'command': None}), flush=True)\n"
@@ -244,6 +251,9 @@ def test_stdio_round_trip() -> None:
         assert agent.next_command([], "", "T1") == "echo turn0"
         assert agent.next_command(["echo turn0"], "ok", "T1") == "echo turn1"
         assert agent.next_command(["a", "b"], "ok", "T1") is None
+        # Turns 2 and 3 carry a previous reply, so the harness must have ASKED the
+        # judge about each — the channel that once produced zero judgements.
+        assert agent.plausibility == [False, False]
 
 
 def test_stdio_give_up_forms() -> None:

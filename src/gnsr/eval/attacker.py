@@ -278,6 +278,15 @@ class StdioAttacker:
         plausible = payload.get("plausible")
         if isinstance(plausible, bool):
             self.plausibility.append(plausible)
+        elif last_response and history:
+            # Task 5.5 split the judge into its OWN role with its own prompt and model,
+            # and the command-choosing reply no longer carries `plausible` — so the
+            # judgement has to be ASKED FOR on its own message. Without this the fidelity
+            # channel silently produces ZERO judgements, which reads exactly like "no
+            # implausible replies were found" and is really "nobody looked".
+            verdict = self._ask_judge(history[-1], last_response)
+            if isinstance(verdict, bool):
+                self.plausibility.append(verdict)
         if payload.get("fallback") is True:
             self.fallbacks += 1
         if payload.get("done") is True:
@@ -288,6 +297,35 @@ class StdioAttacker:
         if not isinstance(command, str):
             raise AttackerError(f"attacker 'command' must be a string, got {type(command).__name__}")
         return command.strip() or None
+
+    def _ask_judge(self, command: str, reply: str) -> bool | None:
+        """Send one `{"kind": "judge"}` request and return the verdict, or None.
+
+        Never raises: a judge that fails must leave the reply UNJUDGED (None), not
+        silently counted as plausible — "the instrument did not answer" and "the reply
+        was fine" are different findings, and the whole point of the calibration work is
+        that the two must not be collapsed.
+        """
+        assert self._proc is not None and self._proc.stdin and self._proc.stdout
+        try:
+            self._proc.stdin.write(json.dumps({
+                "protocol": PROTOCOL_VERSION,
+                "kind": "judge",
+                "command": command,
+                "reply": reply,
+            }) + "\n")
+            self._proc.stdin.flush()
+            line = self._proc.stdout.readline()
+        except (BrokenPipeError, OSError):
+            return None
+        if not line:
+            return None
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        value = payload.get("plausible") if isinstance(payload, dict) else None
+        return value if isinstance(value, bool) else None
 
     def close(self) -> None:
         if self._proc is None:
