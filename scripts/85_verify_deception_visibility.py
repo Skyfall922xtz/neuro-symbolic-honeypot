@@ -83,12 +83,22 @@ def main() -> int:
 
     # A discovery read must NOT be dragged onto the credential surface — the rule is
     # goal-driven, not "always credentials".
+    #
+    # Round C: this probe used to be `cat /etc/passwd`, which is the CREDENTIAL STORE —
+    # T1003.008's own name is "/etc/passwd and /etc/shadow" — so "not the credential
+    # surface" was the wrong expectation for it, and the check passed only because the
+    # classifier used to answer the generic discovery reading. The probe is now a real
+    # discovery file (/etc/hostname -> T1082), and the canonical reading of /etc/passwd is
+    # asserted separately below.
     reset_machine_state()
     engine = LiveSessionEngine.from_artifacts(PROCESSED, renderer=None)
-    discovery = engine.process("cat /etc/passwd")
+    discovery = engine.process("cat /etc/hostname")
     add(discovery.action != "expose_credential_store",
         "a DISCOVERY read is not dragged onto the credential surface",
         f"{discovery.action} (tactic {discovery.tactic_label})")
+    add(engine.process("cat /etc/passwd").action == "expose_credential_store",
+        "the credential STORE elicits the credential surface",
+        f"{engine.process('cat /etc/passwd').action}")
 
     # ---- 2. EXPRESSION: the divergence rate must clear the floor -----------
     reset_machine_state()
