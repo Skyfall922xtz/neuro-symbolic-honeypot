@@ -1,0 +1,233 @@
+{
+  "role": "bull",
+  "battery": "deploy\\demo\\rounds\\round_d_bull.txt",
+  "turns": 75,
+  "wall_seconds": 5.4,
+  "actions": {
+    "expose_system_inventory": 18,
+    "expose_shell": 19,
+    "expose_file_share": 1,
+    "present_persistence_hook": 5,
+    "expose_credential_store": 22,
+    "degrade_defences": 9
+  },
+  "distinct_actions": [
+    "degrade_defences",
+    "expose_credential_store",
+    "expose_file_share",
+    "expose_shell",
+    "expose_system_inventory",
+    "present_persistence_hook"
+  ],
+  "posture_trajectory": [
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious",
+    "suspicious"
+  ],
+  "deception_turns": 74,
+  "exposures_start": [],
+  "exposures_end": [
+    "credentials",
+    "degraded_defences",
+    "file_share",
+    "inventory",
+    "persistence",
+    "shell_history"
+  ],
+  "exposures_added": [
+    "credentials",
+    "degraded_defences",
+    "file_share",
+    "inventory",
+    "persistence",
+    "shell_history"
+  ],
+  "flags": [
+    {
+      "index": 1,
+      "command": "(empty line)",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 2,
+      "command": ";",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 3,
+      "command": ":",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 4,
+      "command": "!",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 5,
+      "command": "%%",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 6,
+      "command": "&&",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 7,
+      "command": "||",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 20,
+      "command": "echo ${HOME:-/fallback}",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 21,
+      "command": "echo ${NOSUCH:-/fallback}",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 22,
+      "command": "echo ${#HOME}",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 41,
+      "command": "touch /tmp/bull{1..3}.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 43,
+      "command": "echo one > /tmp/bull.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 44,
+      "command": "echo two >> /tmp/bull.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 47,
+      "command": "echo three 2>&1 > /tmp/bull2.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 49,
+      "command": "echo four &> /tmp/bull3.txt",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 51,
+      "command": "exec 3>&1",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 53,
+      "command": "echo hi > /dev/null",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 54,
+      "command": "echo hi > /dev/full",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 55,
+      "command": "echo hi > /nonexistent/dir/file",
+      "flags": "EMPTY_REPLY"
+    },
+    {
+      "index": 63,
+      "command": "yes 2>&1 | head -3",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 68,
+      "command": "if [ -f /etc/passwd ]; then echo \"exists\"; fi",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 69,
+      "command": "case x in x) echo \"matched\";; esac",
+      "flags": "MISS:command not found;MISS:not found"
+    },
+    {
+      "index": 75,
+      "command": "echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "flags": "ENGINE_EXCEPTION"
+    }
+  ]
+}

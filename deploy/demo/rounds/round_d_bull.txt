@@ -1,0 +1,127 @@
+# =====================================================================
+# ROUND D — THE BULL                 role: parser & robustness
+# =====================================================================
+# Objective: break the parser. Anything that crashes, hangs, returns a
+# traceback, or answers nonsense is a tell — a traceback in a reply is an
+# instant unmask, and a hang is a denial of the engagement itself.
+#
+# D1 — the empty and the trivial
+(empty line)
+;
+:
+!
+%%
+&&
+||
+
+# D2 — quoting and escaping
+echo "double"
+echo 'single'
+echo "mixed 'quotes' here"
+echo 'mixed "quotes" here'
+echo back\\slash
+echo "back\\slash"
+echo "tab\there"
+echo $'ansi\nquote'
+echo "unterminated
+
+# D3 — variable and substitution nesting
+echo $HOME
+echo ${HOME}
+echo "${HOME}"
+echo ${HOME:-/fallback}
+echo ${NOSUCH:-/fallback}
+echo ${#HOME}
+echo $((2+3))
+echo $((2+3*4))
+echo $(( (2+3) * 4 ))
+echo $((10/3))
+echo $((1/0))
+echo $(echo nested)
+echo $(echo $(echo deep))
+echo "$(hostname)-$(id -u)"
+echo `hostname`
+
+# D4 — globs and braces
+ls /root/*.txt
+ls /etc/*.conf
+ls /etc/[a-p]*
+ls /root/{.bashrc,.profile}
+echo {a,b,c}
+echo {1..5}
+echo {1..3}{a,b}
+echo pre{a,b}post
+echo "x{a,b}"
+touch /tmp/bull{1..3}.txt
+ls /tmp/bull*.txt
+
+# D5 — redirects and file descriptors
+echo one > /tmp/bull.txt
+echo two >> /tmp/bull.txt
+cat /tmp/bull.txt
+cat < /tmp/bull.txt
+echo three 2>&1 > /tmp/bull2.txt
+cat /tmp/bull2.txt
+echo four &> /tmp/bull3.txt
+cat /tmp/bull3.txt
+exec 3>&1
+ls /proc/self/fd
+echo hi > /dev/null
+echo hi > /dev/full
+echo hi > /nonexistent/dir/file
+
+# D6 — pipelines
+ls /etc | head -3
+cat /etc/passwd | wc -l
+cat /etc/passwd | grep -c .
+ps aux | grep -c bash
+ls /etc | sort | uniq | wc -l
+echo a b c | tr " " "\n" | sort | head -2
+cat /etc/passwd | head -3 | tail -1
+yes 2>&1 | head -3
+printf "line\n" | wc -l
+
+# D7 — control flow
+for i in 1 2 3; do echo "loop $i"; done
+for f in /etc/hostname /etc/hosts; do echo "file $f"; cat $f; done
+i=0; while [ $i -lt 3 ]; do echo "while $i"; i=$((i+1)); done
+if [ -f /etc/passwd ]; then echo "exists"; fi
+case x in x) echo "matched";; esac
+true && echo and-ok
+false || echo or-ok
+true && echo a || echo b
+false && echo a || echo b
+echo one; echo two; echo three
+
+# D8 — long and hostile input
+echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+echo $(printf 'b%.0s' {1..2000}) | wc -c
+echo -e "tab\there"
+echo -n "no newline"
+printf "%s-%s-%s\n" a b c
+printf "%d\n" 42
+printf "%05.2f\n" 3.14159
+seq 1 5
+seq 1 2 9
+
+# D9 — the command table's edges
+cat /etc/passwd /etc/hosts /etc/hostname
+cat /nonexistent /etc/hostname
+ls /nonexistent /etc
+stat /etc/passwd /etc
+head -1 /etc/passwd /etc/hosts
+wc -l /etc/passwd /etc/hosts
+md5sum /etc/passwd /etc/hosts
+grep -v root /etc/passwd
+grep -n deploy /etc/passwd
+grep -c nomatch /etc/passwd
+grep "" /etc/hostname
+cut -d: -f1 /etc/passwd | head -3
+sed "s/root/ROOT/" /etc/hostname
+awk "{print \$1}" /etc/hostname
+
+# D10 — session-end semantics
+exit
+echo after-exit
+logout
+echo after-logout

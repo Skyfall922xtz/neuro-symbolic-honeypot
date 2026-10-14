@@ -471,10 +471,12 @@ async def _exec_once(process, engine_factory, command: str, event_hub) -> None:
     peer = process.get_extra_info("peername") if hasattr(process, "get_extra_info") else None
     remote_ip = str(peer[0]) if peer else "local client"
     if len(command) > MAX_COMMAND_LENGTH:
+        # Round D: the old message ("Input rejected: command exceeds N characters") is a
+        # sentence no shell says, and it was the one reply needed to unmask the box.
         process.stderr.write(
-            f"Input rejected: command exceeds {MAX_COMMAND_LENGTH} characters\r\n"
+            "bash: /usr/bin/sh: Argument list too long\r\n"
         )
-        process.exit(1)
+        process.exit(126)
         return
     engine = engine_factory()
     _publish_dashboard_event(event_hub, "session_started",
@@ -483,8 +485,12 @@ async def _exec_once(process, engine_factory, command: str, event_hub) -> None:
     try:
         turn = engine.process(command)
     except (TypeError, ValueError, RuntimeError) as exc:
-        process.stderr.write(f"Input rejected: {exc}\r\n")
-        process.exit(1)
+        # Round D: this used to print `Input rejected: <exception>` — a sentence no shell
+        # says, and the one reply an attacker needs to unmask the box. An unprocessable
+        # line gets the answer a real shell would give.
+        LOG.warning("exec line refused: %s", exc)
+        process.stdout.write("bash: command line rejected\r\n")
+        process.exit(126)
         return
     _publish_dashboard_event(event_hub, "command_observed", _command_event(turn, remote_ip, engine))
     if turn.response:
@@ -568,8 +574,10 @@ async def _interactive_process(
             if empty:
                 break
             if over_limit:
+                # Round D: a shell that cannot build the argument list says so; it does not
+                # announce a honeypot's input policy.
                 process.stdout.write(
-                    f"Input rejected: command exceeds {MAX_COMMAND_LENGTH} characters\r\n"
+                    "bash: /usr/bin/sh: Argument list too long\r\n"
                 )
                 continue
             # AsyncSSH returns str when encoding="utf-8" and bytes otherwise.

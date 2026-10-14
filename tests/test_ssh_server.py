@@ -338,11 +338,18 @@ def test_interactive_handler_publishes_real_time_dashboard_events() -> None:
 
 
 def test_interactive_handler_rejects_overlong_line_without_pipeline_call() -> None:
-    process = FakeProcess("x" * 600 + "\nwhoami\n")
+    """An over-long line is answered, never classified — and answered plausibly.
+
+    Round D raised the cap to a realistic 8192 and changed the reply: the old
+    "command exceeds 512 characters" is a honeypot's sentence, not a shell's.
+    """
+    from gnsr.honeypot.live_session import MAX_COMMAND_LENGTH
+
+    process = FakeProcess("x" * (MAX_COMMAND_LENGTH + 1) + "\nwhoami\n")
     engine = FakeEngine()
     asyncio.run(_interactive_process(process, lambda: engine, asyncio.Semaphore(1), 5))
     assert engine.commands == ["whoami"]
-    assert "command exceeds 512 characters" in "".join(process.stdout.writes)
+    assert "Argument list too long" in "".join(process.stdout.writes)
 
 
 def _free_loopback_port() -> int:
