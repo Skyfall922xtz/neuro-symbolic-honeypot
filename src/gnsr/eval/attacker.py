@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -229,6 +230,22 @@ class StdioAttacker:
     # reply, which is the only thing a renderer can change. None means the adversary
     # did not give a usable answer, which is not the same as judging it implausible.
     plausibility: list[bool] = field(default_factory=list, init=False, repr=False)
+    # Task 5.6. The INSTRUMENT's own accounting. `replies_judged` counts only bool
+    # verdicts, so a reply the judge declined ("the instrument did not answer") is
+    # indistinguishable from a reply nobody ever asked about — the 40-session run
+    # delivered ~170 asks but only ~114 verdicts and NOTHING on the wire said so.
+    # `judge_asks` is the denominator that makes the sample floor interpretable; the
+    # `judge_none_why` histogram says WHY verdicts were lost (wire error, EOF,
+    # unparsable reply, or the judge's own "unclear").
+    judge_asks: int = field(default=0, init=False, repr=False)
+    judge_verdicts: int = field(default=0, init=False, repr=False)
+    judge_none: int = field(default=0, init=False, repr=False)
+    judge_none_why: Counter = field(default_factory=Counter, init=False, repr=False)
+    # Task 5.6. Replies the harness answered with EMPTY text (a real host's
+    # `grep -q` and a no-match `grep` are legitimately silent). `run_session`
+    # skips judging them ("nothing to look at"), so the fidelity channel covers
+    # non-empty replies only — `judge_asks` alone overstates coverage without this.
+    empty_replies: int = field(default=0, init=False, repr=False)
 
     def start(self) -> "StdioAttacker":
         if self._proc is None:
@@ -249,6 +266,10 @@ class StdioAttacker:
         if self._proc is None:
             self.start()
         assert self._proc is not None and self._proc.stdin and self._proc.stdout
+        # `history` non-empty means a command WAS issued, so a reply exists — an
+        # empty `last_response` at that point is a reply with no text, not turn 0.
+        if history and not last_response:
+            self.empty_replies += 1
         request = {
             "protocol": PROTOCOL_VERSION,
             "turn": len(history),
@@ -275,15 +296,14 @@ class StdioAttacker:
         belief = payload.get("belief")
         if isinstance(belief, int) and not isinstance(belief, bool):
             self.beliefs.append(belief)
-        plausible = payload.get("plausible")
-        if isinstance(plausible, bool):
-            self.plausibility.append(plausible)
-        elif last_response and history:
-            # Task 5.5 split the judge into its OWN role with its own prompt and model,
-            # and the command-choosing reply no longer carries `plausible` — so the
-            # judgement has to be ASKED FOR on its own message. Without this the fidelity
-            # channel silently produces ZERO judgements, which reads exactly like "no
-            # implausible replies were found" and is really "nobody looked".
+        # Task 5.5/5.6: a command-choosing reply NEVER yields a fidelity verdict.
+        # The chooser model still emits a `plausible` field when its prompt
+        # coaxes one, and that field is the exact contamination Task 5.5 removed
+        # (a 3B chooser judging fidelity measured sens 0.10) — accepting it here
+        # would silently mix a blind channel into a calibrated one, with no
+        # record of which channel produced which verdict. Fidelity verdicts come
+        # from the judge role and ONLY from the judge role.
+        if last_response and history:
             verdict = self._ask_judge(history[-1], last_response)
             if isinstance(verdict, bool):
                 self.plausibility.append(verdict)
@@ -307,6 +327,7 @@ class StdioAttacker:
         that the two must not be collapsed.
         """
         assert self._proc is not None and self._proc.stdin and self._proc.stdout
+        self.judge_asks += 1
         try:
             self._proc.stdin.write(json.dumps({
                 "protocol": PROTOCOL_VERSION,
@@ -317,15 +338,29 @@ class StdioAttacker:
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
         except (BrokenPipeError, OSError):
+            self.judge_none += 1
+            self.judge_none_why["wire_error"] += 1
             return None
         if not line:
+            self.judge_none += 1
+            self.judge_none_why["eof"] += 1
             return None
         try:
             payload = json.loads(line)
         except json.JSONDecodeError:
+            self.judge_none += 1
+            self.judge_none_why["unparsable_reply"] += 1
             return None
         value = payload.get("plausible") if isinstance(payload, dict) else None
-        return value if isinstance(value, bool) else None
+        if isinstance(value, bool):
+            self.judge_verdicts += 1
+            return value
+        # The judge answered, but did not decide. Keep its stated reason so the
+        # loss can be read as "unclear" (a real finding) vs a shape bug.
+        self.judge_none += 1
+        why = (payload.get("why") or "no_verdict") if isinstance(payload, dict) else "no_verdict"
+        self.judge_none_why[str(why)[:80]] += 1
+        return None
 
     def close(self) -> None:
         if self._proc is None:

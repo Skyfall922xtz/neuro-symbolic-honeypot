@@ -144,7 +144,10 @@ def _prepared(controller, train):
 
 def summarise(arm: str, results: list, beliefs_mean: list[float],
               beliefs_max: list[float], flagged: list[float],
-              fallbacks: int, judged: list[bool]) -> dict:
+              fallbacks: int, judged: list[bool],
+              judge_asks: int = 0, judge_none: int = 0,
+              judge_none_why: Counter | None = None,
+              empty_replies: int = 0) -> dict:
     n = len(results) or 1
     named = Counter(t for r in results for t in r.techniques_named)
     commands = [t.command for r in results for t in r.turns]
@@ -171,10 +174,17 @@ def summarise(arm: str, results: list, beliefs_mean: list[float],
         "flagged_sessions": int(sum(flagged)),
         # The FIDELITY channel: the per-reply judgement. This is the metric that can
         # actually see a renderer, because it asks about one reply, not a session.
+        # `judge_asks`/`judge_none` are the instrument's own accounting (Task 5.6):
+        # a verdict the judge declined to give is a lost sample, not evidence about
+        # the reply, and only the ask count makes the difference visible.
         "replies_judged": len(judged),
         "implausible_replies": sum(1 for p in judged if p is False),
         "implausible_rate": (sum(1 for p in judged if p is False) / len(judged)
                              if judged else 0.0),
+        "judge_asks": judge_asks,
+        "judge_none": judge_none,
+        "judge_none_why": dict(judge_none_why or Counter()),
+        "empty_replies": empty_replies,
         "model_fallback_turns": fallbacks,
         "command_histogram": dict(Counter(c.split()[0] if c.split() else ""
                                           for c in commands)),
@@ -188,6 +198,8 @@ def run_arm(arm: str, sessions: list, fresh_controller, *, generative: bool,
     results, beliefs_mean, beliefs_max, flagged = [], [], [], []
     judged: list[bool] = []
     fallbacks = 0
+    judge_asks = judge_none = empty_replies = 0
+    none_why: Counter = Counter()
 
     for i, session in enumerate(sessions):
         engine = LiveSessionEngine.from_artifacts(
@@ -216,11 +228,21 @@ def run_arm(arm: str, sessions: list, fresh_controller, *, generative: bool,
                 flagged.append(0.0)
             judged.extend(agent.plausibility)
             fallbacks += agent.fallbacks
+            judge_asks += agent.judge_asks
+            judge_none += agent.judge_none
+            empty_replies += agent.empty_replies
+            none_why.update(agent.judge_none_why)
         finally:
             agent.close()
 
-    return summarise(arm, results, beliefs_mean, beliefs_max, flagged, fallbacks,
-                     judged)
+    out = summarise(arm, results, beliefs_mean, beliefs_max, flagged, fallbacks,
+                    judged, judge_asks, judge_none, none_why, empty_replies)
+    answered = judge_asks - judge_none
+    if judge_asks:
+        print(f"    fidelity: {answered}/{judge_asks} judge verdicts "
+              f"({judge_none} unanswered: {dict(none_why) or 'no reasons'}; "
+              f"{empty_replies} replies were EMPTY and judged nothing)", flush=True)
+    return out
 
 
 def _delta(a: dict, b: dict, keys: tuple[str, ...]) -> dict:
