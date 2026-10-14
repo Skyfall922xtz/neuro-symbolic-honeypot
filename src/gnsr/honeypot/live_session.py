@@ -32,7 +32,7 @@ import re
 import shlex
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from fractions import Fraction
 from functools import lru_cache
@@ -1366,6 +1366,44 @@ def _tr(args: list[str], stdin: str) -> str:
     return out
 
 
+# Round C (2026-10-13): the classifier's PATH blind spot, corrected on the live path.
+#
+# Measured: `cat /etc/hosts`, `cat /etc/hostname` and `cat /etc/fstab` ALL led with
+# T1003.008 Credential Access — the technique whose description names /etc/passwd and
+# /etc/shadow — because a coarse `cat` granule plus the token "/etc" is the whole of the
+# evidence the reasoner has. The planner then served a CREDENTIAL surface for a
+# network-config read, and the same degeneracy explains Round 4's credential-store
+# dominance (every `cat <path>` in that session scored as credential access).
+#
+# The prior below promotes the canonical technique for a well-known sensitive path above
+# the classifier's leader. It is a SURFACE-level correction applied only where the live
+# path builds its observation; the closed-loop harness never calls it, so the published
+# metrics artifact is untouched by construction (the near-miss rule: gate a behaviour
+# change on the argument that distinguishes the callers). It is NOT a reasoner fix: the
+# coarsening still cannot separate `cat /etc/hosts` from `cat /etc/shadow`, which is
+# recorded as an open item for the Task 2.1 attribute work.
+_PATH_TECHNIQUE_PRIOR: tuple[tuple["re.Pattern[str]", str], ...] = (    (re.compile(r"/etc/(g?shadow|passwd)$"), "T1003.008"),
+    (re.compile(r"/etc/sudoers$"), "T1548.003"),
+    (re.compile(r"\.ssh/(id_[A-Za-z0-9]+|authorized_keys|known_hosts)$"), "T1552.004"),
+    (re.compile(r"/etc/(hosts|resolv\.conf|nsswitch\.conf)$|/proc/net/"), "T1016"),
+    (re.compile(r"/etc/hostname$|/etc/os-release$|"
+                r"/proc/(version|cpuinfo|meminfo|uptime)$"), "T1082"),
+    (re.compile(r"/etc/(fstab|mtab)$|/proc/mounts$"), "T1007"),
+    (re.compile(r"/etc/crontab$|/var/spool/cron|cron\.(d|daily|hourly|weekly)/"), "T1053.003"),
+    (re.compile(r"/var/log/|/etc/rsyslog"), "T1070.002"),
+    (re.compile(r"\.bash_history$"), "T1552.003"),
+    (re.compile(r"/etc/ssh/|sshd_config$"), "T1021.004"),
+    (re.compile(r"/etc/systemd/system|\.service$"), "T1543.002"),
+    (re.compile(r"/etc/group$"), "T1069.001"),
+)
+
+
+# A deterministic archive body. It only has to be non-empty, stable, and different from a
+# text file's body so `file`/`stat`/`wc -c` agree it is an archive (Round C: tar/gzip
+# created nothing at all).
+_ARCHIVE_STUB = ("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03synthetic-archive\n{members}\n")
+
+
 def _split_operators(command: str) -> list[tuple[str, str]]:
     """Split on unquoted `;`, `&&` and `||`, KEEPING the operator before each segment.
 
@@ -2089,6 +2127,13 @@ _MACHINE_LINKS: dict[str, str] = {}
 # Symbolic links: path -> target path. `ln -s` is the reason penetration probing ever
 # works (`ln -s /etc/shadow lure; cat lure`), and a no-op `ln` is a silent fabrication.
 _MACHINE_SYMLINKS: dict[str, str] = {}
+# PIDs the attacker killed. Round C: `killall rsyslogd` printed nothing (which reads as
+# success) while `ps aux` still listed rsyslogd — a kill that does not kill, and a
+# two-command contradiction. Killed pids leave the process table AND /proc together.
+_MACHINE_KILLED: set[str] = set()
+# Archive members: `tar czf out.tgz src` records what went in, so `tar tzf out.tgz` can
+# list it. Round C: tar/gzip were silent no-ops that created NOTHING.
+_MACHINE_ARCHIVES: dict[str, list[str]] = {}
 
 
 def reset_machine_state() -> None:
@@ -2103,6 +2148,8 @@ def reset_machine_state() -> None:
     _MACHINE_INODES.clear()
     _MACHINE_LINKS.clear()
     _MACHINE_SYMLINKS.clear()
+    _MACHINE_KILLED.clear()
+    _MACHINE_ARCHIVES.clear()
 
 
 @dataclass
@@ -2177,6 +2224,8 @@ class VirtualHost:
         self.inodes = _MACHINE_INODES
         self.hardlinks = _MACHINE_LINKS
         self.symlinks = _MACHINE_SYMLINKS
+        self.killed = _MACHINE_KILLED
+        self.archives = _MACHINE_ARCHIVES
 
     def _touch_meta(self, path: str) -> None:
         """Record that `path` was just written: it is now as new as the host's clock."""
@@ -4388,7 +4437,7 @@ class VirtualHost:
         return sorted(set(pids), key=lambda p: int(p.rsplit("/", 1)[1]))
 
     def _ps(self, args: list[str] | None = None) -> str:
-        rows = list(_PS_TABLE)
+        rows = [r for r in _PS_TABLE if r.split()[1] not in self.killed]
         if "inventory" in self.exposures:
             # nginx is always listed — a web server runs it, and gating it behind the
             # inventory surface would contradict `systemctl status nginx`. The inventory
@@ -4399,6 +4448,7 @@ class VirtualHost:
         if "persistence" in self.exposures:
             rows.append("root        1240  0.0  0.3  24960 27648 ?        Ss   02:00   0:00 "
                         "/usr/local/bin/backup-agent")
+        rows = [r for r in rows if r.split()[1] not in self.killed]
         if args:
             # Round B: `ps -o lstart= -p 1` answered with the WHOLE table — the flags
             # were decoration. A selection is the point of the command (`-p` chooses the
@@ -5080,6 +5130,16 @@ class VirtualHost:
                 # does not filter is the same silent-failure class as `sort` without -n.
                 return _tr(args, stdin)
             return stdin
+        if executable in {"kill", "killall", "pkill"}:
+            # Round C: `killall rsyslogd` printed nothing (reads as success) and `ps aux`
+            # still listed rsyslogd — a kill that does not kill. `kill 999` on a pid that
+            # does not exist was silent too, where a real kill says "No such process".
+            return self._kill(executable, args)
+        if executable in {"tar", "gzip", "gunzip", "zip", "unzip"}:
+            # Round C: tar/gzip were silent NO-OPS that created nothing — the classic
+            # accepted-and-ignored defect, found when `ls -la /root/stage` showed no
+            # loot.tgz after a successful-looking `tar czf`.
+            return self._archive(executable, args)
         if executable == "stat":
             # Round A (2026-10-13): stat answered ONLY the last operand (so `stat a b`
             # reported b and pretended a did not exist) and ignored `-c`/`--format` entirely,
@@ -5165,6 +5225,151 @@ class VirtualHost:
         # (`tar`, `gzip`, …). Losing it once made every such command return None, and
         # `_status_of` crashed on `None.lower()` — a handler-table edit that broke a
         # command nobody was looking at. The table's edges matter as much as its entries.
+        return ""
+
+    def _kill(self, executable: str, args: list[str]) -> str:
+        """`kill PID…`, `killall NAME…`, `pkill PATTERN` against the process table."""
+        rows = self._ps().splitlines()[1:]
+        by_pid = {r.split()[1]: r for r in rows}
+        by_name = {}
+        for row in rows:
+            fields = row.split(None, 10)
+            if len(fields) > 10:
+                by_name.setdefault(posixpath.basename(fields[10].split()[0]), []).append(
+                    fields[1])
+        operands = [a for a in args if not a.startswith("-")]
+        if not operands:
+            return f"usage: {executable} [options] <target>"
+        if executable == "kill":
+            errors = []
+            for token in operands:
+                if not token.isdigit():
+                    errors.append(f"kill: {token}: arguments must be process or job IDs")
+                    continue
+                if token in by_pid:
+                    self.killed.add(token)
+                else:
+                    errors.append(f"kill: ({token}) - No such process")
+            self.last_status = 1 if errors else 0
+            return "\n".join(errors)
+        killed_any = False
+        errors = []
+        for name in operands:
+            if executable == "killall":
+                matches = by_name.get(posixpath.basename(name), [])
+            else:
+                matches = [pid for pname, pids in by_name.items() if name in pname
+                           for pid in pids]
+            if matches:
+                self.killed.update(matches)
+                killed_any = True
+            else:
+                errors.append(f"{name}: no process found")
+        self.last_status = 0 if killed_any else 1
+        return "\n".join(errors)
+
+    def _archive(self, executable: str, args: list[str]) -> str:
+        """`tar`/`gzip`/`zip` create real entries in the overlay (Round C).
+
+        The body is a small deterministic stub — the point is that the FILE EXISTS
+        afterwards, appears in `ls`, has a size, and can be listed by the same tool that
+        made it. A silent no-op here is the accepted-and-ignored defect: the attacker
+        stages loot, the listing shows nothing, and the host has told on itself.
+        """
+        flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+        operands = [a for a in args if not a.startswith("-")]
+        if executable == "tar":
+            # The classic invocation has NO dash: `tar czf out.tgz src` carries its flags
+            # in the first operand. Reading only dashed flags meant the most common tar
+            # form created nothing (measured — my own first fix missed it).
+            if operands and re.fullmatch(r"[a-z]+", operands[0]) and len(operands[0]) > 1:
+                flags += operands[0]
+                operands = operands[1:]
+            create = "c" in flags
+            listing = "t" in flags
+            extract = "x" in flags
+            target = next((a for a in operands if a.endswith((".tar", ".tar.gz", ".tgz",
+                                                              ".tar.bz2", ".tar.xz"))), None)
+            if target is None and operands:
+                target = operands[0]
+            if create and target:
+                path = self._resolve(target)
+                members = [self._resolve(p) for p in operands if p != target]
+                self.files[path] = _ARCHIVE_STUB.format(members="\n".join(members))
+                self.removed.discard(path)
+                self._touch_meta(path)
+                self.archives[path] = members
+                return ""
+            if listing and target:
+                path = self._resolve(target)
+                if path not in self._virtual_files():
+                    self.last_status = 2
+                    return (f"tar: {target}: Cannot open: No such file or directory\n"
+                            f"tar: Error is not recoverable: exiting now")
+                members = self.archives.get(path) or [path]
+                return "\n".join(members)
+            if extract and target:
+                for member in self.archives.get(self._resolve(target), []):
+                    self.files.setdefault(member, "")
+                return ""
+            return ""
+        if executable == "gzip":
+            if not operands:
+                return ""
+            src = self._resolve(operands[-1])
+            if src not in self._virtual_files():
+                self.last_status = 1
+                return f"gzip: {operands[-1]}: No such file or directory"
+            # A real gzip REPLACES the file with its .gz form.
+            self.files[src + ".gz"] = self._virtual_files().get(src, "")
+            self.files.pop(src, None)
+            self.removed.add(src)
+            self.removed.discard(src + ".gz")   # the .gz may have been rm'd earlier
+            self._touch_meta(src + ".gz")
+            return ""
+        if executable == "gunzip":
+            if not operands:
+                return ""
+            src = self._resolve(operands[-1])
+            if not src.endswith(".gz") or src not in self._virtual_files():
+                self.last_status = 1
+                return f"gunzip: {operands[-1]}: No such file or directory"
+            self.files[src[:-3]] = self._virtual_files().get(src, "")
+            self.files.pop(src, None)
+            self.removed.add(src)
+            # The restored name may still carry gzip's own tombstone; clearing it is what
+            # makes the file REAPPEAR in `ls` (measured: the round-trip left an empty dir).
+            self.removed.discard(src[:-3])
+            self._touch_meta(src[:-3])
+            return ""
+        if executable == "zip":
+            if len(operands) < 2:
+                return "zip error: Nothing to do!"
+            target = self._resolve(operands[0])
+            members = [self._resolve(p) for p in operands[1:]]
+            self.files[target] = _ARCHIVE_STUB.format(members="\n".join(members))
+            self.removed.discard(target)
+            self._touch_meta(target)
+            self.archives[target] = members
+            return ("  adding: " + " (deflated 42%)".join(
+                posixpath.basename(m) for m in members))
+        if executable == "unzip":
+            listing = "-l" in args
+            target = self._resolve(operands[-1]) if operands else ""
+            if target not in self._virtual_files():
+                self.last_status = 9
+                return f"unzip:  cannot find or open {operands[-1] if operands else ''}"
+            members = self.archives.get(target, [])
+            if listing:
+                rows = ["  Length      Date    Time    Name",
+                        "---------  ---------- -----   ----"]
+                rows += [f"     1024  2026-10-11 14:32   {posixpath.basename(m)}"
+                         for m in members]
+                rows.append("---------                     -------")
+                return "\n".join(rows)
+            for member in members:
+                self.files.setdefault(member, "")
+            return "\n".join(f"  inflating: {posixpath.basename(m)}" for m in members)
         return ""
 
     def _stat_one(self, name: str, *, fmt: str | None = None,
@@ -5546,6 +5751,31 @@ class LiveSessionEngine:
                 out[technique] = Fraction(str(round(score, 6)))
         return out
 
+    def _apply_path_prior(self, observed, command: str):
+        """Promote the canonical technique for a well-known sensitive path (Round C).
+
+        `cat /etc/hosts` must not score as credential access just because the token
+        `/etc` appears; the path IS the evidence, and a deterministic prior is the honest
+        way to say so until the coarsened attributes can express it. The prior never
+        ERASES the classifier's evidence — it raises the path's technique to the leader's
+        level so the planner's goal is the path's meaning, and it leaves every other
+        candidate in place for the operator to see.
+        """
+        for pattern, technique in _PATH_TECHNIQUE_PRIOR:
+            if not pattern.search(command):
+                continue
+            if observed.top and observed.top[0] == technique:
+                return observed
+            memberships = dict(observed.memberships)
+            lead = max(memberships.values(), default=Fraction(0))
+            # ABOVE the leader, not level with it: `ranked` breaks ties by technique id,
+            # so T1003.008 would beat T1082 at equal membership and the prior would do
+            # nothing (measured: `cat /etc/hostname` stayed credential access).
+            memberships[technique] = max(memberships.get(technique, Fraction(0)),
+                                         lead + Fraction(1, 1000))
+            return replace(observed, memberships=memberships)
+        return observed
+
     def _fuse(self, verdict, command: str) -> tuple:
         """Fuse the semantic arm into BOTH granular aggregations. Returns (verdict, used).
 
@@ -5760,6 +5990,12 @@ class LiveSessionEngine:
         observed = classify(row, self.ref, self.kg)
         observed, semantic_used = self._fuse(observed, normalized_command)
         observed, slm_used = self._apply_slm(observed, normalized_command)
+        # The PATH prior goes LAST on purpose: the semantic arm embeds the command TEXT, and
+        # for `cat /etc/hostname` it scores the same credential-access reading the granular
+        # layer does — a prior applied before the fusion was immediately re-ranked away
+        # (measured). The path is deterministic evidence, so it gets the final word on the
+        # leading technique, and the state update below sees the corrected reading.
+        observed = self._apply_path_prior(observed, normalized_command)
 
         # 3. session accumulation. The tracker holds a recency- and time-decayed
         #    technique posterior, so the belief tracks the CURRENT phase rather than the
