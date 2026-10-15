@@ -557,6 +557,22 @@ def build_slm_prompt(verdict: GranularVerdict, kg: KnowledgeGraphView | None,
     for t, mu in verdict.ranked[:8]:
         nm = kg.name(t) if kg else None
         lines.append(f"  - {t} {nm or ''} ({float(mu):.3f})")
+    # The OBJECTIVE the model is being asked to serve, stated rather than left implicit.
+    # Round 6: without this the model was asked to "best serve the current objective"
+    # without ever being told what the objective was or which tactic the box had inferred,
+    # and it collapsed to one action regardless of the observation.
+    if kg is not None and verdict.top:
+        tactics = kg.tactics(verdict.top[0])
+        if tactics:
+            leading = max(tactics, key=lambda t: (verdict.tactics.get(t, 0), t))
+            lines.append(f"Inferred tactic: {leading}")
+    if verdict.verdict == "certain":
+        lines.append("Objective: EXPLOIT — the intent is settled, choose the surface that "
+                     "best engages the attacker's confirmed behaviour.")
+    else:
+        lines.append("Objective: EXPLORE — the belief is still uncertain, choose the "
+                     "surface that would most reduce it (the one that best separates the "
+                     "surviving candidates above).")
     lines.append("Available actions:")
     for a in ACTIONS:
         lines.append(f"  - {a.key}: {a.description}")
@@ -583,12 +599,34 @@ class SLMPlanner:
         return self.reasoner.is_available()
 
     def plan(self, verdict: GranularVerdict,
-             session_features: dict | None = None) -> ResponsePolicy:
-        base = self.fallback.plan(verdict, session_features)
+             session_features: dict | None = None,
+             *, observed: GranularVerdict | None = None) -> ResponsePolicy:
+        """The model chooses; the policy supplies the bounds, the mode and the fallback.
+
+        `observed` is forwarded to the policy for the same reason the live path passes it:
+        the accumulated belief lags on a short command, so the CONSTRAINT has to come from
+        the behaviour in front of the honeypot, not from the session's running hypothesis.
+
+        Round 6 also records the AGREEMENT: whether the model picked the action the policy
+        would have. Wiring the model into the decision role is only interesting if the
+        disagreement rate is measurable, so it rides in `uncertainty` and in the rationale
+        rather than being inferred afterwards from the action distribution.
+        """
+        base = self.fallback.plan(verdict, session_features, observed=observed)
         prompt = build_slm_prompt(verdict, self.kg, session_features)
+        keys = [a.key for a in ACTIONS]
+        # `choose` — NOT `propose`. The two are different jobs with different system
+        # prompts (Task 5.5). `propose` wraps its argument as an ATT&CK command and asks
+        # for technique ids; sending this prompt through it made the model answer an
+        # ATT&CK question, so every action came back at confidence 0 and the planner
+        # silently returned the POLICY's decision while the rig claimed an SLM planner was
+        # driving. Reasoners that predate `choose` still work via the `propose` fallback.
         try:
-            proposals = self.reasoner.propose(prompt, [a.key for a in ACTIONS],
-                                              {"technique_names": {}})
+            chooser = getattr(self.reasoner, "choose", None)
+            if callable(chooser):
+                proposals = chooser(prompt, keys, {"technique_names": {}})
+            else:
+                proposals = self.reasoner.propose(prompt, keys, {"technique_names": {}})
         except Exception:                                   # noqa: BLE001
             return base
 
@@ -602,12 +640,17 @@ class SLMPlanner:
 
         action = ACTIONS_BY_KEY[chosen_key]
         scored = {s.action.key: s for s in base.alternatives}
+        agrees = chosen_key == base.action.key
         return ResponsePolicy(
             action=action,
             mode=base.mode,
             expected_information_gain=scored[chosen_key].information_gain,
-            rationale=f"SLM chose '{chosen_key}' (planner default was '{base.action.key}').",
+            rationale=(f"SLM chose '{chosen_key}' "
+                       f"({'agrees with' if agrees else 'overrides'} the policy's "
+                       f"'{base.action.key}'). Policy rationale: {base.rationale}"),
             alternatives=base.alternatives,
-            uncertainty=base.uncertainty,
+            uncertainty={**base.uncertainty, "planner": "slm",
+                         "slm_chose": chosen_key, "policy_would": base.action.key,
+                         "slm_agreed": agrees},
             intelligence=base.intelligence,
         )

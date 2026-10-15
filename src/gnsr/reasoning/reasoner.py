@@ -117,6 +117,18 @@ class Reasoner(ABC):
         """
         return []
 
+    def choose(self, prompt: str, options: list[str],
+               context: dict | None = None) -> list[TTPProposal]:
+        """Pick ONE option for a caller-built `prompt`, best first.
+
+        A DIFFERENT job from `propose`, with its own system prompt — Task 5.5's rule that
+        one prompt gets one job. `propose` re-ranks the ATT&CK techniques the granular layer
+        supplied; `choose` selects from an arbitrary catalogue (the deception actions) using
+        a prompt the caller already assembled. Concrete with a null default, so a reasoner
+        that cannot choose degrades to "no proposals" rather than breaking the interface.
+        """
+        return []
+
 
 # ---------------------------------------------------------------------------
 # Stub — deterministic, no model
@@ -180,6 +192,26 @@ _OPEN_SYSTEM_PROMPT = (
     'markdown fences, using exactly this shape: {"ranked":[{"technique_id":"T####",'
     '"confidence":0.0,"rationale":"short reason"}]}. Confidence is 0..1 and the list is '
     "best first."
+)
+
+# The deception-choice role (Task 3.4's `SLMPlanner`). Its OWN prompt, for the same reason
+# `_OPEN_SYSTEM_PROMPT` is separate: the model is not ranking ATT&CK techniques here, it is
+# choosing one deception surface from a catalogue. Feeding the planner's prompt to
+# `propose` made the model answer an ATT&CK question, so every option came back at
+# confidence 0 and the planner silently fell back to the policy — a "wired" SLM planner
+# that never actually decided. The reply SHAPE is kept identical to `propose` so the same
+# tolerant parser and the same hallucination gate apply.
+_CHOOSE_SYSTEM_PROMPT = (
+    "You are a cyber-defence analyst running an adaptive honeypot. You are given the "
+    "honeypot's current belief about the attacker — its verdict, the surviving candidate "
+    "techniques, and the inferred tactic — plus a CATALOGUE of deception actions the "
+    "honeypot can take. Choose the ONE action that best serves the current objective: "
+    "while the belief is uncertain, prefer the surface that would most reduce that "
+    "uncertainty; once the intent is clear, prefer the surface that best engages it. Reply "
+    "with JSON ONLY, no prose and no markdown fences, using exactly this shape: "
+    '{"ranked":[{"technique_id":"<action_key>","confidence":0.0,'
+    '"rationale":"short reason"}]}. Confidence is 0..1 and the action key must be one of '
+    "the keys supplied."
 )
 
 
@@ -463,6 +495,45 @@ class LlamaServerReasoner(Reasoner):
         content = resp.json()["choices"][0]["message"]["content"]
         return content, self._parse_open(content, vocabulary, limit)
 
+    def choose(self, prompt: str, options: list[str],
+               context: dict | None = None) -> list[TTPProposal]:
+        """Pick ONE option for a caller-built `prompt` (the deception catalogue).
+
+        The prompt is used VERBATIM as the user message — unlike `propose`, which wraps its
+        argument in `build_prompt` as an attacker command. That wrapping was the defect:
+        the planner's prompt went in as a "command", the model answered an ATT&CK question,
+        every action came back at confidence 0, and `SLMPlanner` silently returned the
+        policy's decision while the dashboard claimed an SLM planner was driving.
+        """
+        if not prompt or not options:
+            return []
+        content, proposals = self._choose_once(prompt, options, context)
+        self.last_raw = content
+        return proposals
+
+    def _choose_once(self, prompt: str, options: list[str],
+                     context: dict | None) -> tuple[str, list[TTPProposal]]:
+        """One choice call. Thread-safe: no shared state, returns the raw reply."""
+        payload: dict = {
+            "messages": [
+                {"role": "system", "content": _CHOOSE_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        payload.update(self.extra_body)
+
+        resp = requests.post(f"{self.base_url}/v1/chat/completions", json=payload,
+                             timeout=self.timeout)
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+        # The reply shape is the `propose` shape, so the same parser and the same
+        # hallucination gate (an option key outside `options` is dropped) apply unchanged.
+        return content, self._parse(content, options, context)
+
     def _parse_open(self, content: str, vocabulary: set[str] | None,
                     limit: int) -> list[TTPProposal]:
         proposals: list[TTPProposal] = []
@@ -718,6 +789,32 @@ class CachedReasoner(Reasoner):
             return [TTPProposal(**p) for p in stored]
         self.misses += 1
         proposals = self.inner.propose_open(command, vocabulary, limit, context)
+        self._cache[key] = {
+            "raw": getattr(self.inner, "last_raw", None),
+            "proposals": [p.as_dict() for p in proposals],
+        }
+        self.flush()
+        return proposals
+
+    def choose(self, prompt: str, options: list[str],
+               context: dict | None = None) -> list[TTPProposal]:
+        """Memoised deception choice. Cached on (name:choose, prompt, options).
+
+        The `:choose` suffix keeps this namespace separate from the ATT&CK re-rank path —
+        the two send different system prompts, so the same text must not collide in the
+        cache. The prompt is part of the key because it carries the verdict and the
+        surviving candidates, which is exactly what changes the answer.
+        """
+        if not prompt or not options:
+            return []
+        key = self._key(f"{self.name}:choose", prompt, list(options))
+        cached = self._cache.get(key)
+        if cached is not None:
+            self.hits += 1
+            stored = cached["proposals"] if isinstance(cached, dict) else cached
+            return [TTPProposal(**p) for p in stored]
+        self.misses += 1
+        proposals = self.inner.choose(prompt, options, context)
         self._cache[key] = {
             "raw": getattr(self.inner, "last_raw", None),
             "proposals": [p.as_dict() for p in proposals],

@@ -43,6 +43,7 @@ from ..honeypot.response import (
     ACTIONS_BY_KEY,
     FamilyProfiles,
     PolicyPlanner,
+    SLMPlanner,
     action_family,
     goal_family,
 )
@@ -6085,6 +6086,11 @@ class LiveTurn:
     # Empty string means "same as `verdict`" (as_dict fills it in), so the existing
     # LiveTurn constructors in tests/scripts keep working unchanged.
     command_verdict: str = ""
+    # Round 6: WHO chose this turn's deception. "policy" is the deterministic planner;
+    # "slm+<model>" means the model picked the action from the catalogue. Recorded per turn
+    # so the two choosers can be compared from real sessions instead of assumed.
+    planner: str = "policy"
+    policy_rationale: str = ""
     possibility: float = 0.0
     tactic: str | None = None
     tactic_label: str | None = None
@@ -6125,6 +6131,8 @@ class LiveTurn:
             "mode": self.mode,
             "verdict": self.verdict,
             "command_verdict": self.command_verdict or self.verdict,
+            "planner": self.planner,
+            "policy_rationale": self.policy_rationale,
             "confidence": round(self.confidence, 4),
             "possibility": round(self.possibility, 4),
             "candidate_count": self.candidate_count,
@@ -6210,12 +6218,19 @@ class LiveSessionEngine:
     def from_artifacts(cls, processed_dir: Path, *, session_id: str | None = None,
                        semantic: bool = True, alpha: float = DEFAULT_ALPHA,
                        slm=None, renderer=None,
-                       generative: bool | None = None) -> "LiveSessionEngine":
+                       generative: bool | None = None,
+                       slm_planner: bool = False) -> "LiveSessionEngine":
         """Load the training-only pipeline artifacts; no DB or model server is started.
 
         ``semantic=False`` keeps the engine hermetic, which the unit tests use so the
         suite never depends on Ollama being up. ``slm`` is an already-constructed
         ``Reasoner``; when omitted the path is granular + semantic + KG only.
+
+        ``slm_planner`` promotes the SLM from an ADVISORY ranker to the DECISION role: the
+        model chooses the deception action from the catalogue (Task 3.4's ``SLMPlanner``),
+        with the deterministic policy as its fallback and its bounds. Off by default, so
+        the live rig's behaviour is unchanged unless the operator asks for it — and so a
+        run with it ON is a clean ablation of "who picks the deception": policy or model.
         """
         table_path = processed_dir / "behavior_dataset.csv"
         with table_path.open(encoding="utf-8", newline="") as fh:
@@ -6227,9 +6242,17 @@ class LiveSessionEngine:
         profiles = FamilyProfiles.build(train_rows)
         kg = KnowledgeGraphView.load(processed_dir)
         arm = SemanticArm.load(processed_dir) if semantic else None
-        return cls(ref, PolicyPlanner(profiles, kg), kg, session_id=session_id,
-                   semantic=arm, alpha=alpha, slm=slm, renderer=renderer,
-                   generative=generative)
+        use_slm_planner = bool(slm_planner and slm is not None and slm.is_available())
+        planner = (SLMPlanner(slm, profiles, kg) if use_slm_planner
+                   else PolicyPlanner(profiles, kg))
+        engine = cls(ref, planner, kg, session_id=session_id,
+                     semantic=arm, alpha=alpha, slm=slm, renderer=renderer,
+                     generative=generative)
+        # Record which planner is deciding, so the dashboard and the JSONL can prove the
+        # claim instead of inferring it from the action distribution.
+        engine.planner_name = getattr(planner, "name", type(planner).__name__)
+        engine.slm_planner = use_slm_planner
+        return engine
 
     # -- inference ----------------------------------------------------------
     def _blend(self, granular: dict[str, Fraction], semantic: dict[str, float]) -> dict[str, Fraction]:
@@ -6671,6 +6694,8 @@ class LiveSessionEngine:
             mode=policy.mode,
             verdict=belief.verdict,
             command_verdict=observed.verdict,
+            planner=self.planner_name,
+            policy_rationale=policy.rationale,
             confidence=confidence,
             possibility=float(observed.confidence),
             candidate_count=len(observed.upper),

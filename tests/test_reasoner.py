@@ -376,3 +376,71 @@ def test_llama_parse_keeps_the_top_pick_of_a_repeated_key_reply() -> None:
     props = r._parse(text, ["T1", "T2"], {"technique_names": {}})
     assert [p.technique_id for p in props] == ["T2", "T1"]
     assert props[0].confidence == 0.9
+
+
+def test_choose_sends_the_planner_prompt_verbatim_under_its_own_system_message(monkeypatch):
+    """Round 6: the planner's prompt must reach the model as a QUESTION, not a command.
+
+    `propose` wraps its argument in `build_prompt` as an attacker command and asks for
+    ATT&CK technique ids, so routing the deception planner through it made the model answer
+    an ATT&CK question: every action came back at confidence 0 and `SLMPlanner` silently
+    returned the POLICY's decision while the rig claimed an SLM planner was driving.
+    `choose` sends the caller's prompt verbatim under the deception system message.
+    """
+    from gnsr.reasoning import reasoner as R
+
+    seen: dict = {}
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content":
+                '{"ranked":[{"technique_id":"stall","confidence":0.5}]}'}}]}
+
+    def fake_post(url, json=None, timeout=None):
+        seen["url"] = url
+        seen["payload"] = json
+        return _Resp()
+
+    monkeypatch.setattr(R.requests, "post", fake_post)
+    r = R.LlamaServerReasoner(base_url="http://example.invalid")
+    props = r.choose("MY PLANNER PROMPT", ["stall", "terminate"], {"technique_names": {}})
+
+    assert [p.technique_id for p in props if p.confidence > 0] == ["stall"]
+    messages = seen["payload"]["messages"]
+    assert "MY PLANNER PROMPT" in messages[1]["content"]      # verbatim, not re-wrapped
+    assert "deception" in messages[0]["content"].lower()      # its OWN system prompt
+    assert "granular" not in messages[0]["content"].lower()   # not the ATT&CK re-rank prompt
+
+
+def test_choose_rejects_a_key_outside_the_catalogue() -> None:
+    """The same hallucination gate as `propose`: an invented action key is dropped."""
+    from gnsr.reasoning.reasoner import LlamaServerReasoner
+
+    r = LlamaServerReasoner(base_url="http://example.invalid")
+    props = r._parse('{"ranked":[{"technique_id":"nuke_everything","confidence":0.9}]}',
+                     ["stall", "terminate"], {})
+    assert all(p.confidence == 0.0 for p in props)
+
+
+def test_stub_reasoner_cannot_choose() -> None:
+    """A reasoner that cannot choose degrades to "no proposals", never to a crash."""
+    from gnsr.reasoning.reasoner import StubReasoner
+
+    assert StubReasoner().choose("prompt", ["stall"]) == []
+
+
+def test_cached_reasoner_memoises_choices_separately_from_reranks() -> None:
+    """`choose` and `propose` send different system prompts, so they must not share keys."""
+    from gnsr.reasoning.reasoner import CachedReasoner
+
+    inner = _Counting()
+    cache = CachedReasoner(inner)
+    cache.choose("PROMPT", ["stall"])
+    cache.choose("PROMPT", ["stall"])
+    assert cache.stats == {"cached_calls": 1, "model_calls": 1, "cache_entries": 1}
+    # A re-rank with the same text is a DIFFERENT question and must not hit that entry.
+    cache.propose("PROMPT", ["stall"])
+    assert cache.stats["cache_entries"] == 2
