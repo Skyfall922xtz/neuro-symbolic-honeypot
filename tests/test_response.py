@@ -435,3 +435,37 @@ def test_the_coarse_family_rule_only_fires_on_a_CURRENT_observation() -> None:
     )
     assert without.action.elicits_family != "credential_access", without.action.key
     assert with_observed.action.elicits_family == "credential_access", with_observed.action.key
+
+
+def test_slm_planner_accepts_the_observed_constraint(discriminating) -> None:
+    """Round 6 regression: the live path passes `observed=` and the SLM planner must take it.
+
+    `SLMPlanner.plan` had no `observed` parameter, so the moment it was wired into the live
+    engine the session died with a TypeError — which is precisely why it had never been
+    wired. The constraint must reach the policy, or the model's choice is judged against a
+    stale session hypothesis instead of the behaviour in front of the honeypot.
+    """
+    verdict = _verdict({"T1": 0.5, "T2": 0.5})
+    p = SLMPlanner(_FakeReasoner([]), discriminating).plan(
+        verdict, None, observed=_verdict({"T1": 0.9}, verdict="certain"))
+    assert p.action.key in ACTIONS_BY_KEY
+
+
+def test_slm_planner_records_whether_it_agreed_with_the_policy(discriminating) -> None:
+    """Wiring the model into the decision role is only interesting if the DISAGREEMENT
+    rate is measurable, so agreement rides in `uncertainty` instead of being inferred."""
+    verdict = _verdict({"T1": 0.5, "T2": 0.5})
+    base = PolicyPlanner(discriminating).plan(verdict)
+
+    agreeing = SLMPlanner(
+        _FakeReasoner([_P(base.action.key, 0.9)]), discriminating).plan(verdict)
+    assert agreeing.uncertainty["planner"] == "slm"
+    assert agreeing.uncertainty["slm_agreed"] is True
+    assert agreeing.uncertainty["policy_would"] == base.action.key
+    assert agreeing.action.key == base.action.key
+
+    other = next(a.key for a in ACTIONS if a.key != base.action.key)
+    overriding = SLMPlanner(_FakeReasoner([_P(other, 0.9)]), discriminating).plan(verdict)
+    assert overriding.uncertainty["slm_agreed"] is False
+    assert overriding.action.key == other
+    assert "overrides" in overriding.rationale

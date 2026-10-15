@@ -314,3 +314,87 @@ def test_refusal_turn_carries_both_verdicts_as_unknown(engine) -> None:
     turn = blank.process("")
     assert turn.verdict == "unknown"
     assert turn.command_verdict == "unknown"
+
+
+# ---------------------------------------------------------------------------
+# Round 6: WHO decides the deception — the deterministic policy, or the model?
+# ---------------------------------------------------------------------------
+class _Proposal:
+    def __init__(self, technique_id: str, confidence: float) -> None:
+        self.technique_id = technique_id
+        self.confidence = confidence
+
+
+class _StubReasoner:
+    """A stand-in for the SLM: always proposes one catalogue key."""
+
+    name = "stub-slm"
+
+    def __init__(self, key: str, confidence: float = 0.9) -> None:
+        self.key, self.confidence = key, confidence
+
+    def is_available(self) -> bool:
+        return True
+
+    def propose(self, command, candidates, context=None):
+        return [_Proposal(self.key, self.confidence)]
+
+
+def test_default_planner_is_the_deterministic_policy() -> None:
+    """With no SLM, the policy decides — and the engine says so."""
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-default", semantic=False)
+    assert local.slm_planner is False
+    assert local.planner_name == "policy"
+
+
+def test_slm_planner_hands_the_decision_to_the_model() -> None:
+    """`slm_planner=True` swaps the DECISION role to the model, bounded by the catalogue.
+
+    This is the Round 6 ablation: the same engine, the same classifier, the same session —
+    only the chooser of the deception action changes.
+    """
+    stub = _StubReasoner("present_persistence_hook")
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-slm", semantic=False,
+        slm=stub, slm_planner=True)
+    assert local.slm_planner is True
+    assert local.planner_name.startswith("slm+")
+
+    turn = local.process("whoami")
+    assert turn.action == "present_persistence_hook"
+    # The action really landed on the surface: the model's choice is observable.
+    assert "persistence" in local.host.exposures
+
+
+def test_slm_planner_rejects_a_key_outside_the_catalogue() -> None:
+    """An invented action key is rejected exactly like an invented technique id."""
+    from gnsr.honeypot.response import ACTIONS_BY_KEY
+
+    stub = _StubReasoner("definitely_not_an_action")
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-bad", semantic=False,
+        slm=stub, slm_planner=True)
+    turn = local.process("whoami")
+    assert turn.action in ACTIONS_BY_KEY
+
+
+def test_slm_planner_without_a_reasoner_stays_policy() -> None:
+    """A missing model must not crash or silently pretend: the policy decides."""
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-noslm", semantic=False, slm_planner=True)
+    assert local.slm_planner is False
+    assert local.planner_name == "policy"
+
+
+def test_slm_planner_falls_back_when_the_model_errors() -> None:
+    """A dead model leaves the policy deciding — the rig never dies with the SLM."""
+    class _Boom(_StubReasoner):
+        def propose(self, command, candidates, context=None):
+            raise RuntimeError("ollama down")
+
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-boom", semantic=False,
+        slm=_Boom("present_persistence_hook"), slm_planner=True)
+    turn = local.process("whoami")
+    assert turn.action, "a reply must still be produced"

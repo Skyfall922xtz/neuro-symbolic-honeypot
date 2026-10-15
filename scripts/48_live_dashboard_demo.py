@@ -50,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-turns", type=int, default=40)
     parser.add_argument("--slm", action="store_true",
                         help="add the small chat model as a ranking arm (opt-in; needs Ollama)")
+    parser.add_argument("--slm-planner", action="store_true",
+                        help="let the SLM CHOOSE the deception action (implies --slm; the "
+                             "deterministic policy stays the fallback and the bounds)")
     parser.add_argument("--slm-model", default=DEFAULT_OLLAMA_MODEL,
                         help=f"Ollama chat model for --slm (default: {DEFAULT_OLLAMA_MODEL})")
     parser.add_argument("--verbose", action="store_true")
@@ -61,15 +64,19 @@ def build_reasoner(args: argparse.Namespace):
 
     Memoised in memory: a repeated command never re-queries the model, which matters at
     ~0.7 s warm per call. If Ollama is not running the demo continues without it.
+
+    ``--slm-planner`` needs the reasoner too (the model is what chooses), so it implies
+    ``--slm``.
     """
-    if not args.slm:
+    if not (args.slm or args.slm_planner):
         return None
     reasoner = CachedReasoner(OllamaReasoner(model=args.slm_model), path=None)
     if not reasoner.is_available():
         print(f"SLM requested but {args.slm_model} is not available on Ollama; "
               "continuing with granular + semantic + KG.")
         return None
-    print(f"SLM ranking arm enabled: {args.slm_model}")
+    role = "planner (the model CHOOSES the deception)" if args.slm_planner else "ranking"
+    print(f"SLM enabled: {args.slm_model} — role: {role}")
     return reasoner
 
 
@@ -95,6 +102,7 @@ async def serve(args: argparse.Namespace) -> None:
             max_turns=args.max_turns,
             event_hub=hub,
             slm_reasoner=reasoner,
+            slm_planner=args.slm_planner,
         )
     except Exception:
         hub.set_transport_status("error")

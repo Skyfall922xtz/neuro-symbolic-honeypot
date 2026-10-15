@@ -175,6 +175,7 @@
     .tag.tactic { color:var(--blue); background:rgba(157,184,255,.10); }
     .tag.ttp { color:var(--accent); background:rgba(94,234,212,.09); }
     .tag.action { color:#cbd5e1; }
+    .tag.planner { color:#a78bfa; border-color:#7c3aed; font-weight:600; }
     .tag.deception { color:var(--amber); background:rgba(238,195,106,.13); font-weight:700; }
     .tag.render { color:var(--accent); background:rgba(94,234,212,.13); font-weight:700; }
     .tag.benign { color:var(--green); }
@@ -503,6 +504,7 @@
         d.tactic_label ? `<span class="tag tactic">${esc(d.tactic_label)}</span>` : "",
         d.ttp ? `<span class="tag ttp">${esc(d.ttp)}${d.ttp_name ? " " + esc(d.ttp_name) : ""}</span>` : "",
         `<span class="tag action">${esc(d.action || "observe")}</span>`,
+        d.planner ? `<span class="tag ${d.planner === "policy" ? "" : "planner"}">${esc(d.planner === "policy" ? "policy" : "SLM PLANNER")}</span>` : "",
         `<span class="tag">${esc(d.mode || "baseline")}</span>`,
         d.deception_applied ? `<span class="tag deception">DECEPTION</span>` : "",
         d.semantic_used ? `<span class="tag">semantic</span>` : "",

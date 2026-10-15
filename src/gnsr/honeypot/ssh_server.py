@@ -629,6 +629,7 @@ async def start_server_async(
     max_turns: int = 40,
     event_hub=None,
     slm_reasoner=None,
+    slm_planner: bool = False,
     operator_telemetry: bool = False,
 ) -> ServerRuntime:
     """Start an opt-in SSH service; no network listener exists until called.
@@ -637,6 +638,10 @@ async def start_server_async(
     dashboard and is NOT written to the client's terminal. Turn it on only for a measured
     comparison or an in-band demo — an attacker who can read the inference has nothing left
     to be deceived about.
+
+    `slm_planner` hands the deception DECISION to the SLM (see `SLMPlanner`): the model
+    picks the action key from the catalogue instead of the deterministic policy. It needs
+    `slm_reasoner`; without one it is silently ignored and the policy decides.
     """
     if not (1 <= port <= 65535):
         raise ValueError("port must be in 1..65535")
@@ -687,7 +692,8 @@ async def start_server_async(
 
     def engine_factory() -> LiveSessionEngine:
         return LiveSessionEngine.from_artifacts(
-            processed_dir, slm=slm_reasoner, renderer=_renderer)
+            processed_dir, slm=slm_reasoner, renderer=_renderer,
+            slm_planner=slm_planner)
 
     def process_factory(process):
         return _interactive_process(
