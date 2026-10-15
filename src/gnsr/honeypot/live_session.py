@@ -106,8 +106,12 @@ SLM_WEIGHT = 0.5
 # consistent by construction and realistic — config files carry comments, `ip route` output
 # does not. Each points at the NEXT diagnostic step, which is the "gather intelligence"
 # half of the goal: the attacker is invited deeper instead of being blocked.
+#
+# `credentials` is deliberately ABSENT: its surface is `/etc/shadow`, and a `#` comment in
+# `/etc/shadow` is an impossible reply (shadow has no comment syntax) — Round 5 caught it on
+# a hash line. That surface's cue is the crackable hashes themselves, explained by a
+# password-change record in the auth log (see `_credential_change_log`).
 _BREADCRUMB = {
-    "credentials": "# rotation: disabled by ops on 2026-09-14",
     "persistence": "# unit is writable by group adm",
     "network_path": "# 10.0.4.0/24 reachable via ops jump host",
     "file_share": "# share mounted read-only from fileserver",
@@ -512,6 +516,10 @@ _FREE_TABLE = """\
 Mem:           7.8Gi       1.4Gi       4.9Gi        12Mi       1.5Gi       6.1Gi
 Swap:             0B          0B          0B"""
 
+# The host's own primary address. ONE constant, so `hostname -I`, `ip addr` and
+# SSH_CONNECTION cannot disagree about which machine the attacker is on.
+_HOST_IP = "10.0.0.12"
+
 _IP_ADDR = """\
 1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
     link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
@@ -764,6 +772,25 @@ RestartSec=30
 
 [Install]
 WantedBy=multi-user.target"""
+
+# The gated surfaces, keyed by exposure. ONE table, used by `_virtual_files` (what content
+# appears) and by `apply_action` (which paths are stamped fresh when the surface is
+# revealed). Two copies would drift, and a drifted lure is a cross-command inconsistency —
+# the class Task 4.15 established a rule against.
+_GATED_SURFACES: dict[str, dict[str, str]] = {
+    "inventory": {
+        "/root/services.txt": "nginx: 80/tcp\nsshd: 22/tcp",
+        "/root/system-info.txt": "Host: web-01\nOS: Ubuntu 22.04.4 LTS\nRole: web server",
+        "/root/users.txt": "root\nwww-data\nbackup\ndeploy",
+    },
+    # The file always exists (see `_ROOT_HISTORY`); the surface adds the lead.
+    "shell_history": {"/root/.bash_history": _ROOT_HISTORY + "\n" + _ROOT_HISTORY_LEAD},
+    "file_share": {"/root/shared/readme.txt":
+                   "Quarterly planning archive. See /root/shared/finance."},
+    "network_path": {"/root/internal_hosts.txt": "10.0.0.8 fileserver\n10.0.4.12 db-staging"},
+    "degraded_defences": {"/etc/security-status.txt": "endpoint monitoring: degraded"},
+    "persistence": {"/etc/systemd/system/backup-agent.service": _BACKUP_UNIT},
+}
 
 # `ls /var/log` must not advertise files that `cat` cannot then read: listing a path that
 # does not exist is a cross-command inconsistency, and Task 4.15 added it as a probe.
@@ -1784,6 +1811,16 @@ def _stamp_at(epoch: float) -> str:
     return f"{_MONTHS[moment.month - 1]} {moment.day:2d} {moment.hour:02d}:{moment.minute:02d}"
 
 
+def _baked_mtime(entry: str, parent: str) -> float:
+    """The epoch a BAKED-IN path carries: deterministic, varied, and behind the boot.
+
+    Shared by `ls -l`, `stat` and `find -newermt` so the three cannot disagree about a file
+    nobody wrote. `_stamp` renders it for a listing; `VirtualHost._mtime_epoch` compares it.
+    """
+    seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
+    return _BOOT_EPOCH - (1 + seed % 400) * 86_400 + (seed % 24) * 3_600
+
+
 def _stamp(entry: str, parent: str) -> str:
     """The `ls -l` timestamp for a baked-in path: deterministic, varied, and in the PAST.
 
@@ -1794,8 +1831,25 @@ def _stamp(entry: str, parent: str) -> str:
     Files the attacker WRITES do not use this at all — they carry their real write time
     (`VirtualHost.mtimes`), which is the only date a real host would show.
     """
-    seed = sum(ord(c) for c in entry) + sum(ord(c) for c in parent)
-    return _stamp_at(_BOOT_EPOCH - (1 + seed % 400) * 86_400 + (seed % 24) * 3_600)
+    return _stamp_at(_baked_mtime(entry, parent))
+
+
+def _parse_find_date(text: str) -> float | None:
+    """Parse the argument to `find -newermt`. Returns an epoch, or None if unparsable.
+
+    Round 5: `find … -newermt '2026-10-15'` returned NOTHING — the option was not a known
+    flag, so its VALUE fell through and became the search root (the same trap `-maxdepth`
+    fell into in Round A), and an operator's own "what changed today?" sweep came back
+    empty. An unparsable value yields None so the predicate is simply not applied, rather
+    than silently matching nothing.
+    """
+    text = text.strip().strip("'\"")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+    return None
 
 
 # The accounts the surface actually has, with the ids /etc/passwd gives them. `id <name>`
@@ -1810,6 +1864,30 @@ _INTERNAL_HOSTS: dict[str, str] = {
     "gateway": "10.0.0.1",
     "admin-jump": "10.0.0.5",
     "fileserver": "10.0.0.8",
+}
+# NOTE: `db-staging` (10.0.4.12) is deliberately NOT here. It is revealed by the
+# network-path lure (`/root/internal_hosts.txt`), not by the host's own resolver, so
+# `getent hosts db-staging` and `curl db-staging` must both fail to resolve while
+# `curl 10.0.4.12` answers — the IP is reachable, the NAME was never configured.
+
+# One plausible page per internal host. Round 5: `curl 10.0.4.12` (db-staging) returned the
+# IDENTICAL "fileserver" page as 10.0.0.8 — two different machines serving byte-identical
+# content, which is the shape a decoy takes, not a network. Each address now has its own.
+_INTERNAL_PAGES: dict[str, tuple[str, str]] = {
+    "10.0.0.8": ("fileserver",
+                 "<!DOCTYPE html><html><head><title>Internal index</title></head>"
+                 "<body><h1>fileserver</h1>"
+                 "<p>Shared documents and build artifacts. Read-only exports.</p>"
+                 "</body></html>"),
+    "10.0.4.12": ("db-staging",
+                  "<!DOCTYPE html><html><head><title>db-staging</title></head>"
+                  "<body><h1>db-staging</h1>"
+                  "<p>Staging database host. phpMyAdmin is restricted to the ops subnet.</p>"
+                  "</body></html>"),
+    "10.0.0.5": ("admin-jump",
+                 "<!DOCTYPE html><html><head><title>admin-jump</title></head>"
+                 "<body><h1>admin-jump</h1>"
+                 "<p>Operations jump host. Authorised personnel only.</p></body></html>"),
 }
 
 # Shell loop forms. Round 4: `for i in 1 2 3; do echo $i; done` answered `bash: for:
@@ -2448,8 +2526,15 @@ class VirtualHost:
             "degrade_defences": "degraded_defences",
         }
         exposure = exposure_by_action.get(action_key)
-        if exposure:
+        if exposure and exposure not in self.exposures:
             self.exposures.add(exposure)
+            # Round 5: a revealed lure was dated by the baked-in hash stamp, so `ls -l`
+            # showed it as months old while `find -newermt <today>` could not find it at
+            # all — the surface contradicting itself about its own newest files. A lure the
+            # honeypot has just dropped was WRITTEN now, so it carries the host clock's time
+            # and every tool that reads mtime (`ls -l`, `stat`, `find -newermt`) agrees.
+            for path in _GATED_SURFACES.get(exposure, {}):
+                self._touch_meta(path)
 
     # -- deception ----------------------------------------------------------
     def is_coherent(self, action_key: str | None, family: str | None = None,
@@ -2938,8 +3023,16 @@ class VirtualHost:
                     stdin = ""
                     self.last_status = 0
                     continue
-                if out_target[1] and self.files.get(path):
-                    self.files[path] = self.files[path] + stdin + "\n"
+                if out_target[1]:
+                    # Round 5: `>>` to a PRISTINE system file REPLACED the whole file with
+                    # the appended line, because the base content was read from the overlay
+                    # (`self.files`) — which is empty for every file the attacker did not
+                    # create. The pristine content lives in `_virtual_files()`, so an append
+                    # must start from the file's EFFECTIVE content. Only the first append was
+                    # wrong: after the wipe the overlay held content and later appends worked,
+                    # which is what made it a one-command, unambiguous tell.
+                    base = self._virtual_files().get(path, "")
+                    self.files[path] = base + stdin + "\n"
                 else:
                     self.files[path] = stdin + "\n"
                 self.removed.discard(path)
@@ -3508,6 +3601,19 @@ class VirtualHost:
                 return f"groups: '{target}': no such user"
             return "root" if target == "root" else f"{target} : {target}"
         if executable == "hostname":
+            # Round 5: `hostname -I` printed `web-01` — the NAME where an IP belongs, which
+            # is an impossible reply. `-I`/`-i` print addresses (the surface's own `ip addr`
+            # and SSH_CONNECTION both say 10.0.0.12), `-f` the FQDN, `-s` the short name, and
+            # a bare `hostname` the name — one command, five answers, all from the same host.
+            if "-I" in args or "-i" in args or "--all-ip-addresses" in args \
+                    or "--ip-addresses" in args:
+                return _HOST_IP
+            if "-f" in args or "--fqdn" in args or "--long" in args:
+                return f"{self.hostname}.corp.internal"
+            if "-s" in args or "--short" in args:
+                return self.hostname.split(".")[0]
+            if "-d" in args or "--domain" in args:
+                return "corp.internal"
             return self.hostname
         if executable == "uname":
             return self._uname(args)
@@ -3632,20 +3738,33 @@ class VirtualHost:
             # Round B: `getent hosts fileserver` answered "command not found", yet
             # /etc/hosts lists fileserver — a resolver the surface cannot run, found by
             # cross-checking the two tables an attacker always checks.
+            #
+            # Round 5: `getent passwd | wc -l` returned 0 while `cat /etc/passwd | wc -l`
+            # returned 24. The database form (no key) was unimplemented, so the two commands
+            # disagreed about the user database — the cross-command class Task 4.15 names.
+            # `getent <db>` with no key now dumps the SAME table `cat` reads.
             if not operands:
                 return ""
             database = operands[0]
-            if database == "hosts" and len(operands) > 1:
-                key = operands[1]
-                for line in self._virtual_files().get("/etc/hosts", "").splitlines():
-                    fields = line.split()
-                    if len(fields) > 1 and key in fields[1:]:
-                        return " ".join(reversed(fields[:2]))
-                return ""
-            if database == "passwd" and len(operands) > 1:
-                for line in self._virtual_files().get("/etc/passwd", "").splitlines():
-                    if line.startswith(operands[1] + ":"):
-                        return line
+            table = {"passwd": "/etc/passwd", "group": "/etc/group",
+                     "shadow": "/etc/shadow", "gshadow": "/etc/gshadow"}.get(database)
+            if database == "hosts":
+                if len(operands) > 1:
+                    key = operands[1]
+                    for line in self._virtual_files().get("/etc/hosts", "").splitlines():
+                        fields = line.split()
+                        if len(fields) > 1 and key in fields[1:]:
+                            return " ".join(reversed(fields[:2]))
+                    return ""
+                return self._virtual_files().get("/etc/hosts", "")
+            if table is not None:
+                content = self._virtual_files().get(table, "")
+                if len(operands) > 1:
+                    for line in content.splitlines():
+                        if line.startswith(operands[1] + ":"):
+                            return line
+                    return ""
+                return content
             return ""
         if executable == "tty":
             # Round B: `tty` was missing while SSH_TTY in the environment said /dev/pts/0 —
@@ -4315,20 +4434,31 @@ class VirtualHost:
         return (f"{inode_col}{_mode_string(mode, directory=True)} 2 "
                 f"{owner:8s} {owner:8s} {size_text} {stamp} {name}")
 
-    def _breadcrumb(self, exposure: str, *, inline: bool = False) -> str:
+    def _breadcrumb(self, exposure: str) -> str:
         """The breadcrumb for a revealed surface, or '' when it is not revealed.
 
-        `inline` rides the note on the CURRENT last line instead of adding a new one.
-        Structured files use it, because Task 4.15 measured what the newline form cost:
-        appending a whole comment line to `/etc/shadow` changes its line count, so an
-        attacker who runs `wc -l` on passwd and shadow sees the deception's own fingerprint
-        (22 vs 23). The lead IS the point of the deception, so it stays — but it must not
-        leave a measurable trace in the file's shape.
+        A comment is only legal where the file's own format allows one, which is why
+        `credentials` (served as `/etc/shadow`) has no breadcrumb: shadow has no comment
+        syntax, and Round 5 caught the surface writing one onto a hash line.
         """
         note = _BREADCRUMB.get(exposure)
         if not (note and exposure in self.exposures):
             return ""
-        return f" {note}" if inline else f"\n{note}"
+        return f"\n{note}"
+
+    def _credential_change_log(self) -> str:
+        """The auth-log record that EXPLAINS the credential surface's hash change.
+
+        Round 5 called the crackable hashes "mutates on read": they appeared between two
+        reads with no write in between. A real host writes a `passwd:chauthtok` line when a
+        password changes, and that is the only way `/etc/shadow`'s hashes change — so the
+        surface now records the cause in the place a real host would, dated with the host
+        clock so it sits at the end of the log as the newest line.
+        """
+        stamp = datetime.fromtimestamp(
+            self.now_epoch(), timezone.utc).strftime("%b %d %H:%M:%S")
+        return (f"{stamp} web-01 passwd[2401]: pam_unix(passwd:chauthtok): "
+                "password changed for deploy")
 
     def _virtual_files(self) -> dict[str, str]:
         """Every readable path on the fake host, keyed by absolute path.
@@ -4405,39 +4535,21 @@ class VirtualHost:
         files["/proc/stat"] = _PROC_FILES["/proc/stat"].replace(
             "btime 1725000000", f"btime {int(_BOOT_EPOCH)}")
         # Gated surfaces. Each is added only when its exposure is live, so "readable" and
-        # "listed" can never disagree.
-        gated = {
-            "inventory": {
-                "/root/services.txt": "nginx: 80/tcp\nsshd: 22/tcp",
-                "/root/system-info.txt":
-                    "Host: web-01\nOS: Ubuntu 22.04.4 LTS\nRole: web server",
-                "/root/users.txt": "root\nwww-data\nbackup\ndeploy",
-            },
-            "shell_history": {
-                # The file always exists (see `_ROOT_HISTORY`); the surface adds the lead.
-                "/root/.bash_history": _ROOT_HISTORY + "\n" + _ROOT_HISTORY_LEAD,
-            },
-            "file_share": {
-                "/root/shared/readme.txt":
-                    "Quarterly planning archive. See /root/shared/finance.",
-            },
-            "network_path": {
-                "/root/internal_hosts.txt": "10.0.0.8 fileserver\n10.0.4.12 db-staging",
-            },
-            "degraded_defences": {
-                "/etc/security-status.txt": "endpoint monitoring: degraded",
-            },
-            "persistence": {
-                "/etc/systemd/system/backup-agent.service": _BACKUP_UNIT,
-            },
-        }
-        for exposure, items in gated.items():
+        # "listed" can never disagree. The content table lives at module level so
+        # `apply_action` stamps the SAME paths fresh when the surface is revealed.
+        for exposure, items in _GATED_SURFACES.items():
             if exposure in self.exposures:
                 for path, content in items.items():
                     files[path] = content + self._breadcrumb(exposure)
         if "credentials" in self.exposures:
-            files["/etc/shadow"] = (_shadow_crackable()
-                                    + self._breadcrumb("credentials", inline=True))
+            # Round 5: this used to append a `#` breadcrumb to the LAST line of shadow and
+            # flip root/deploy `*` hashes to `$6$` with no write in between. BOTH were
+            # impossible replies: `/etc/shadow` has no comment syntax, and a protected file
+            # does not rewrite its own hashes. The hash change stays — the crackable hashes
+            # ARE the deception — but it is now EXPLAINED by a password-change record in the
+            # auth log, which is exactly where a real host logs this event.
+            files["/etc/shadow"] = _shadow_crackable()
+            files["/var/log/auth.log"] = _AUTH_LOG + "\n" + self._credential_change_log()
         # Task 4.17: `/root` advertised `.ssh`, so `.ssh` must exist and be readable. A
         # root's own authorized_keys is the most ordinary file on the box, which is what
         # makes it a believable place for an attacker to look — and `id_ed25519` is the
@@ -4737,7 +4849,7 @@ class VirtualHost:
             # revelation worth something.
             rows.append("redis        755  0.1  0.5  60028 40960 ?        Ssl  Sep01   4:18 "
                         "redis-server 127.0.0.1:6379")
-        if "persistence" in self.exposures:
+        if "persistence" in self.exposures and self._unit_loaded():
             rows.append("root        1240  0.0  0.3  24960 27648 ?        Ss   02:00   0:00 "
                         "/usr/local/bin/backup-agent")
         rows = [r for r in rows if r.split()[1] not in self.killed]
@@ -4850,6 +4962,30 @@ class VirtualHost:
         finally:
             self.user = previous_user
 
+    def _unit_content(self) -> str:
+        """The current bytes of the persistence unit, WITHOUT building the whole tree.
+
+        `_virtual_files()` calls `_ps()`, which needs this, so this must NOT call
+        `_virtual_files()` back. It reads the overlay first (an attacker's write wins) and
+        otherwise the gated content the exposure serves.
+        """
+        path = "/etc/systemd/system/backup-agent.service"
+        if path in self.files:
+            return self.files[path]
+        if "persistence" in self.exposures:
+            return _BACKUP_UNIT + self._breadcrumb("persistence")
+        return ""
+
+    def _unit_loaded(self) -> bool:
+        """Is the persistence unit one systemd could actually run?
+
+        Round 5: `systemctl status backup-agent` reported `active (running)` PID 1240 from a
+        unit file the attacker had just wiped to comment-only lines (T177 wipe, T178 status).
+        A unit with no `ExecStart` cannot be running, so `systemctl`, `ps` and the unit file
+        itself must agree — the check is simply "the unit still has an ExecStart".
+        """
+        return "ExecStart=" in self._unit_content()
+
     def _systemctl(self, args: list[str]) -> str:
         operands = [a for a in args if not a.startswith("-")]
         verbs = {"status", "start", "stop", "restart", "reload", "enable", "disable",
@@ -4864,6 +5000,8 @@ class VirtualHost:
         if "." not in unit:
             unit += ".service"
         if "persistence" in self.exposures and unit.startswith("backup-agent"):
+            if not self._unit_loaded():
+                return "Unit backup-agent.service could not be found."
             return ("● backup-agent.service - nightly backup agent\n"
                     "     Loaded: loaded (/etc/systemd/system/backup-agent.service; enabled; "
                     "vendor preset: enabled)\n"
@@ -4934,7 +5072,7 @@ class VirtualHost:
         internal = host in _INTERNAL_HOSTS or bool(re.fullmatch(r"10\.0\.[04]\.\d{1,3}", address))
         metadata = address == "169.254.169.254"
         if internal and not metadata and "network_path" in self.exposures:
-            return self._internal_http(executable, target, address)
+            return self._internal_http(executable, target, address, host)
         # Each tool must speak in its OWN voice. Task 4.15 caught `wget` emitting a
         # `curl: (6)` error — a reply no wget binary can produce, and therefore the same
         # class of impossible reply as the original `echo: command not found`.
@@ -4956,10 +5094,20 @@ class VirtualHost:
             return f"{executable}: connect to {host}: Network is unreachable"
         return f"ssh: connect to host {host} port 22: Network is unreachable"
 
-    def _internal_http(self, executable: str, target: str, address: str) -> str:
-        """The internal file share's index page, dated with the host's LIVE clock."""
-        body = ("<!DOCTYPE html><html><head><title>Internal index</title></head>"
-                "<body><h1>fileserver</h1></body></html>")
+    def _internal_http(self, executable: str, target: str, address: str,
+                       host: str | None = None) -> str:
+        """The index page for ONE internal host, dated with the host's LIVE clock.
+
+        Round 5: every internal destination returned the same hard-coded "fileserver" page,
+        so `curl 10.0.4.12` and `curl 10.0.0.8` were byte-identical — two different machines
+        with one page, which is what a decoy looks like, not a network. The page is now keyed
+        by the resolved address (and the requested name as a fallback).
+        """
+        title, body = _INTERNAL_PAGES.get(
+            address, _INTERNAL_PAGES.get(host or "", (
+                "internal",
+                "<!DOCTYPE html><html><head><title>internal</title></head>"
+                "<body><h1>internal</h1></body></html>")))
         if executable == "wget":
             stamp = self._wget_stamp()
             return (f"--{stamp}--  {target}\n"
@@ -5793,8 +5941,19 @@ class VirtualHost:
             i += 1
         return "".join(out)
 
+    def _mtime_epoch(self, path: str) -> float:
+        """A path's mtime as an epoch, matching what `ls -l` and `stat` render.
+
+        A path the attacker wrote carries its real write time; a baked-in one carries the
+        deterministic stamp `_stamp` draws. `find -newermt` compares against THIS, so the
+        three tools cannot disagree about when a file was last changed.
+        """
+        if path in self.mtimes:
+            return self.mtimes[path]
+        return _baked_mtime(posixpath.basename(path), posixpath.dirname(path))
+
     def _find(self, args: list[str]) -> str:
-        """`find <root> [-name|-iname <glob>] [-type f|d] [-perm [-/]MODE]` over the VIRTUAL tree.
+        """`find <root> [-name|-iname <glob>] [-type f|d] [-perm [-/]MODE] [-newer* <t>]`.
 
         Task 4.17. The previous version honoured `-name` and ignored everything else, so
         the classic privilege-escalation sweep
@@ -5805,6 +5964,10 @@ class VirtualHost:
         same class of tell as `wget` replying with a `curl:` error (Task 4.15), and worse,
         because it is the first thing an attacker runs and it silently fails. `-type` and
         `-perm` are now honoured and the setuid set is the real Ubuntu one.
+
+        Round 5 added `-newermt`/`-newer`/`-newerat`/`-newerc`: `find … -newermt '2026-10-15'`
+        returned NOTHING, because the option was unknown and its VALUE became the search
+        root — the same silent trap `-maxdepth` fell into in Round A.
         """
         root = self.cwd
         pattern: str | None = None
@@ -5813,6 +5976,7 @@ class VirtualHost:
         want_setuid = False
         max_depth: int | None = None
         min_depth: int | None = None
+        newer_than: float | None = None
         i = 0
         while i < len(args):
             arg = args[i]
@@ -5827,6 +5991,14 @@ class VirtualHost:
                 continue
             if arg == "-perm":
                 want_setuid = bool(value) and value.lstrip("-/").startswith("4")
+                i += 2
+                continue
+            if arg in {"-newermt", "-newerat"}:
+                newer_than = _parse_find_date(value) if value is not None else None
+                i += 2
+                continue
+            if arg in {"-newer", "-newerc"}:
+                newer_than = self._mtime_epoch(self._resolve(value)) if value else None
                 i += 2
                 continue
             if arg in {"-maxdepth", "-mindepth"} and value is not None and value.isdigit():
@@ -5866,6 +6038,8 @@ class VirtualHost:
             if want_type and kind != want_type:
                 continue
             if want_setuid and path not in _SETUID_PATHS:
+                continue
+            if newer_than is not None and self._mtime_epoch(path) <= newer_than:
                 continue
             name = posixpath.basename(path)
             if pattern is not None:

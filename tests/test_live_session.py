@@ -149,11 +149,39 @@ def test_render_withholds_an_incoherent_deception() -> None:
 
 
 def test_coherent_deception_appends_a_breadcrumb() -> None:
-    """The lure points at the next diagnostic step, which is the intelligence half."""
+    """The lure points at the next diagnostic step, which is the intelligence half.
+
+    Round 5 moved this off the credential surface: its file is `/etc/shadow`, and a `#`
+    comment in shadow is an impossible reply (shadow has no comment syntax) — the surface
+    was caught writing one onto a hash line. The persistence surface carries the note
+    instead, in a systemd unit where `#` comments are exactly what one finds.
+    """
     host = VirtualHost()
-    rendered = host.render("cat /etc/shadow", action="expose_credential_store",
-                           family="file_ops", tactic="credential-access")
-    assert "rotation: disabled by ops" in rendered
+    host.apply_action("present_persistence_hook")
+    unit = host.run("cat /etc/systemd/system/backup-agent.service")
+    assert "unit is writable by group adm" in unit
+
+
+def test_shadow_is_immutable_and_never_carries_a_comment() -> None:
+    """Round 5: `/etc/shadow` gained a `#` comment and rewrote hashes with no write.
+
+    Both were impossible replies. The crackable hashes stay (they are the deception), but
+    shadow never carries a comment, and the change is now explained by a password-change
+    record in the auth log — where a real host logs exactly that event.
+    """
+    host = VirtualHost()
+    locked = host.run("cat /etc/shadow")
+    assert "root:*:" in locked
+    assert "#" not in locked, "shadow has no comment syntax"
+
+    host.apply_action("expose_credential_store")
+    cracked = host.run("cat /etc/shadow")
+    assert "root:$6$" in cracked
+    assert "#" not in cracked, "shadow still has no comment syntax once revealed"
+    assert len(cracked.splitlines()) == len(locked.splitlines()), \
+        "the reveal must not change shadow's line count"
+    assert "chauthtok" in host.run("cat /var/log/auth.log"), \
+        "the hash change must be explained where a real host explains it"
 
 
 # ---------------------------------------------------------------------------
