@@ -214,14 +214,22 @@ S.append(("Slide 5 — Data & Experimental Corpus", [
     ("talk", "For the data, I plan to use three main sources."),
     ("talk", "First is the MITRE ATT&CK STIX 2.1 dataset. STIX is a "
              "machine-readable format for cybersecurity information. I will use "
-             "it to construct the local knowledge graph and define the set of "
+             "the pinned v19.2 release — a bundle of about 26,000 STIX objects "
+             "covering 697 active techniques, 222 of them top-level and 475 "
+             "sub-techniques, organized under 15 tactics. I will use it to "
+             "construct the local knowledge graph and define the set of "
              "techniques we are reasoning about."),
     ("talk", "Second is Atomic Red Team, which provides controlled tests "
              "associated with specific ATT&CK techniques. This gives us behavior "
-             "examples where we already know the expected technique."),
-    ("talk", "Third is actual honeypot telemetry from controlled experiments. I "
-             "can use Cowrie or a custom SSH honeypot inside an isolated "
-             "environment."),
+             "examples where we already know the expected technique. The corpus "
+             "contains roughly 1,900 executable tests spanning 344 distinct "
+             "techniques; each test becomes one behavior record, and I will hold "
+             "out about a fifth of them — a 1,462 / 416 split — so the "
+             "evaluation is separate from development."),
+    ("talk", "Third is actual honeypot telemetry from controlled experiments, run "
+             "as scripted replay sessions — on the order of a couple of hundred "
+             "sessions, each anchored to one target technique. I can use Cowrie "
+             "or a custom SSH honeypot inside an isolated environment."),
     ("talk", "For each behavior, I want to capture things such as the command, "
              "arguments, privilege level, ordering, files accessed, and session "
              "context. These become the attributes used by the Rough Set layer."),
@@ -235,10 +243,12 @@ S.append(("Slide 5 — Data & Experimental Corpus", [
 
 S.append(("Slide 6 — Rough Set Formulation", [
     ("talk", "This is the core Granular Computing part of the project."),
-    ("talk", "I represent the dataset as a universe of behavior records. The "
-             "condition attributes are things like command type, privilege, file "
-             "access and previous actions, while the decision attribute is the "
-             "ATT&CK technique we are trying to infer."),
+    ("talk", "I represent the dataset as a universe of behavior records — the "
+             "1,878 Atomic Red Team tests from the data slide. The condition "
+             "attributes are things like command type, privilege, file access "
+             "and previous actions — about a dozen discrete attributes per "
+             "record — while the decision attribute is the ATT&CK technique we "
+             "are trying to infer."),
     ("talk", "An indiscernibility relation groups together records that look "
              "identical with respect to the attributes we selected. So those "
              "records form an equivalence class."),
@@ -285,8 +295,10 @@ S.append(("Slide 8 — Implementation Plan & Technology Stack", [
              "and Telnet honeypot, or implement a smaller custom socket-based "
              "honeypot."),
     ("talk", "For symbolic security knowledge, I can use Neo4j as the graph "
-             "database, or represent the graph locally using JSON-LD if that "
-             "turns out to be simpler."),
+             "database — the active portion of the release is on the order of "
+             "two thousand nodes and fourteen thousand relationships — or "
+             "represent the graph locally using JSON-LD if that turns out to be "
+             "simpler."),
     ("talk", "The MITRE ATT&CK STIX data will populate this graph."),
     ("talk", "The main piece I will develop myself is the Rough Set layer: "
              "constructing the equivalence classes, calculating approximations "
