@@ -195,13 +195,23 @@ def main() -> int:
     fresh.apply_action("expose_credential_store")
     revealed = fresh.run("cat /etc/shadow")
     add("root:$6$" in revealed, "the credential surface turns the hashes crackable")
-    add("rotation: disabled by ops" in revealed,
-        "the breadcrumb — the intelligence payload — survives the fidelity work")
+    # Round 5: the credential surface's cue CANNOT be a `#` comment — its file is
+    # `/etc/shadow`, which has no comment syntax (the surface was caught writing one onto a
+    # hash line). Its intelligence payload is now the auth-log record that EXPLAINS the hash
+    # change, which is exactly where a real host logs it.
+    add("chauthtok" in fresh.run("cat /var/log/auth.log"),
+        "the credential reveal is explained in the auth log, where a real host logs it")
+    add("#" not in revealed, "shadow carries no comment — it has no comment syntax")
+    # The breadcrumb form survives where a comment IS legal — a systemd unit.
+    fresh.apply_action("present_persistence_hook")
+    add("unit is writable by group adm"
+        in fresh.run("cat /etc/systemd/system/backup-agent.service"),
+        "the breadcrumb — the intelligence payload — survives on a comment-legal surface")
     add("No such file" not in revealed, "the credential file is served, not denied")
-    # The breadcrumb must not change the file's shape: that was a tell this task caught.
+    # The reveal must not change the file's shape: that was a tell this task caught.
     add(fresh.run("wc -l /etc/shadow").split()[0]
         == fresh.run("wc -l /etc/passwd").split()[0],
-        "the breadcrumb does not change the shadow file's line count")
+        "the reveal does not change the shadow file's line count")
 
     # --- the adaptive engine is not worse than the static one ---------------
     if DECEPTION.exists():

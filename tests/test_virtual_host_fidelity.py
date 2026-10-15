@@ -836,3 +836,82 @@ def test_a_created_file_is_not_dated_before_the_boot() -> None:
     # The listing's date must be the host's current date, not an arbitrary past one.
     assert boot_stamp.split()[1:3] == row.split()[-4:-2], (boot_stamp, row)
     assert stamp  # the row parses as a normal `ls -l` line
+
+
+# ---------------------------------------------------------------------------
+# Round 5 — seven impossible replies, each pinned here so it cannot come back
+# ---------------------------------------------------------------------------
+def test_append_to_a_pristine_file_preserves_its_content() -> None:
+    """T176: the first `>>` to a system file REPLACED it with the appended line.
+
+    The base content was read from the overlay, which is empty for anything the attacker
+    did not create. An append must start from the file's EFFECTIVE content.
+    """
+    host = VirtualHost()
+    before = host.run("cat /etc/crontab")
+    host.run("echo '# r5 append' >> /etc/crontab")
+    after = host.run("cat /etc/crontab")
+    assert before.strip() in after, "an append must not lose the file's content"
+    assert "# r5 append" in after
+    # Every original line survives — the wipe lost all of them.
+    for line in before.splitlines():
+        assert line in after
+
+
+def test_append_to_a_pristine_keyfile_preserves_existing_keys() -> None:
+    host = VirtualHost()
+    before = host.run("cat /root/.ssh/authorized_keys")
+    host.run("echo 'ssh-rsa AAAA r5' >> /root/.ssh/authorized_keys")
+    after = host.run("cat /root/.ssh/authorized_keys")
+    assert before.strip() in after
+    assert after.count("ssh-") == before.count("ssh-") + 1
+
+
+def test_hostname_dash_I_prints_an_address_not_the_name() -> None:
+    """T25: `hostname -I` printed `web-01`. The box's own `ip addr` says 10.0.0.12."""
+    host = VirtualHost()
+    assert host.run("hostname -I").strip() == "10.0.0.12"
+    assert host.run("hostname").strip() == "web-01"
+    assert "10.0.0.12" in host.run("ip addr")
+
+
+def test_getent_agrees_with_etc_passwd() -> None:
+    """T26: `getent passwd | wc -l` = 0 while `cat /etc/passwd | wc -l` = 24."""
+    host = VirtualHost()
+    getent = host.run("getent passwd | wc -l").strip()
+    cat = host.run("cat /etc/passwd | wc -l").strip()
+    assert getent == cat
+    assert getent != "0"
+
+
+def test_systemctl_cannot_run_a_wiped_unit() -> None:
+    """T178: `active (running)` PID 1240 from a unit wiped to comment-only lines."""
+    host = VirtualHost()
+    host.apply_action("present_persistence_hook")
+    assert "active (running)" in host.run("systemctl status backup-agent")
+    assert "backup-agent" in host.run("ps aux")
+    host.run("echo '' > /etc/systemd/system/backup-agent.service")
+    assert "active (running)" not in host.run("systemctl status backup-agent")
+    assert "backup-agent" not in host.run("ps aux"), \
+        "ps and systemctl must agree that the unit is gone"
+
+
+def test_find_newermt_honours_the_date_argument() -> None:
+    """T140: `find … -newermt <today>` returned nothing — its VALUE became the root."""
+    host = VirtualHost()
+    host.apply_action("offer_network_path")
+    today = host.run("date +%F").strip()
+    found = host.run(f"find /root -type f -newermt {today}")
+    assert "/root/internal_hosts.txt" in found
+    assert host.run("find /root -type f -newermt 2030-01-01") == ""
+
+
+def test_each_internal_host_serves_its_own_page() -> None:
+    """T249: `curl 10.0.4.12` returned the fileserver's page byte-for-byte."""
+    host = VirtualHost()
+    host.apply_action("offer_network_path")
+    fileserver = host.run("curl http://fileserver/")
+    db = host.run("curl http://10.0.4.12/")
+    assert "fileserver" in fileserver
+    assert "db-staging" in db
+    assert fileserver != db
