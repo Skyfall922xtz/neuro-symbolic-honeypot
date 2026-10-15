@@ -370,11 +370,14 @@ def _renderer_state(engine) -> dict | None:
     if renderer is None:
         return None
     router = getattr(renderer, "router", None)
-    cap = getattr(router, "MAX_CALLS_PER_SESSION", 0) if router else 0
+    max_calls = getattr(router, "max_calls_per_session",
+                        getattr(router, "MAX_CALLS_PER_SESSION", 0)) if router else 0
+    cap = max_calls if max_calls > 0 else None   # None = unlimited
     used = router.calls.get(engine.session_id, 0) if router else 0
     return {
         "model": getattr(renderer, "model", "?"),
         "cap": cap,
+        "unlimited": cap is None,
         "calls_used": used,
         "rendered_turns": getattr(engine, "rendered_turns", 0),
         "generated_turns": getattr(engine, "generated_turns", 0),
@@ -664,8 +667,15 @@ async def start_server_async(
     import os as _os
     _renderer = None
     if _os.getenv("GNSR_RENDERER", "1") != "0":
-        from .renderer import Renderer as _Renderer
-        _candidate = _Renderer()
+        from .renderer import FilterRouter, Renderer as _Renderer
+        # GNSR_MAX_LLM_CALLS_PER_SESSION=0 removes the Denial-of-Wallet cap entirely
+        # (the operator's choice to make); unset/positive pins the cap to that number.
+        try:
+            _max_calls = int(_os.getenv("GNSR_MAX_LLM_CALLS_PER_SESSION", "40"))
+        except ValueError:
+            _max_calls = 40
+        _candidate = _Renderer(
+            filter_router=FilterRouter(max_calls_per_session=_max_calls))
         if _candidate.is_available():
             _renderer = _candidate
             # Load the model now, on a daemon thread, so the first attacker command

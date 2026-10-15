@@ -477,10 +477,12 @@ class FilterRouter:
       that reaches the model, and `sanitize_command` neutralises it before the call;
     * **DoS** — every call is bounded by a wall-clock budget and an output ceiling, and
       a call that overruns raises rather than stalls the SSH session;
-    * **Denial-of-Wallet** — a per-session rate limit on model calls. The project's
-      "wallet" is the 8 GB RTX 4060's VRAM and the Ollama process, but the failure shape
-      is the same as the hosted-API one: an attacker who can induce unbounded model
-      calls owns the cost line. The limit is per session, small, and hard.
+    * **Denial-of-Wallet** — an OPTIONAL per-session rate limit on model calls. The
+      project's "wallet" is the 8 GB RTX 4060's VRAM and the Ollama process, but the
+      failure shape is the same as the hosted-API one: an attacker who can induce
+      unbounded model calls owns the cost line. Default cap 40 calls/session; set
+      ``max_calls_per_session=0`` (or the server's ``--llm-unlimited``) to remove the
+      cap entirely — the operator's choice to make, not the attacker's to exploit.
 
     The router part is the fallback: the Filter decides whether a call is ALLOWED, the
     Router decides what to do when it is not — and the answer is always the canned
@@ -489,14 +491,25 @@ class FilterRouter:
 
     MAX_CALLS_PER_SESSION = 40
 
-    def __init__(self, budget_ms: int = DEFAULT_RENDER_BUDGET_MS) -> None:
+    def __init__(self, budget_ms: int = DEFAULT_RENDER_BUDGET_MS,
+                 max_calls_per_session: int = MAX_CALLS_PER_SESSION) -> None:
         self.budget_ms = budget_ms
+        # 0 (or any negative) = unlimited. The instance attribute (not the class one)
+        # is what the dashboard reads via MAX_CALLS_PER_SESSION fallbacks upstream, so
+        # keep the two names in sync: ssh_server._renderer_state reads the attribute
+        # through getattr(router, "MAX_CALLS_PER_SESSION", 0) — alias it here.
+        self.max_calls_per_session = max_calls_per_session
+        if max_calls_per_session > 0:
+            self.MAX_CALLS_PER_SESSION = max_calls_per_session
         self.calls: dict[str, int] = {}
 
     def allow(self, session_id: str) -> bool:
-        """Denial-of-Wallet guard: hard per-session call budget."""
+        """Denial-of-Wallet guard: per-session call budget, 0 = unlimited."""
+        if self.max_calls_per_session <= 0:
+            self.calls[session_id] = self.calls.get(session_id, 0) + 1
+            return True
         count = self.calls.get(session_id, 0)
-        if count >= self.MAX_CALLS_PER_SESSION:
+        if count >= self.max_calls_per_session:
             return False
         self.calls[session_id] = count + 1
         return True

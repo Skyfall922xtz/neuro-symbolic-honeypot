@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 LOG = logging.getLogger(__name__)
 DEFAULT_DASHBOARD_HOST = "127.0.0.1"
 DEFAULT_DASHBOARD_PORT = 8765
-MAX_EVENTS = 500
+MAX_EVENTS = 2000
 MAX_SUBSCRIBER_QUEUE = 256
 MAX_HEADER_BYTES = 8192
 _EVENT_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -55,6 +55,12 @@ class EventHub:
         self.active_sessions: dict[str, dict[str, Any]] = {}
         self.command_count = 0
         self.verdict_counts = {"certain": 0, "ambiguous": 0, "unknown": 0}
+        # The per-command label (mu >= 9/10 on ONE command), kept alongside the
+        # session verdict. Round 5 caught the two being confused: the published
+        # verdict used to be this per-command one, so the mix read `ambiguous`
+        # on 528/528 turns while the session's survivor set had collapsed to one
+        # candidate 365 times. Both are real quantities with different jobs.
+        self.command_verdict_counts = {"certain": 0, "ambiguous": 0, "unknown": 0}
         self.action_counts: dict[str, int] = {}
         self.tactic_counts: dict[str, int] = {}
         self.deception_count = 0
@@ -84,6 +90,7 @@ class EventHub:
             "active_sessions": list(self.active_sessions.values()),
             "command_count": self.command_count,
             "verdict_counts": dict(self.verdict_counts),
+            "command_verdict_counts": dict(self.command_verdict_counts),
             "action_counts": dict(self.action_counts),
             "tactic_counts": dict(self.tactic_counts),
             "deception_count": self.deception_count,
@@ -115,6 +122,9 @@ class EventHub:
             verdict = data.get("verdict")
             if verdict in self.verdict_counts:
                 self.verdict_counts[verdict] += 1
+            command_verdict = data.get("command_verdict") or verdict
+            if command_verdict in self.command_verdict_counts:
+                self.command_verdict_counts[command_verdict] += 1
             action = data.get("action")
             if isinstance(action, str):
                 self.action_counts[action] = self.action_counts.get(action, 0) + 1

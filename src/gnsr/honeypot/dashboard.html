@@ -270,8 +270,14 @@
         <div class="chart-wrap"><canvas id="rateChart" aria-label="Commands observed per minute"></canvas></div>
       </article>
       <article class="card side-card">
-        <div class="section-head"><div><div class="section-title">CLASSIFICATION MIX</div><div class="section-note">Verdict distribution across observed turns</div></div><div class="badge" id="verdictTotal">0 turns</div></div>
+        <div class="section-head"><div><div class="section-title">CLASSIFICATION MIX</div><div class="section-note">SESSION verdict (rough-set convergence) across observed turns</div></div><div class="badge" id="verdictTotal">0 turns</div></div>
         <div class="distribution" id="distribution"></div>
+        <div class="section-note" style="margin-top:6px">Per-command label (single command, no session evidence) — <span id="commandVerdictInline"></span></div>
+        <div class="distribution" id="commandDistribution" style="margin-top:4px"></div>
+        <div class="section-head" style="margin-top:10px"><div><div class="section-title">TACTIC MIX</div><div class="section-note">Session intent (temporal tracker), all turns</div></div><div class="badge" id="tacticTotal">0 turns</div></div>
+        <div class="distribution" id="tacticDistribution"></div>
+        <div class="section-head" style="margin-top:10px"><div><div class="section-title">RESPONSE ACTIONS</div><div class="section-note">Deception surfaces the policy chose, all turns</div></div><div class="badge" id="actionTotal">0 turns</div></div>
+        <div class="distribution" id="actionDistribution"></div>
       </article>
 
       <article class="card feed-card">
@@ -322,6 +328,7 @@
   const state = {
     commands: 0, events: 0, deception: 0,
     counts: { certain: 0, ambiguous: 0, unknown: 0 },
+    commandCounts: null, tactics: {}, actions: {},
     recent: [],                 // newest-first event objects
     sessions: new Map(),        // session_id -> session history record
     active: new Map(),          // session_id -> live record
@@ -422,6 +429,25 @@
       return `<div class="dist-row"><div class="dist-label"><span>${name}</span><span><b>${n}</b> · ${pct}%</span></div><div class="bar-bg"><div class="bar ${key}" style="width:${pct}%"></div></div></div>`;
     }).join("");
     $("verdictTotal").textContent = `${sum} turn${sum === 1 ? "" : "s"}`;
+    const cv = state.commandCounts || state.counts;
+    const csum = cv.certain + cv.ambiguous + cv.unknown;
+    $("commandDistribution").innerHTML = rows.map(([name, key]) => {
+      const n = cv[key] || 0, pct = csum ? Math.round(n / csum * 100) : 0;
+      return `<div class="dist-row"><div class="dist-label"><span>${name}</span><span><b>${n}</b> · ${pct}%</span></div><div class="bar-bg"><div class="bar ${key}" style="width:${pct}%"></div></div></div>`;
+    }).join("");
+    $("commandVerdictInline").textContent = `${csum} turn${csum === 1 ? "" : "s"}`;
+  }
+
+  function renderNamedMix(elId, badgeId, counts) {
+    const entries = Object.entries(counts || {}).sort((a, b) => b[1] - a[1]);
+    const sum = entries.reduce((s, [, n]) => s + n, 0);
+    const colors = ["var(--accent)", "var(--green)", "var(--amber)", "#8b98ac", "#a78bfa", "#f472b6", "#34d399", "#fbbf24"];
+    $(elId).innerHTML = entries.length ? entries.map(([name, n], i) => {
+      const pct = sum ? Math.round(n / sum * 100) : 0;
+      const color = colors[i % colors.length];
+      return `<div class="dist-row"><div class="dist-label"><span>${esc(name)}</span><span><b>${n}</b> · ${pct}%</span></div><div class="bar-bg"><div class="bar" style="width:${pct}%;background:${color}"></div></div></div>`;
+    }).join("") : `<div class="section-note">No turns observed yet.</div>`;
+    $(badgeId).textContent = `${sum} turn${sum === 1 ? "" : "s"}`;
   }
 
   function renderSessions() {
@@ -555,7 +581,8 @@
     v.textContent = String(turns.length);
     const short = String(r.model || "").split("/").pop();
     const why = turns.length === 0 ? " · fallback-only: the canned surface answered every command" : "";
-    f.innerHTML = `${turns.length} rendered · ${composed} composed<br><span class="foot-dim">${esc(short)} · ${r.generative ? "generative ON" : "generative off"} · latest session ${r.calls_used ?? 0}/${r.cap ?? "?"} calls${why}</span>`;
+    const capTxt = r.unlimited === true || r.cap == null ? `${r.calls_used ?? 0} calls · unlimited` : `${r.calls_used ?? 0}/${r.cap} calls`;
+    f.innerHTML = `${turns.length} rendered · ${composed} composed<br><span class="foot-dim">${esc(short)} · ${r.generative ? "generative ON" : "generative off"} · latest session ${capTxt}${why}</span>`;
   }
 
   // ------------------------------------------------------------------
@@ -580,15 +607,16 @@
     const { turns: llmTurns, composed, phrased } = llmStats();
     const used = num(r.calls_used);
     const cap = r.cap != null ? num(r.cap) : null;
+    const unlimited = r.unlimited === true || cap == null;
     const pct = cap ? Math.min(100, Math.round(used / cap * 100)) : 0;
 
-    $("rlBudget").textContent = cap != null ? `${used}/${cap} latest session` : `${used} calls`;
+    $("rlBudget").textContent = unlimited ? `${used} calls · no cap` : `${used}/${cap} latest session`;
     $("rlBudgetFill").style.width = pct + "%";
     $("rlBudgetFill").style.background =
       pct >= 100 ? "var(--red)" : pct >= 80 ? "var(--amber)" : "var(--accent)";
-    $("rlBudgetText").textContent = cap != null
-      ? `${used} of ${cap} used · ${Math.max(0, cap - used)} left · the budget resets per session`
-      : `${used} calls used · no cap reported`;
+    $("rlBudgetText").textContent = unlimited
+      ? `${used} calls used · UNLIMITED (operator removed the Denial-of-Wallet cap)`
+      : `${used} of ${cap} used · ${Math.max(0, cap - used)} left · the budget resets per session`;
 
     const coverage = state.commands ? Math.round(llmTurns.length / state.commands * 100) + "%" : "—";
     $("rlStats").innerHTML = [
@@ -597,7 +625,7 @@
       ["PHRASED", phrased],
       ["COMMANDS SEEN", state.commands],
       ["COVERAGE", coverage],
-      ["LATEST SESSION", cap != null ? `${used}/${cap}` : String(used)],
+      ["LATEST SESSION", unlimited ? `${used} · unlimited` : `${used}/${cap}`],
       ["MODEL", model],
     ].map(([k, v]) =>
       `<div class="render-stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
@@ -681,6 +709,8 @@
     safe("rendererLog", renderRendererLog);
     safe("posture", renderPosture);
     safe("mix", renderMix);
+    safe("tacticMix", () => renderNamedMix("tacticDistribution", "tacticTotal", state.tactics));
+    safe("actionMix", () => renderNamedMix("actionDistribution", "actionTotal", state.actions));
     safe("sessions", renderSessions);
     safe("feed", renderFeed);
     safe("candidates", renderCandidates);
@@ -765,6 +795,9 @@
     state.events = num(s.event_count);
     state.deception = num(s.deception_count);
     state.counts = s.verdict_counts || state.counts;
+    state.commandCounts = s.command_verdict_counts || state.counts;
+    state.tactics = s.tactic_counts || state.tactics || {};
+    state.actions = s.action_counts || state.actions || {};
     state.ssh = s.transport_status || state.ssh;
     state.sshBind = s.ssh_bind ?? null;
     state.sshPort = s.ssh_port ?? null;
