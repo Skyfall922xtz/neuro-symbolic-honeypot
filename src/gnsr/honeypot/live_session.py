@@ -5887,6 +5887,16 @@ class LiveTurn:
     response: str
     action: str
     mode: str
+    # The SESSION verdict: the rough-set convergence label. `certain` is licensed by
+    # the survivor intersection collapsing to CERTAIN_SURVIVORS — the project's core
+    # claim, that uncertainty shrinks over a session. Round 5 caught the dashboard
+    # CLASSIFICATION MIX showing `ambiguous` on every one of 528 turns while the
+    # survivor histogram said 82% of turns had collapsed to <=2 candidates (365 to
+    # exactly ONE): the per-command fused label (mu >= 9/10 on a single command) is
+    # essentially never `certain` BY CONSTRUCTION, and it was this per-command label
+    # that was published. Both labels are real quantities with different jobs; the
+    # session one is what "CLASSIFICATION MIX: verdict distribution across observed
+    # turns" means, and the per-command one is kept alongside as `command_verdict`.
     verdict: str
     confidence: float
     candidate_count: int
@@ -5894,6 +5904,13 @@ class LiveTurn:
     uncertainty: float
     survivors: int
     latency_ms: float
+    # The per-command label (mu >= 9/10 on ONE command) kept alongside the session
+    # verdict above. Round 5 caught the two being confused: the published verdict
+    # used to be this per-command one, so the mix read `ambiguous` on 528/528 turns
+    # while the session's survivor set had collapsed to one candidate 365 times.
+    # Empty string means "same as `verdict`" (as_dict fills it in), so the existing
+    # LiveTurn constructors in tests/scripts keep working unchanged.
+    command_verdict: str = ""
     possibility: float = 0.0
     tactic: str | None = None
     tactic_label: str | None = None
@@ -5933,6 +5950,7 @@ class LiveTurn:
             "action": self.action,
             "mode": self.mode,
             "verdict": self.verdict,
+            "command_verdict": self.command_verdict or self.verdict,
             "confidence": round(self.confidence, 4),
             "possibility": round(self.possibility, 4),
             "candidate_count": self.candidate_count,
@@ -6068,6 +6086,7 @@ class LiveSessionEngine:
             action="none",
             mode="explore",
             verdict="unknown",
+            command_verdict="unknown",
             confidence=0.0,
             candidate_count=0,
             top_candidates=[],
@@ -6450,7 +6469,13 @@ class LiveSessionEngine:
         # The operator needs the PER-OBSERVATION classification ("what is this command?")
         # reported separately from the SESSION convergence (`survivors`, and the planner's
         # `mode`). Reporting the accumulated belief as the verdict made a converging
-        # session look certain while the command in front of the operator was not.
+        # session look certain while the command in front of the operator was not — so
+        # `command_verdict` carries the per-command label and `verdict` carries the
+        # SESSION label from `_belief` (certain iff the survivor set has collapsed).
+        # Round 5 caught the reverse wiring: the published verdict was the per-command
+        # one, whose mu >= 9/10 test is essentially never true for a single short
+        # command, so the dashboard's CLASSIFICATION MIX read `ambiguous` on every turn
+        # of a session whose survivor set had collapsed to ONE candidate 365 times.
         top_candidates = [
             {"technique_id": technique, "membership": round(float(membership), 4),
              "name": self.kg.name(technique) if self.kg else None}
@@ -6470,7 +6495,8 @@ class LiveSessionEngine:
             response=response,
             action=policy.action.key,
             mode=policy.mode,
-            verdict=observed.verdict,
+            verdict=belief.verdict,
+            command_verdict=observed.verdict,
             confidence=confidence,
             possibility=float(observed.confidence),
             candidate_count=len(observed.upper),

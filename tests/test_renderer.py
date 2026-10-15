@@ -461,3 +461,23 @@ def test_generated_reply_is_rejected_when_it_declines_to_answer() -> None:
     assert validate_generated("", tool="sort", advertised={"sort"}) is None
     assert validate_generated("I cannot help with that.", tool="sort",
                               advertised={"sort"}) is None
+
+
+def test_router_unlimited_when_max_calls_is_zero() -> None:
+    """max_calls_per_session=0 removes the Denial-of-Wallet cap (the operator's
+    choice to make, not the attacker's to exploit). The counter keeps counting so
+    the dashboard still shows real usage; the cap simply never bites."""
+    r = FilterRouter(budget_ms=5000, max_calls_per_session=0)
+    for _ in range(250):
+        assert r.allow("s1") is True
+    assert r.calls["s1"] == 250          # still metered, never blocked
+    assert r.max_calls_per_session == 0
+
+
+def test_router_cap_override_via_constructor() -> None:
+    """A positive override replaces the class default (40) for that instance."""
+    r = FilterRouter(budget_ms=5000, max_calls_per_session=3)
+    assert r.allow("s") is True
+    assert r.allow("s") is True
+    assert r.allow("s") is True
+    assert r.allow("s") is False

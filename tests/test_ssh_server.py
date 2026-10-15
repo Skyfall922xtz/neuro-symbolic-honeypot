@@ -501,7 +501,8 @@ def test_command_event_reports_renderer_state_and_generated_flag() -> None:
                         engine=_Engine())
     assert ev["llm_used"] is True
     assert ev["llm_generated"] is True
-    assert ev["renderer"] == {"model": "m", "cap": 40, "calls_used": 7,
+    assert ev["renderer"] == {"model": "m", "cap": 40, "unlimited": False,
+                              "calls_used": 7,
                               "rendered_turns": 3, "generated_turns": 1,
                               "generative": True}
 
@@ -540,3 +541,29 @@ def test_command_event_omits_renderer_when_none_is_wired() -> None:
     ev = _command_event(_turn(), "10.0.0.9", engine=_Engine())
     assert ev["llm_used"] is False and ev["llm_generated"] is False
     assert ev.get("renderer") is None
+
+
+def test_renderer_state_reports_unlimited_honestly() -> None:
+    """max_calls_per_session=0 must surface as cap=None + unlimited=True, not as
+    a 0-cap that would render as '0/0 calls' on the dashboard."""
+    from types import SimpleNamespace
+    from gnsr.honeypot.ssh_server import _command_event, _renderer_state
+
+    class _Router:
+        max_calls_per_session = 0
+        calls = {"s1": 57}
+
+    class _Engine:
+        session_id = "s1"
+        renderer = SimpleNamespace(model="m", router=_Router())
+        rendered_turns = 0
+        generated_turns = 0
+        generative = True
+
+    state = _renderer_state(_Engine())
+    assert state["unlimited"] is True
+    assert state["cap"] is None
+    assert state["calls_used"] == 57
+    # and it flows into the command event unchanged
+    ev = _command_event(_turn(), "10.0.0.9", engine=_Engine())
+    assert ev["renderer"]["unlimited"] is True
