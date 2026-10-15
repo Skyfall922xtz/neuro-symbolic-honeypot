@@ -49,10 +49,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="explicitly allow an RFC1918 SSH bind")
     parser.add_argument("--max-turns", type=int, default=40)
     parser.add_argument("--slm", action="store_true",
-                        help="add the small chat model as a ranking arm (opt-in; needs Ollama)")
+                        help="add the small chat model as a RANKING arm (advisory; needs Ollama)")
     parser.add_argument("--slm-planner", action="store_true",
-                        help="let the SLM CHOOSE the deception action (implies --slm; the "
-                             "deterministic policy stays the fallback and the bounds)")
+                        help="let the SLM CHOOSE the deception action (the DECISION role; "
+                             "independent of --slm, so --slm-planner alone is a planner-only rig)")
     parser.add_argument("--slm-model", default=DEFAULT_OLLAMA_MODEL,
                         help=f"Ollama chat model for --slm (default: {DEFAULT_OLLAMA_MODEL})")
     parser.add_argument("--verbose", action="store_true")
@@ -60,13 +60,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def build_reasoner(args: argparse.Namespace):
-    """Construct the optional SLM arm. Returns None when it is unavailable.
+    """Construct the SLM reasoner when EITHER role is requested. None when unavailable.
 
     Memoised in memory: a repeated command never re-queries the model, which matters at
     ~0.7 s warm per call. If Ollama is not running the demo continues without it.
 
-    ``--slm-planner`` needs the reasoner too (the model is what chooses), so it implies
-    ``--slm``.
+    ONE instance serves both roles: the two prompts are namespaced in the cache (a re-rank
+    key vs a `:choose` key), so sharing cannot cross-contaminate. The ROLES are chosen in
+    `serve` — `--slm` alone is a ranking-only rig, `--slm-planner` alone is a PLANNER-ONLY
+    rig (the model decides the deception while the classifier stays purely granular), and
+    passing both enables both.
     """
     if not (args.slm or args.slm_planner):
         return None
@@ -75,8 +78,9 @@ def build_reasoner(args: argparse.Namespace):
         print(f"SLM requested but {args.slm_model} is not available on Ollama; "
               "continuing with granular + semantic + KG.")
         return None
-    role = "planner (the model CHOOSES the deception)" if args.slm_planner else "ranking"
-    print(f"SLM enabled: {args.slm_model} — role: {role}")
+    roles = [name for name, on in (("ranking", args.slm),
+                                   ("planner", args.slm_planner)) if on]
+    print(f"SLM enabled: {args.slm_model} — role(s): {', '.join(roles)}")
     return reasoner
 
 
@@ -90,6 +94,12 @@ async def serve(args: argparse.Namespace) -> None:
     hub.set_transport_status("starting")
     hub.publish("service_status", {"status": "starting", "service": "ssh"})
     reasoner = build_reasoner(args)
+    # The two roles are INDEPENDENT: --slm is the advisory ranking arm, --slm-planner is the
+    # decision role. Passing --slm-planner alone keeps the classifier purely granular, which
+    # is the clean ablation — with the ranking arm on, the model perturbs the very verdict
+    # the planner is judging and the two effects cannot be separated.
+    ranking_arm = reasoner if args.slm else None
+    planner_arm = reasoner if args.slm_planner else None
     try:
         ssh = await start_server_async(
             bind_host=args.ssh_host,
@@ -101,8 +111,9 @@ async def serve(args: argparse.Namespace) -> None:
             processed_dir=PROCESSED_DIR,
             max_turns=args.max_turns,
             event_hub=hub,
-            slm_reasoner=reasoner,
-            slm_planner=args.slm_planner,
+            slm_reasoner=ranking_arm,
+            slm_planner=bool(args.slm_planner),
+            planner_reasoner=planner_arm,
         )
     except Exception:
         hub.set_transport_status("error")

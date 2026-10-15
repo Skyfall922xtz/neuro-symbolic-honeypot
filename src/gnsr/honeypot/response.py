@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..granular.behavior_table import to_decision_row
 from ..reasoning.granular_engine import GranularVerdict, KnowledgeGraphView
@@ -332,6 +332,12 @@ class ResponsePolicy:
     alternatives: list[ScoredAction] = field(default_factory=list)
     uncertainty: dict = field(default_factory=dict)
     intelligence: dict = field(default_factory=dict)
+    # WHO actually decided this turn, and — when the model was configured but its choice was
+    # not used — WHY not. Round 6: `SLMPlanner` used to fall back to the policy silently, so
+    # a rig running the SLM planner published the POLICY's decisions under the model's name.
+    # The decider is now a property of the decision, not of the engine's configuration.
+    decided_by: str = "policy"                  # "policy" | "slm"
+    fallback_reason: str | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -342,6 +348,8 @@ class ResponsePolicy:
             "rationale": self.rationale,
             "uncertainty": self.uncertainty,
             "intelligence": self.intelligence,
+            "decided_by": self.decided_by,
+            "fallback_reason": self.fallback_reason,
             "alternatives": [s.as_dict() for s in self.alternatives[:4]],
         }
 
@@ -607,10 +615,22 @@ class SLMPlanner:
         the accumulated belief lags on a short command, so the CONSTRAINT has to come from
         the behaviour in front of the honeypot, not from the session's running hypothesis.
 
-        Round 6 also records the AGREEMENT: whether the model picked the action the policy
-        would have. Wiring the model into the decision role is only interesting if the
-        disagreement rate is measurable, so it rides in `uncertainty` and in the rationale
-        rather than being inferred afterwards from the action distribution.
+        EVERY fallback is now NAMED. The policy's decision is returned unchanged except for
+        `fallback_reason`, so the turn is published as what it is — a policy decision — and
+        a silent fallback can never again masquerade as a model decision. The reasons:
+
+        * `no_proposals`      — the model named nothing usable (empty, unparsable, or an
+                                empty ranking). The common case for a weak model.
+        * `out_of_catalogue`  — the model named an action that does not exist. The same
+                                hallucination gate `propose` applies to technique ids.
+        * `error:<Type>`      — the call raised: a dead server, or the reasoner's own
+                                timeout. That timeout is what bounds a hung model — the
+                                planner never waits longer than one model call.
+
+        The choice is accepted on the NAME, not on the model's self-reported confidence. A
+        small model routinely answers correctly with `confidence: 0.0` (measured live:
+        `expose_credential_store` for `cat /etc/shadow`), and gating on the number threw the
+        right answer away and silently fell back to the policy.
         """
         base = self.fallback.plan(verdict, session_features, observed=observed)
         prompt = build_slm_prompt(verdict, self.kg, session_features)
@@ -627,17 +647,16 @@ class SLMPlanner:
                 proposals = chooser(prompt, keys, {"technique_names": {}})
             else:
                 proposals = self.reasoner.propose(prompt, keys, {"technique_names": {}})
-        except Exception:                                   # noqa: BLE001
-            return base
+        except Exception as exc:                            # noqa: BLE001
+            return replace(base, fallback_reason=f"error:{type(exc).__name__}")
 
-        chosen_key = None
-        for p in proposals:
-            if p.confidence > 0 and p.technique_id in ACTIONS_BY_KEY:
-                chosen_key = p.technique_id
-                break
-        if chosen_key is None:
-            return base
+        named = [p for p in proposals if p.technique_id]
+        best = next((p for p in named if p.technique_id in ACTIONS_BY_KEY), None)
+        if best is None:
+            return replace(base, fallback_reason=(
+                "out_of_catalogue" if named else "no_proposals"))
 
+        chosen_key = best.technique_id
         action = ACTIONS_BY_KEY[chosen_key]
         scored = {s.action.key: s for s in base.alternatives}
         agrees = chosen_key == base.action.key
@@ -651,6 +670,8 @@ class SLMPlanner:
             alternatives=base.alternatives,
             uncertainty={**base.uncertainty, "planner": "slm",
                          "slm_chose": chosen_key, "policy_would": base.action.key,
-                         "slm_agreed": agrees},
+                         "slm_agreed": agrees,
+                         "slm_confidence": round(float(best.confidence), 4)},
             intelligence=base.intelligence,
+            decided_by="slm",
         )

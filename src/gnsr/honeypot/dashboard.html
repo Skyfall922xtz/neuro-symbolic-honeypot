@@ -176,6 +176,7 @@
     .tag.ttp { color:var(--accent); background:rgba(94,234,212,.09); }
     .tag.action { color:#cbd5e1; }
     .tag.planner { color:#a78bfa; border-color:#7c3aed; font-weight:600; }
+    .tag.fallback { color:#fbbf24; border-color:#b45309; }
     .tag.deception { color:var(--amber); background:rgba(238,195,106,.13); font-weight:700; }
     .tag.render { color:var(--accent); background:rgba(94,234,212,.13); font-weight:700; }
     .tag.benign { color:var(--green); }
@@ -505,6 +506,7 @@
         d.ttp ? `<span class="tag ttp">${esc(d.ttp)}${d.ttp_name ? " " + esc(d.ttp_name) : ""}</span>` : "",
         `<span class="tag action">${esc(d.action || "observe")}</span>`,
         d.planner ? `<span class="tag ${d.planner === "policy" ? "" : "planner"}">${esc(d.planner === "policy" ? "policy" : "SLM PLANNER")}</span>` : "",
+        d.planner_fallback ? `<span class="tag fallback">SLM → policy (${esc(d.planner_fallback)})</span>` : "",
         `<span class="tag">${esc(d.mode || "baseline")}</span>`,
         d.deception_applied ? `<span class="tag deception">DECEPTION</span>` : "",
         d.semantic_used ? `<span class="tag">semantic</span>` : "",
