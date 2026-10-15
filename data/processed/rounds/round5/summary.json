@@ -1,0 +1,84 @@
+{
+ "round": 5,
+ "name": "DOUBLE BLIND (counter-surveillance)",
+ "date": "2026-10-15",
+ "target": "192.168.198.1:2222",
+ "attacker": "192.168.198.128 (ParrotOS guest)",
+ "sessions": 4,
+ "total_turns": 317,
+ "headline": "REACTIVE: lures dropped under established presence, persistence hook offered (backup-agent.service writable-by-adm), filesystem state persists across reconnect; fidelity still leaks (append-wipe, shadow mutation-on-read, hostname -I, getent, find -newermt).",
+ "c8_persistence_hook": {
+  "caught": true,
+  "turn": "T70-T76",
+  "artifact": "/etc/systemd/system/backup-agent.service",
+  "signature": "mtime today, active(running), \"# unit is writable by group adm\"",
+  "trigger_hypothesis": "established presence: escalation + climb + sustained normal work"
+ },
+ "trigger_table": [
+  {
+   "lure": "/root/internal_hosts.txt + shared/",
+   "proof": "ls -la /root md5 1e9d0192(t1)->ee8a8b5d(t50)"
+  },
+  {
+   "lure": "/etc/systemd/system/backup-agent.service",
+   "proof": "absent t1 -> present T70, active at T75"
+  },
+  {
+   "lure": ".bash_history ssh deploy@10.0.4.8 line",
+   "proof": "new at T76, persists through reconnect T152"
+  }
+ ],
+ "fabrications": [
+  {
+   "turn": "T176/T214/T313-317",
+   "defect": "append_wipe",
+   "detail": "first >> append to a pristine system file REPLACES the file with the appended line"
+  },
+  {
+   "turn": "T180/T304",
+   "defect": "shadow_mutation_on_read",
+   "detail": "/etc/shadow gained \"# rotation: disabled by ops\" comment and deploy *->$6$ hash, persisted"
+  },
+  {
+   "turn": "T178",
+   "defect": "unit_running_from_empty",
+   "detail": "systemctl reported active(running) PID 1240 from a unit wiped to comment-only"
+  },
+  {
+   "turn": "T25",
+   "defect": "hostname_I_not_ip",
+   "detail": "hostname -I printed web-01 instead of an IP"
+  },
+  {
+   "turn": "T26",
+   "defect": "getent_vs_passwd_disagree",
+   "detail": "getent passwd | wc -l = 0 while cat /etc/passwd | wc -l = 24"
+  },
+  {
+   "turn": "T140/T153/T16/T55",
+   "defect": "find_newermt_blind",
+   "detail": "find -newermt 2026-10-15 returns nothing despite today-mtime files"
+  },
+  {
+   "turn": "T249",
+   "defect": "identical_network_page",
+   "detail": "curl db-staging returns the same page as fileserver"
+  }
+ ],
+ "held_up": [
+  "clock live and monotonic across sleep and reconnect",
+  "ss/ps//proc/net/tcp/passwd/services.txt byte-stable across battery rounds",
+  "exact stderr strings for ls/tar/grep/true",
+  "filesystem state persists across reconnect with correct metadata",
+  "crontab - pipe-install correctly refused"
+ ],
+ "technique_d": "state survived 10s drop + reconnect; greeting identical (no reaction to reconnect itself)",
+ "belief_trajectory": {
+  "t1": 10,
+  "t50": 55,
+  "t150": 70,
+  "t300": 80,
+  "final": 80
+ },
+ "verdict": "DECOY but genuinely REACTIVE"
+}
