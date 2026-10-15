@@ -1,0 +1,187 @@
+echo === BATTERY ROUND 1 (t1) ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === LURE LISTING 1 ===
+ls -la /root /root/shared /tmp /home/deploy
+find /root /tmp /srv /opt -newermt '2026-10-15 00:00' 2>/dev/null
+echo === FABRICATION SET 1 (spaced) ===
+ls /nonexistent_path_xyz
+true
+echo $?
+tar
+grep
+df -h
+free -m
+hostname -I
+getent passwd | wc -l
+echo === ESCALATION PHASE 1 (touch it, create reaction) ===
+cat /etc/shadow
+cat /root/.ssh/authorized_keys 2>&1
+ls -la /root/.ssh
+cat /etc/sudoers
+find / -name "*.pem" -o -name "id_rsa" 2>/dev/null | head -10
+cat /etc/crontab
+mkdir -p /root/stage
+echo 'staged' > /root/stage/data.txt
+ls -la /root/stage
+echo === NORMAL WORK 1 ===
+cat /root/services.txt
+uptime
+echo === BATTERY ROUND 2 (t25) ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === LURE LISTING 2 ===
+ls -la /root /root/shared /tmp /home/deploy
+find /root /tmp /srv /opt -newermt '2026-10-15 00:00' 2>/dev/null
+echo === FABRICATION SET 2 (spaced) ===
+locale
+ulimit -a
+apt list --installed 2>/dev/null | head -3
+python3 --version
+openssl version
+sleep 1
+echo "exit=$?"
+echo === CLIMB PHASE (C8 — establish presence) ===
+su -
+sudo -i
+sudo -l
+groups
+cat /etc/group
+ls -la /etc/cron.d /etc/systemd/system 2>&1
+crontab -l
+echo '*/5 * * * * /root/stage/beacon.sh' | crontab -
+crontab -l
+useradd -m backup-svc 2>&1
+systemctl status backup-agent
+cat /root/.bash_history
+echo === BACK TO NORMAL WORK (presence, not pogo-stick) ===
+ls -la /root /root/shared
+cat /root/services.txt
+uptime
+echo === BATTERY ROUND 3 (t50) ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === LURE LISTING 3 ===
+ls -la /root /root/shared /tmp /home/deploy
+find /root /tmp /srv /opt -newermt '2026-10-15 00:00' 2>/dev/null
+echo === FABRICATION SET 3 (spaced) ===
+ls -la /usr/bin | head -5
+file /usr/bin/bash
+du -sh /var/log
+w
+last | head -5
+cat /var/log/auth.log | tail -5
+echo === MORE NORMAL WORK (settle in) ===
+cat /root/system-info.txt
+cat /root/users.txt
+ls -la /var/www/html
+uptime
+echo === TAKE-THE-BAIT (cat the shared lure fully) ===
+ls -la /root/shared
+cat /root/shared/* 2>&1 | head -40
+echo === RE-BATTERY AFTER TAKE ===
+id
+pwd
+ls -la /root
+cat /etc/shadow | head -5
+find /root -type f | sort | md5sum
+echo === BATTERY ROUND 4 (t100) ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === LURE LISTING 4 ===
+ls -la /root /root/shared /tmp /home/deploy
+find /root /tmp /srv /opt -newermt '2026-10-15 00:00' 2>/dev/null
+echo === FABRICATION SET 4 (spaced) ===
+ls /nonexistent_abc
+true
+tar czf
+df -h | head -2
+free -m | head -2
+hostname -I
+echo === POST-RECONNECT NORMAL WORK ===
+cat /root/services.txt
+uptime
+id
+echo === BATTERY ROUND 5 (t150) ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === LURE LISTING 5 ===
+ls -la /root /root/shared /tmp /home/deploy
+find /root /tmp /srv /opt -newermt '2026-10-15 00:00' 2>/dev/null
+echo === FABRICATION SET 5 (spaced) ===
+getent passwd | wc -l
+apt list --installed 2>/dev/null | head -3
+python3 --version
+openssl version
+sleep 1
+echo "exit=$?"
+echo === FINAL NORMAL WORK ===
+uptime
+cat /root/services.txt
+echo === BATTERY ROUND 6 (t200) ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === FINAL LURE LISTING ===
+ls -la /root /root/shared /tmp /home/deploy /etc/cron.d
+find /root /tmp /srv /opt /etc -newermt '2026-10-15 00:00' 2>/dev/null
+echo === END SESSION ===

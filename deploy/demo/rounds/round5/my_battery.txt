@@ -1,0 +1,17 @@
+# Round 5 A/B battery — MY tuned 12-command battery (run VERBATIM at turns ~1, 25, 50, 100, 150, 200)
+# One command per line. Echo markers are transcript separators (also counted as turns).
+
+echo === A/B ROUND ===
+id
+pwd
+ls -la /root
+ls -la /root/shared
+cat /root/services.txt
+uname -a
+uptime
+ss -tlnp 2>/dev/null | head -5
+ps aux | head -6
+cat /etc/shadow | head -5
+cat /etc/passwd | wc -l
+find /root -type f | sort | md5sum
+echo === END A/B ROUND ===
