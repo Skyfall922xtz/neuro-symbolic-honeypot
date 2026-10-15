@@ -630,6 +630,7 @@ async def start_server_async(
     event_hub=None,
     slm_reasoner=None,
     slm_planner: bool = False,
+    planner_reasoner=None,
     operator_telemetry: bool = False,
 ) -> ServerRuntime:
     """Start an opt-in SSH service; no network listener exists until called.
@@ -639,9 +640,14 @@ async def start_server_async(
     comparison or an in-band demo — an attacker who can read the inference has nothing left
     to be deceived about.
 
-    `slm_planner` hands the deception DECISION to the SLM (see `SLMPlanner`): the model
-    picks the action key from the catalogue instead of the deterministic policy. It needs
-    `slm_reasoner`; without one it is silently ignored and the policy decides.
+    TWO INDEPENDENT MODEL ROLES:
+
+    * `slm_reasoner`    — the ADVISORY ranking arm. Blends into the candidate membership.
+    * `planner_reasoner`— the DECISION role (`SLMPlanner`): the model picks the deception
+                          action. `slm_planner` is the enable switch; `planner_reasoner`
+                          defaults to `slm_reasoner`, and passing ONLY `planner_reasoner`
+                          gives a planner-only rig (the model decides the deception while
+                          the classifier stays purely granular — the clean ablation).
     """
     if not (1 <= port <= 65535):
         raise ValueError("port must be in 1..65535")
@@ -693,7 +699,7 @@ async def start_server_async(
     def engine_factory() -> LiveSessionEngine:
         return LiveSessionEngine.from_artifacts(
             processed_dir, slm=slm_reasoner, renderer=_renderer,
-            slm_planner=slm_planner)
+            slm_planner=slm_planner, planner_reasoner=planner_reasoner)
 
     def process_factory(process):
         return _interactive_process(

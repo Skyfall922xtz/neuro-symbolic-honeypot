@@ -530,9 +530,47 @@ class LlamaServerReasoner(Reasoner):
                              timeout=self.timeout)
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
-        # The reply shape is the `propose` shape, so the same parser and the same
-        # hallucination gate (an option key outside `options` is dropped) apply unchanged.
-        return content, self._parse(content, options, context)
+        # `_parse_named`, NOT `_parse`: the catalogue bound belongs to the CALLER (the
+        # planner knows the catalogue), and the caller must be able to tell "the model named
+        # nothing" apart from "the model named something outside the catalogue".
+        return content, self._parse_named(content)
+
+    def _parse_named(self, content: str) -> list[TTPProposal]:
+        """Every option the model NAMED, in order — no allow-list, no back-fill, no gate.
+
+        `_parse` cannot serve the choice role: it filters to an allow-list and appends every
+        omitted candidate at confidence 0, so its output ALWAYS looks like a full ranking and
+        "named nothing" is indistinguishable from "named nine things badly".
+
+        Two other deliberate differences from `_parse`, both measured on the live rig:
+
+        * No confidence floor. `_parse`'s consumer re-ranks a supplied set, where 0 means
+          "not ranked"; here the model answers with ONE key plus a rationale, and a small
+          model routinely reports a correct choice with `confidence: 0.0`. Measured:
+          `expose_credential_store` chosen for `cat /etc/shadow` with confidence 0.0 —
+          gating on confidence threw away the right answer and fell back to the policy.
+          The rationale, not the number, is the evidence that the model answered.
+        * An invented id is RETURNED, not dropped, so the caller can report it as a
+          hallucination instead of silently treating it as silence.
+        """
+        out: list[TTPProposal] = []
+        seen: set[str] = set()
+        for item in extract_proposals(content):
+            tid = str(item.get("technique_id", "")).strip()
+            if not tid or tid in seen:
+                continue
+            seen.add(tid)
+            try:
+                conf = float(item.get("confidence", 0.0))
+            except (TypeError, ValueError):
+                conf = 0.0
+            out.append(TTPProposal(
+                technique_id=tid,
+                confidence=max(0.0, min(1.0, conf)),
+                rationale=(item.get("rationale") or "")[:300] or None,
+                source="llm-choose",
+            ))
+        return out
 
     def _parse_open(self, content: str, vocabulary: set[str] | None,
                     limit: int) -> list[TTPProposal]:

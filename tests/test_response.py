@@ -469,3 +469,58 @@ def test_slm_planner_records_whether_it_agreed_with_the_policy(discriminating) -
     assert overriding.uncertainty["slm_agreed"] is False
     assert overriding.action.key == other
     assert "overrides" in overriding.rationale
+
+
+def test_a_policy_plan_declares_itself_the_decider(discriminating) -> None:
+    p = PolicyPlanner(discriminating).plan(_verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.decided_by == "policy"
+    assert p.fallback_reason is None
+
+
+def test_an_slm_plan_declares_the_model_the_decider(discriminating) -> None:
+    p = SLMPlanner(_FakeReasoner([_P("stall", 0.9)]), discriminating).plan(
+        _verdict({"T1": 0.5, "T2": 0.5}))
+    assert p.decided_by == "slm"
+    assert p.fallback_reason is None
+
+
+def test_every_slm_fallback_is_named_and_returns_the_policy_decision(discriminating) -> None:
+    """Round 6b: the fallback used to be SILENT, so a rig configured for the SLM planner
+    published the policy's decisions under the model's name. Each failure mode is named."""
+    verdict = _verdict({"T1": 0.5, "T2": 0.5})
+    base = PolicyPlanner(discriminating).plan(verdict)
+
+    silent = SLMPlanner(_FakeReasoner([]), discriminating).plan(verdict)
+    assert silent.decided_by == "policy"
+    assert silent.fallback_reason == "no_proposals"
+    assert silent.action.key == base.action.key          # the policy's decision, unchanged
+
+    invented = SLMPlanner(_FakeReasoner([_P("nuke_everything", 0.9)]),
+                          discriminating).plan(verdict)
+    assert invented.decided_by == "policy"
+    assert invented.fallback_reason == "out_of_catalogue"
+    assert invented.action.key == base.action.key
+
+    boom = SLMPlanner(_RaisingReasoner(), discriminating).plan(verdict)
+    assert boom.decided_by == "policy"
+    assert boom.fallback_reason == "error:RuntimeError"
+    assert boom.action.key == base.action.key
+
+
+class _RaisingReasoner:
+    """A model server that is down: every call raises, as `requests` would on a timeout."""
+
+    name = "raising"
+
+    def is_available(self) -> bool:
+        return True
+
+    def propose(self, command, candidates, context=None):
+        raise RuntimeError("server down")
+
+
+def test_plan_as_dict_carries_the_decider(discriminating) -> None:
+    d = SLMPlanner(_FakeReasoner([_P("stall", 0.9)]), discriminating).plan(
+        _verdict({"T1": 0.5, "T2": 0.5})).as_dict()
+    assert d["decided_by"] == "slm"
+    assert d["fallback_reason"] is None

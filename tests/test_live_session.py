@@ -398,3 +398,98 @@ def test_slm_planner_falls_back_when_the_model_errors() -> None:
         slm=_Boom("present_persistence_hook"), slm_planner=True)
     turn = local.process("whoami")
     assert turn.action, "a reply must still be produced"
+
+
+# ---------------------------------------------------------------------------
+# Round 6b: the two roles are INDEPENDENT, and every fallback is NAMED
+# ---------------------------------------------------------------------------
+def test_planner_only_rig_keeps_the_classifier_granular() -> None:
+    """`--slm-planner` alone: the model decides the deception, the ranking arm stays OFF.
+
+    With the ranking arm on, the model perturbs the very verdict the planner is judging, so
+    "the model chose this action" and "the model changed what there was to choose from"
+    cannot be separated. The two roles are therefore wired independently.
+    """
+    stub = _StubReasoner("present_persistence_hook")
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-only", semantic=False,
+        planner_reasoner=stub, slm_planner=True)
+    assert local.slm_planner is True
+    assert local.ranking_arm is False, "the ranking arm must stay off in a planner-only rig"
+    assert local.slm is None
+
+    turn = local.process("whoami")
+    assert turn.action == "present_persistence_hook"
+    assert turn.planner.startswith("slm+")
+
+
+def test_both_roles_can_be_enabled_together() -> None:
+    stub = _StubReasoner("present_persistence_hook")
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-both", semantic=False,
+        slm=stub, planner_reasoner=stub, slm_planner=True)
+    assert local.slm_planner is True
+    assert local.ranking_arm is True
+
+
+def test_slm_planner_prefers_the_choose_role_over_propose() -> None:
+    """`choose` is the decision role; `propose` is an ATT&CK re-rank and must not be used."""
+    class _Chooser:
+        name = "chooser"
+
+        def is_available(self) -> bool:
+            return True
+
+        def choose(self, prompt, options, context=None):
+            return [_Proposal("degrade_defences", 0.9)]
+
+        def propose(self, command, candidates, context=None):
+            return [_Proposal("expose_shell", 0.9)]     # must NOT be reached
+
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-choose", semantic=False,
+        planner_reasoner=_Chooser(), slm_planner=True)
+    assert local.process("whoami").action == "degrade_defences"
+
+
+def test_silent_fallback_is_named_not_published_as_the_model() -> None:
+    """The defect this closes: a configured SLM planner that fell back published the
+    POLICY's decision under the model's name. The per-turn decider is now honest."""
+    class _Silent(_StubReasoner):
+        def propose(self, command, candidates, context=None):
+            return []
+
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-silent", semantic=False,
+        planner_reasoner=_Silent("stall"), slm_planner=True)
+    assert local.planner_name.startswith("slm+")        # configured for the SLM
+    turn = local.process("whoami")
+    assert turn.planner == "policy"                     # but the POLICY decided
+    assert turn.planner_fallback == "no_proposals"
+    assert turn.as_dict()["planner_fallback"] == "no_proposals"
+
+
+def test_out_of_catalogue_choice_is_named() -> None:
+    """An invented action key is a hallucination — bounded, and reported as such."""
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-invented", semantic=False,
+        planner_reasoner=_StubReasoner("nuke_everything"), slm_planner=True)
+    turn = local.process("whoami")
+    assert turn.planner == "policy"
+    assert turn.planner_fallback == "out_of_catalogue"
+
+
+def test_model_error_is_named_and_the_turn_still_answers() -> None:
+    """A dead model bounds the turn (the reasoner's own timeout raises here) and the
+    session continues under the policy — the rig cannot be broken by a bad model reply."""
+    class _Boom(_StubReasoner):
+        def propose(self, command, candidates, context=None):
+            raise RuntimeError("ollama down")
+
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="planner-boom2", semantic=False,
+        planner_reasoner=_Boom("stall"), slm_planner=True)
+    turn = local.process("whoami")
+    assert turn.planner == "policy"
+    assert turn.planner_fallback == "error:RuntimeError"
+    assert turn.action and turn.response

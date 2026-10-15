@@ -6086,11 +6086,14 @@ class LiveTurn:
     # Empty string means "same as `verdict`" (as_dict fills it in), so the existing
     # LiveTurn constructors in tests/scripts keep working unchanged.
     command_verdict: str = ""
-    # Round 6: WHO chose this turn's deception. "policy" is the deterministic planner;
-    # "slm+<model>" means the model picked the action from the catalogue. Recorded per turn
-    # so the two choosers can be compared from real sessions instead of assumed.
+    # Round 6: WHO decided THIS turn. "policy" is the deterministic planner; the model's
+    # name means the model picked the action. It is the PER-TURN decider, not the engine's
+    # configuration: a rig configured for the SLM planner whose model returned nothing
+    # usable is decided by the policy, and publishing the model's name would be a claim the
+    # turn cannot support. `planner_fallback` says why the model was not used.
     planner: str = "policy"
     policy_rationale: str = ""
+    planner_fallback: str = ""
     possibility: float = 0.0
     tactic: str | None = None
     tactic_label: str | None = None
@@ -6133,6 +6136,7 @@ class LiveTurn:
             "command_verdict": self.command_verdict or self.verdict,
             "planner": self.planner,
             "policy_rationale": self.policy_rationale,
+            "planner_fallback": self.planner_fallback,
             "confidence": round(self.confidence, 4),
             "possibility": round(self.possibility, 4),
             "candidate_count": self.candidate_count,
@@ -6219,18 +6223,27 @@ class LiveSessionEngine:
                        semantic: bool = True, alpha: float = DEFAULT_ALPHA,
                        slm=None, renderer=None,
                        generative: bool | None = None,
-                       slm_planner: bool = False) -> "LiveSessionEngine":
+                       slm_planner: bool = False,
+                       planner_reasoner=None) -> "LiveSessionEngine":
         """Load the training-only pipeline artifacts; no DB or model server is started.
 
         ``semantic=False`` keeps the engine hermetic, which the unit tests use so the
         suite never depends on Ollama being up. ``slm`` is an already-constructed
         ``Reasoner``; when omitted the path is granular + semantic + KG only.
 
-        ``slm_planner`` promotes the SLM from an ADVISORY ranker to the DECISION role: the
-        model chooses the deception action from the catalogue (Task 3.4's ``SLMPlanner``),
-        with the deterministic policy as its fallback and its bounds. Off by default, so
-        the live rig's behaviour is unchanged unless the operator asks for it — and so a
-        run with it ON is a clean ablation of "who picks the deception": policy or model.
+        TWO SEPARATE MODEL ROLES, and they are independent on purpose:
+
+        * ``slm``             — the ADVISORY ranking arm. Blends into the candidate
+                                membership; it never decides anything.
+        * ``planner_reasoner``— the DECISION role (``SLMPlanner``): the model picks the
+                                deception action from the catalogue.
+
+        ``planner_reasoner`` defaults to ``slm`` so the simple case still works, but passing
+        only ``planner_reasoner`` gives a **planner-only** rig: the model chooses the
+        deception while the classifier stays purely granular. That is the clean ablation —
+        otherwise the ranking arm perturbs the very verdict the planner is judging, and the
+        two effects cannot be separated. ``slm_planner`` is the enable switch; with no
+        reasoner for the decision role it is ignored and the policy decides.
         """
         table_path = processed_dir / "behavior_dataset.csv"
         with table_path.open(encoding="utf-8", newline="") as fh:
@@ -6242,16 +6255,21 @@ class LiveSessionEngine:
         profiles = FamilyProfiles.build(train_rows)
         kg = KnowledgeGraphView.load(processed_dir)
         arm = SemanticArm.load(processed_dir) if semantic else None
-        use_slm_planner = bool(slm_planner and slm is not None and slm.is_available())
-        planner = (SLMPlanner(slm, profiles, kg) if use_slm_planner
+        decision_reasoner = planner_reasoner if planner_reasoner is not None else slm
+        use_slm_planner = bool(slm_planner and decision_reasoner is not None
+                               and decision_reasoner.is_available())
+        planner = (SLMPlanner(decision_reasoner, profiles, kg) if use_slm_planner
                    else PolicyPlanner(profiles, kg))
         engine = cls(ref, planner, kg, session_id=session_id,
                      semantic=arm, alpha=alpha, slm=slm, renderer=renderer,
                      generative=generative)
-        # Record which planner is deciding, so the dashboard and the JSONL can prove the
-        # claim instead of inferring it from the action distribution.
+        # Record which planner is CONFIGURED, so the dashboard and the JSONL can prove the
+        # claim instead of inferring it. NOTE: the per-TURN decider lives on the policy
+        # (`ResponsePolicy.decided_by`), because a configured SLM planner that fell back
+        # decided nothing — that distinction is the whole point (Round 6).
         engine.planner_name = getattr(planner, "name", type(planner).__name__)
         engine.slm_planner = use_slm_planner
+        engine.ranking_arm = slm is not None
         return engine
 
     # -- inference ----------------------------------------------------------
@@ -6694,8 +6712,9 @@ class LiveSessionEngine:
             mode=policy.mode,
             verdict=belief.verdict,
             command_verdict=observed.verdict,
-            planner=self.planner_name,
+            planner=(self.planner_name if policy.decided_by == "slm" else "policy"),
             policy_rationale=policy.rationale,
+            planner_fallback=(policy.fallback_reason or ""),
             confidence=confidence,
             possibility=float(observed.confidence),
             candidate_count=len(observed.upper),
