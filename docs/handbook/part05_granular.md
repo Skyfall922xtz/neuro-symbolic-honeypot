@@ -96,7 +96,7 @@ refine; **286 granules are ambiguous, and 252 of them (88%) span multiple ATT&CK
 The ambiguity is real structure, not noise — an attribute vector genuinely does not
 determine a technique, and when it doesn't, it usually doesn't even determine the tactic. A
 variable-precision sweep (VPRS, beta) lets the boundary be traded for certainty explicitly:
-6,750 boundary records → 579 as beta tightens, leaving 33% of records *certain* and 67%
+6,659 boundary records → 587 as beta tightens, leaving 33% of records *certain* and 67%
 ambiguous at the default precision. That "67% ambiguous" number is the project's most
 important scientific fact about its own inputs, and every later design decision respects it.
 

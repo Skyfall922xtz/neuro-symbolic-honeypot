@@ -49,7 +49,7 @@ Horizon: 10 weeks, Oct–Dec 2026. **MVD = Phase 1 + Phase 2 + scripted evaluati
       13→815 granules, mean purity 0.240→0.812; 286 ambiguous granules, of which
       **252 (88%) span multiple ATT&CK tactics**
 - [x] **2.3** Rough/Fuzzy approximations + boundary *(gate 12/12)* — rough membership =
-      fuzzy degree; VPRS beta-sweep (boundary 6,750 → 579 records); 33.0% certain / 67% ambiguous
+      fuzzy degree; VPRS beta-sweep (boundary 6,659 → 587 records); 33.0% certain / 67% ambiguous
 - [x] **2.4** Attribute reduction *(gate 11/11)* — **negative result: reduction is not
       viable.** Classical reduct = full set; at 100 records of allowed loss the only
       epsilon-reduct is still the full set; best 8-attr subset loses 118 consistent
