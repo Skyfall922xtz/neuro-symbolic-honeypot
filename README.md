@@ -67,7 +67,7 @@ families, cutting singleton granules from 18.7% to ~0.05% of records. Behavioura
 granules span a multi-granularity lattice (13 → 815 granules, purity 0.24 → 0.81);
 88% of ambiguous granules span multiple ATT&CK tactics. Rough/fuzzy approximations use the
 rough membership function as the fuzzy degree; variable-precision beta-sweep shrinks the
-boundary region from 6,750 to 579 records. Attribute reduction is **not viable** — the full
+boundary region from 6,659 to 587 records. Attribute reduction is **not viable** — the full
 9-attribute set is required (verified by exhaustive subset enumeration).
 
 **SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).

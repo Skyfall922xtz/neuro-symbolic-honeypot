@@ -1,0 +1,336 @@
+{
+ "task": "boundary error breakdown (SOP claim check)",
+ "replay": {
+  "sessions": 253,
+  "observations": 398,
+  "label_space": 344,
+  "split": "test (frozen, Task 1.4)"
+ },
+ "by_region": {
+  "ambiguous": {
+   "observations": 344,
+   "correct": 24,
+   "accuracy": 0.0698,
+   "error_rate": 0.9302,
+   "errors": 320,
+   "error_share": 0.904,
+   "share_of_observations": 0.8643,
+   "mean_candidate_size": 31.36
+  },
+  "certain": {
+   "observations": 54,
+   "correct": 20,
+   "accuracy": 0.3704,
+   "error_rate": 0.6296,
+   "errors": 34,
+   "error_share": 0.096,
+   "share_of_observations": 0.1357,
+   "mean_candidate_size": 30.74
+  },
+  "_rate_lift": {
+   "accuracy_ratio_boundary_over_lower": 0.19,
+   "error_rate_ratio_boundary_over_lower": 1.48,
+   "note": "a share-only reading is confounded by region size; quote the rate."
+  }
+ },
+ "by_candidate_size": [
+  {
+   "candidate_size": 8,
+   "observations": 1,
+   "accuracy": 0.0,
+   "errors": 1
+  },
+  {
+   "candidate_size": 12,
+   "observations": 1,
+   "accuracy": 0.0,
+   "errors": 1
+  },
+  {
+   "candidate_size": 14,
+   "observations": 2,
+   "accuracy": 0.0,
+   "errors": 2
+  },
+  {
+   "candidate_size": 15,
+   "observations": 4,
+   "accuracy": 0.75,
+   "errors": 1
+  },
+  {
+   "candidate_size": 16,
+   "observations": 2,
+   "accuracy": 0.5,
+   "errors": 1
+  },
+  {
+   "candidate_size": 17,
+   "observations": 5,
+   "accuracy": 0.0,
+   "errors": 5
+  },
+  {
+   "candidate_size": 18,
+   "observations": 5,
+   "accuracy": 0.0,
+   "errors": 5
+  },
+  {
+   "candidate_size": 19,
+   "observations": 6,
+   "accuracy": 0.0,
+   "errors": 6
+  },
+  {
+   "candidate_size": 20,
+   "observations": 6,
+   "accuracy": 0.0,
+   "errors": 6
+  },
+  {
+   "candidate_size": 21,
+   "observations": 10,
+   "accuracy": 0.4,
+   "errors": 6
+  },
+  {
+   "candidate_size": 22,
+   "observations": 14,
+   "accuracy": 0.2143,
+   "errors": 11
+  },
+  {
+   "candidate_size": 23,
+   "observations": 16,
+   "accuracy": 0.0,
+   "errors": 16
+  },
+  {
+   "candidate_size": 24,
+   "observations": 26,
+   "accuracy": 0.0385,
+   "errors": 25
+  },
+  {
+   "candidate_size": 25,
+   "observations": 13,
+   "accuracy": 0.2308,
+   "errors": 10
+  },
+  {
+   "candidate_size": 26,
+   "observations": 16,
+   "accuracy": 0.25,
+   "errors": 12
+  },
+  {
+   "candidate_size": 27,
+   "observations": 22,
+   "accuracy": 0.2727,
+   "errors": 16
+  },
+  {
+   "candidate_size": 28,
+   "observations": 21,
+   "accuracy": 0.1429,
+   "errors": 18
+  },
+  {
+   "candidate_size": 29,
+   "observations": 17,
+   "accuracy": 0.1176,
+   "errors": 15
+  },
+  {
+   "candidate_size": 30,
+   "observations": 8,
+   "accuracy": 0.125,
+   "errors": 7
+  },
+  {
+   "candidate_size": 31,
+   "observations": 19,
+   "accuracy": 0.1053,
+   "errors": 17
+  },
+  {
+   "candidate_size": 32,
+   "observations": 21,
+   "accuracy": 0.0476,
+   "errors": 20
+  },
+  {
+   "candidate_size": 33,
+   "observations": 23,
+   "accuracy": 0.0435,
+   "errors": 22
+  },
+  {
+   "candidate_size": 34,
+   "observations": 18,
+   "accuracy": 0.1111,
+   "errors": 16
+  },
+  {
+   "candidate_size": 35,
+   "observations": 11,
+   "accuracy": 0.0909,
+   "errors": 10
+  },
+  {
+   "candidate_size": 36,
+   "observations": 14,
+   "accuracy": 0.0714,
+   "errors": 13
+  },
+  {
+   "candidate_size": 37,
+   "observations": 16,
+   "accuracy": 0.0,
+   "errors": 16
+  },
+  {
+   "candidate_size": 38,
+   "observations": 3,
+   "accuracy": 0.0,
+   "errors": 3
+  },
+  {
+   "candidate_size": 39,
+   "observations": 6,
+   "accuracy": 0.0,
+   "errors": 6
+  },
+  {
+   "candidate_size": 40,
+   "observations": 6,
+   "accuracy": 0.1667,
+   "errors": 5
+  },
+  {
+   "candidate_size": 41,
+   "observations": 5,
+   "accuracy": 0.2,
+   "errors": 4
+  },
+  {
+   "candidate_size": 42,
+   "observations": 4,
+   "accuracy": 0.0,
+   "errors": 4
+  },
+  {
+   "candidate_size": 43,
+   "observations": 3,
+   "accuracy": 0.0,
+   "errors": 3
+  },
+  {
+   "candidate_size": 44,
+   "observations": 5,
+   "accuracy": 0.0,
+   "errors": 5
+  },
+  {
+   "candidate_size": 45,
+   "observations": 5,
+   "accuracy": 0.0,
+   "errors": 5
+  },
+  {
+   "candidate_size": 46,
+   "observations": 14,
+   "accuracy": 0.0714,
+   "errors": 13
+  },
+  {
+   "candidate_size": 47,
+   "observations": 13,
+   "accuracy": 0.1538,
+   "errors": 11
+  },
+  {
+   "candidate_size": 48,
+   "observations": 7,
+   "accuracy": 0.0,
+   "errors": 7
+  },
+  {
+   "candidate_size": 49,
+   "observations": 5,
+   "accuracy": 0.0,
+   "errors": 5
+  },
+  {
+   "candidate_size": 50,
+   "observations": 5,
+   "accuracy": 0.0,
+   "errors": 5
+  }
+ ],
+ "accumulation_by_turn": [
+  {
+   "turn": 1,
+   "mean_upper": 31.5,
+   "mean_survivors": 31.5,
+   "sessions": 253
+  },
+  {
+   "turn": 2,
+   "mean_upper": 31.47,
+   "mean_survivors": 10.75,
+   "sessions": 77
+  },
+  {
+   "turn": 3,
+   "mean_upper": 32.0,
+   "mean_survivors": 6.44,
+   "sessions": 32
+  },
+  {
+   "turn": 4,
+   "mean_upper": 29.46,
+   "mean_survivors": 5.62,
+   "sessions": 13
+  },
+  {
+   "turn": 5,
+   "mean_upper": 27.44,
+   "mean_survivors": 9.89,
+   "sessions": 9
+  },
+  {
+   "turn": 6,
+   "mean_upper": 28.67,
+   "mean_survivors": 8.5,
+   "sessions": 6
+  },
+  {
+   "turn": 7,
+   "mean_upper": 24.5,
+   "mean_survivors": 10.25,
+   "sessions": 4
+  },
+  {
+   "turn": 8,
+   "mean_upper": 33.25,
+   "mean_survivors": 2.75,
+   "sessions": 4
+  }
+ ],
+ "session_end_state": {
+  "mean_initial_upper": 31.5,
+  "mean_final_survivors": 24.74,
+  "mean_candidate_reduction": 6.76,
+  "single_observation_sessions": 176,
+  "note": "reproduces closed_loop.json (final survivors 24.6-24.7, reduction 6.79-6.87); the mean is dominated by the many one-turn sessions."
+ },
+ "notes": [
+  "certain = lower approximation: some technique's rough membership >= DEFAULT_CERTAIN (9/10). ambiguous = boundary region. There is no third 'upper-only' region: the upper approximation is the union of the two.",
+  "TWO DIFFERENT 'certain' NOTIONS exist in this repo and must not be conflated: (a) this per-observation membership verdict (13.6% of the replay is certain), and (b) the VPRS granule-purity notion in approximations.json / metrics_consolidated.ambiguity_boundary (639/1878 = 34.0% certain).",
+  "The static beta sweep (6,659 -> 587 boundary records) is a precision/coverage knob over the frozen corpus, NOT accumulation.",
+  "Accumulation is the INTERSECTION of per-observation upper approximations (SessionState), so it can only narrow; a contradiction retains the previous non-empty set rather than emptying the belief.",
+  "The SHARE of errors in the boundary is confounded by region size (86% of observations sit there). Quote the RATE lift, not the share."
+ ]
+}
