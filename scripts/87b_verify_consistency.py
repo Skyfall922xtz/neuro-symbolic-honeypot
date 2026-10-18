@@ -324,7 +324,11 @@ def main() -> int:
         run("case x in x) echo matched;; esac"))
     add(run("[ -f /etc/passwd ]; echo $?") == "0", "[ sets the exit status",
         run("[ -f /etc/passwd ]; echo $?"))
-    add(run("cut -d: -f1 /etc/passwd | head -1") == "root", "cut reads its file operand",
+    # `.rstrip("\n")` because `head` copies the line's own terminator: the reply is "root\n",
+    # which is exactly what the client sees. The check is about `cut` reading its FILE
+    # operand, not about the terminator.
+    add(run("cut -d: -f1 /etc/passwd | head -1").rstrip("\n") == "root",
+        "cut reads its file operand",
         run("cut -d: -f1 /etc/passwd | head -1"))
     add("0" in run("ls /proc/self/fd"), "ls /proc/self/fd lists descriptors",
         run("ls /proc/self/fd"))

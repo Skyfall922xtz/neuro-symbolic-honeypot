@@ -2988,11 +2988,26 @@ class VirtualHost:
                 # stage is left alone, because the transport terminates the reply itself.
                 out = self._answer(stage[0], stage[1:], stdin, piped=not last)
                 producer = stage[0] if stage else ""
-                no_trailing_newline = producer == "printf" or (
+                # Byte-COPIERS pass their input through unchanged; only line-oriented
+                # producers get the pipe terminator. `cat` was missing here, so
+                # `cat f | wc -c` counted one byte more than `wc -c f` and
+                # `cat f | md5sum` disagreed with `md5sum f` — the same file, two hashes.
+                no_trailing_newline = producer in {"printf", "cat", "head", "tail"} or (
                     producer == "echo" and "-n" in stage)
                 stdin = out if last else _stream(out, no_newline=no_trailing_newline)
             self.last_status = self._status_of(argv[0], stdin)
             if out_target is not None:
+                # THE BYTES, exactly. A redirect stores what the producer WROTE, not what a
+                # terminal would display. This used to be `stdin + "\n"`, which was wrong in
+                # two directions at once:
+                #   `printf 'x' > f`  stored "x\n" — 2 bytes for a 1-byte printf;
+                #   `cat a > b`       stored a's content PLUS an extra newline, so b was not
+                #                     byte-identical to a and `md5sum`/`wc -c`/`cmp` disagreed
+                #                     with the file the attacker had just copied.
+                # `_stream()` already encodes the correct rule at the pipe boundary (append a
+                # terminator UNLESS the producer genuinely emits none), so the redirect reuses
+                # it and adds nothing further.
+                payload = _stream(stdin, no_newline=no_trailing_newline)
                 # Resolved against the working directory, like the shell does. Writing to the
                 # RAW token meant `echo hi > f` in /tmp stored a file named "f" that
                 # `/tmp/f` could not then read — a self-contradiction in two commands.
@@ -3033,9 +3048,9 @@ class VirtualHost:
                     # wrong: after the wipe the overlay held content and later appends worked,
                     # which is what made it a one-command, unambiguous tell.
                     base = self._virtual_files().get(path, "")
-                    self.files[path] = base + stdin + "\n"
+                    self.files[path] = base + payload
                 else:
-                    self.files[path] = stdin + "\n"
+                    self.files[path] = payload
                 self.removed.discard(path)
                 self.dirs.discard(path)
                 # A written file is as new as the host's clock. Without this the listing
@@ -3316,11 +3331,9 @@ class VirtualHost:
             names = set()
             if base == "/":
                 names |= set(_ROOT_ENTRIES)
-            names |= {posixpath.basename(p) for p in self._virtual_files()
-                      if posixpath.dirname(p) == base}
-            names |= {posixpath.basename(d) for d in self._known_dirs()
-                      if posixpath.dirname(d) == base}
-            names |= set(self._overlay_entries(base))
+            # The SAME source `ls` reads, so a glob cannot expand to a name the listing
+            # denies (or miss one it shows).
+            names |= set(self._present_entries(base))
             hits = sorted(n for n in names if _glob_match(n, pattern))
             if not hits:
                 out.append(token)
@@ -3716,7 +3729,7 @@ class VirtualHost:
         if executable == "df":
             return _DF_TABLE
         if executable == "du":
-            return "4096\t."
+            return self._du(args)
         if executable == "free":
             return _FREE_TABLE
         if executable == "ip":
@@ -4164,6 +4177,28 @@ class VirtualHost:
             return f"/proc/{_SESSION_PID}/" + resolved[len("/proc/self/"):]
         return resolved
 
+    def _present_entries(self, target: str) -> list[str]:
+        """Every name that EXISTS directly under `target` — the one source of truth.
+
+        `ls`, glob expansion and `find` must agree about what a directory contains, and they
+        did not: `ls /usr/bin` omitted `chsh`, `gpasswd`, `newgrp`, `pkexec` and
+        `fusermount3`, `/var/log` omitted `lastlog`, `/etc/ssh` omitted `sshd_config`, and
+        `/proc` omitted `cpuinfo`/`meminfo`/`stat` — while `stat`, `cat`, `which` and
+        `find` all served them. `echo /usr/bin/ch*` even expanded to `/usr/bin/chsh` that
+        `ls /usr/bin` denied. That is the converse of the gate this project already runs
+        (`LISTED => ANSWERABLE`): ANSWERABLE but not LISTED, and it is the cheaper half to
+        find, because the attacker only has to list a directory and stat one entry.
+
+        Deriving the listing from the content table instead of maintaining a second list is
+        the same rule the glob path already followed.
+        """
+        found = {posixpath.basename(p) for p in self._virtual_files()
+                 if posixpath.dirname(p) == target}
+        found |= {posixpath.basename(d) for d in self._known_dirs()
+                  if d != target and posixpath.dirname(d) == target}
+        found |= set(self._overlay_entries(target))
+        return sorted(found)
+
     def _overlay_entries(self, target: str) -> list[str]:
         """Files and directories created THIS session that sit directly under `target`."""
         found = [posixpath.basename(p) for p in self.files if posixpath.dirname(p) == target]
@@ -4175,6 +4210,141 @@ class VirtualHost:
         found += [posixpath.basename(p) for p in self.symlinks
                   if posixpath.dirname(p) == target]
         return found
+
+    def _du(self, args: list[str]) -> str:
+        """`du [-b] [-h] [-s] [-a] [path…]` — disk usage, summed the way GNU sums it.
+
+        This answered the constant `"4096\\t."` for EVERY argument: it ignored the operand
+        (so `du -b /tmp/x` named `.` instead of `/tmp/x`), ignored `-b` (apparent size), and
+        ignored `-h` (so it printed raw `4096` where GNU prints `4.0K`). The operand bug is
+        the worst of the three, because it made `du` contradict `wc -c` and `stat -c %s`
+        about the same file in the same session:
+
+            wc -c  /tmp/x   -> 12 /tmp/x
+            du -b  /tmp/x   -> 4096    .
+
+        A tool that answers a different path than the one it was given, with a different
+        number, is the "answering a question it was not asked" class (Task 4.15/4.17).
+        """
+        apparent = human = summarize = all_files = False
+        operands: list[str] = []
+        for arg in args:
+            if arg.startswith("-") and arg != "-":
+                for flag in arg[1:]:
+                    if flag == "b":
+                        apparent = True
+                    elif flag == "h":
+                        human = True
+                    elif flag == "s":
+                        summarize = True
+                    elif flag == "a":
+                        all_files = True
+                continue
+            operands.append(arg)
+        if not operands:
+            operands = ["."]
+
+        def render(total: int) -> str:
+            if apparent:
+                return str(total)
+            if human:
+                return _human_size(total)
+            return str(total // 1024)
+
+        lines: list[str] = []
+        # ONE snapshot of the content table for the whole command. `_du_bytes` used to call
+        # `_virtual_files()` per file, so a walk of /usr rebuilt a ~1,900-entry dict once per
+        # entry and took 85 ms — slower than the `find` it is compared against, and slow
+        # enough that a surface doing no I/O looked like it paid for real disk.
+        files = self._virtual_files()
+        # `_known_dirs()` reaches through `_proc_pids()` -> `_ps()`, so calling it once per
+        # child dominated the walk (2,800 calls, 136k string splits). Resolve it once.
+        dirs = self._known_dirs()
+        index = self._child_index(files, dirs)
+        for operand in operands:
+            path = self._resolve(operand)
+            canonical = self._content_path(path)
+            if canonical in dirs:
+                _, walked = self._du_walk(canonical, operand, apparent=apparent,
+                                          summarize=summarize, all_files=all_files,
+                                          render=render, index=index, files=files,
+                                          dirs=dirs)
+                lines.extend(walked)
+            else:
+                lines.append(
+                    f"{render(self._du_bytes(canonical, apparent, files, dirs))}\t{operand}")
+        return "\n".join(lines)
+
+    # A pseudo-filesystem has no backing blocks; `du` on one reports nothing useful and a
+    # recursion into /proc would walk every pid. Real du returns 0 for them.
+    _DU_OPAQUE = ("/proc", "/sys", "/dev")
+
+    def _child_index(self, files: dict[str, str],
+                     dirs: set[str]) -> dict[str, list[str]]:
+        """dirname -> children, built ONCE per `du`.
+
+        Rebuilding it per directory made `du -s /usr` cost 36 ms — slower than the `find`
+        it is supposed to be measured against, and slow enough that the STATIC surface
+        looked like it was paying for real I/O, which is precisely the tell the timing
+        instrument is meant to raise.
+        """
+        # `posixpath.dirname` is ~0.5 us and this runs once per entry on the box, which made
+        # the index the single most expensive part of a walk. `rpartition` is one C call.
+        index: dict[str, list[str]] = {}
+        for collection in (files, self.files, self.dirs, self.symlinks, self.hardlinks, dirs):
+            for known in collection:
+                if known in self.removed:
+                    continue
+                head, _, _ = known.rpartition("/")
+                index.setdefault(head or "/", []).append(known)
+        return index
+
+    def _du_bytes(self, path: str, apparent: bool, files: dict[str, str],
+                  dirs: set[str]) -> int:
+        """Allocated (or apparent) bytes for one FILE."""
+        if path in dirs:
+            return 0
+        content = files.get(path)
+        if content is None:
+            return 0
+        size = len(content)
+        # GNU rounds every file up to a filesystem block; `-b` asks for the real length.
+        return size if apparent else ((size + 4095) // 4096) * 4096
+
+    def _du_walk(self, path: str, label: str, *, apparent: bool, summarize: bool,
+                 all_files: bool, render, index: dict[str, list[str]],
+                 files: dict[str, str], dirs: set[str],
+                 seen: frozenset[str] = frozenset()) -> tuple[int, list[str]]:
+        """Total bytes and the lines GNU du prints, computed in ONE pass.
+
+        The total is accumulated while walking, never recomputed afterwards: doing both
+        meant every subtree was summed once per ancestor, and the cost showed up as a fake
+        disk penalty on a surface that does no I/O at all.
+        """
+        if any(path == root or path.startswith(root + "/") for root in self._DU_OPAQUE):
+            return 0, [f"{render(0)}\t{label}"]
+        if path in seen:
+            return 0, []                      # a symlink cycle: real du breaks it too
+        seen = seen | {path}
+        total = 0 if apparent else 4096       # the directory's own inode
+        lines: list[str] = []
+        for child in sorted(index.get(path, ())):
+            child_label = label.rstrip("/") + "/" + child.rsplit("/", 1)[-1]
+            if child in dirs:
+                child_total, child_lines = self._du_walk(
+                    child, child_label, apparent=apparent, summarize=False,
+                    all_files=all_files, render=render, index=index, files=files,
+                    dirs=dirs, seen=seen)
+                total += child_total
+                if not summarize:
+                    lines.extend(child_lines)
+            else:
+                size = self._du_bytes(child, apparent, files, dirs)
+                total += size
+                if all_files and not summarize:
+                    lines.append(f"{render(size)}\t{child_label}")
+        lines.append(f"{render(total)}\t{label}")
+        return total, lines
 
     def _list_dir(self, args: list[str], *, long_format: bool = False,
                   piped: bool = False, show_all: bool = False, almost_all: bool = False,
@@ -4325,7 +4495,7 @@ class VirtualHost:
             entries = ["index.nginx-debian.html"]
         elif target in {"/opt", "/srv"}:
             entries = []
-        entries += self._overlay_entries(target)
+        entries += self._present_entries(target)
         # Round A (2026-10-13): dotfiles were listed WITHOUT `-a`, and `-a` never said
         # anything about `.` and `..`. Real `ls` hides dotfiles unless asked; `ls -a` adds
         # `.` and `..`; `ls -A` adds the dotfiles but not the two links. All three shapes
@@ -4678,6 +4848,16 @@ class VirtualHost:
         # overlay: `rm f` then `touch f` must bring `f` back, which is what a shell does.
         # `_mutate` pops the path from the overlay on removal, so the ordering is enough.
         files = {p: c for p, c in files.items() if p not in self.removed}
+        # Every text file on a real filesystem ENDS WITH A NEWLINE, and none of these tables
+        # did: they were assembled by joining lines. The consequences were all measurable in
+        # one or two commands — `wc -l /etc/passwd` said 23 for 24 accounts, `getent passwd |
+        # wc -l` said 24, `tail -c 1 /etc/passwd` was not a newline, and `tail -1` printed a
+        # line with no terminator. A binary body keeps its exact bytes, and an empty file
+        # stays empty (`touch` really does create a zero-byte file).
+        files = {
+            p: c if not c or c.startswith("\x7fELF") or c.endswith("\n") else c + "\n"
+            for p, c in files.items()
+        }
         files.update(self.files)
         # Hard links appear under their own name with the canonical content, so every
         # existence/listing check sees them as the objects they are.
@@ -4707,24 +4887,47 @@ class VirtualHost:
             if path in files:
                 out.append(files[path])
             elif path in known:
-                out.append(f"cat: {target}: Is a directory")
+                out.append(f"cat: {target}: Is a directory\n")
             else:
-                out.append(f"cat: {target}: No such file or directory")
-        return "\n".join(out)
+                out.append(f"cat: {target}: No such file or directory\n")
+        # BYTE concatenation, not line joining. `cat` copies its operands' bytes verbatim;
+        # joining with "\n" inserted a separator that is not in either file, so
+        # `cat a b | wc -c` counted one byte more than `wc -c a b`, `cat a > b` corrupted the
+        # copy, and a file that does not end in a newline silently gained one.
+        return "".join(out)
 
     def _head_tail(self, executable: str, args: list[str], stdin: str = "") -> str:
         count = 10
+        # `-c N` asks for BYTES, not lines. It used to fall through the line parser, so
+        # `tail -c 1 /etc/passwd` — the standard one-liner for "is the last byte a newline?"
+        # — answered with the last ten LINES. An option that is accepted and ignored is the
+        # defect class this surface already fixed for printf, date, sleep and tar.
+        byte_count: int | None = None
+        for i, a in enumerate(args):
+            if a in {"-c", "--bytes"} and i + 1 < len(args) and args[i + 1].isdigit():
+                byte_count = int(args[i + 1])
+            elif a.startswith("-c") and a[2:].isdigit():
+                byte_count = int(a[2:])
         for i, a in enumerate(args):
             if a == "-n" and i + 1 < len(args) and args[i + 1].lstrip("-").isdigit():
                 count = abs(int(args[i + 1]))
             elif a.startswith("-") and a[1:].isdigit():
                 count = int(a[1:])
         operands = [a for a in args if not a.startswith("-")]
+        if byte_count is not None and operands and operands[-1].isdigit():
+            operands = operands[:-1]        # `tail -c 1` reads stdin, not a file called "1"
         text = stdin
         if operands:
             text = self._virtual_files().get(self._resolve(operands[-1]), "")
-        lines = text.splitlines()
-        return "\n".join(lines[:count] if executable == "head" else lines[-count:])
+        if byte_count is not None:
+            return text[-byte_count:] if executable == "tail" else text[:byte_count]
+        # keepends=True: GNU head/tail copy the BYTES of the lines they emit, so a file whose
+        # last line has no newline produces output with no newline either. Rebuilding the text
+        # with "\n".join() invented a terminator that was not in the source, so
+        # `head -1 f | wc -c` disagreed with the first line's real length.
+        lines = text.splitlines(keepends=True)
+        selected = lines[:count] if executable == "head" else lines[-count:]
+        return "".join(selected)
 
     def _grep(self, args: list[str], stdin: str = "") -> str:
         flags = "".join(a.lstrip("-") for a in args if a.startswith("-") and a != "-")
@@ -5458,20 +5661,22 @@ class VirtualHost:
 
     def _wc(self, args: list[str], operands: list[str], stdin: str) -> str:
         flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
-        # Lines are counted with splitlines(), not by counting "\n". Task 4.18: the newline
-        # count made `wc -l /etc/passwd` and `cat /etc/passwd | wc -l` disagree by one for any
-        # file without a trailing newline, which is a contradiction an attacker can trip with
-        # two commands. splitlines() gives both paths the same answer, and the answer is the
-        # one a reader would give.
+        # `wc -l` counts NEWLINE CHARACTERS, not lines. splitlines() was chosen in Task 4.18
+        # to stop `wc -l f` and `cat f | wc -l` disagreeing, but it made BOTH wrong: a 3-byte
+        # file "abc" with no trailing newline reported 1 line where GNU reports 0, and
+        # "x\ny" reported 2 where GNU reports 1. The disagreement it was hiding came from the
+        # PIPE inventing a terminator for `cat` (fixed at the pipe boundary), so counting
+        # "\n" now matches GNU and the two paths still agree — /etc/passwd has 23 newlines and
+        # no trailing one, and both forms say 23.
         if not operands:
             text = stdin
-            return _wc_line(len(text.splitlines()), len(text.split()), len(text), flags, "")
+            return _wc_line(text.count("\n"), len(text.split()), len(text), flags, "")
         files = self._virtual_files()
         out: list[str] = []
         totals = [0, 0, 0]
         for name in operands:
             text = files.get(self._resolve(name), "")
-            counts = [len(text.splitlines()), len(text.split()), len(text)]
+            counts = [text.count("\n"), len(text.split()), len(text)]
             totals = [totals[i] + counts[i] for i in range(3)]
             out.append(_wc_line(*counts, flags, name))
         if len(operands) > 1:
@@ -5829,11 +6034,12 @@ class VirtualHost:
         kernel_target = self._kernel_link_target(path)
         if (is_symlink or kernel_target is not None) and not follow:
             link_target = (self.symlinks.get(path) or kernel_target or "")
-            stamp = _stamp_at(self.mtimes.get(path, self.now_epoch()))
+            epoch = self._mtime_epoch(path)
+            stamp = _stamp_at(epoch)
             if fmt is not None:
                 return self._stat_format(fmt, name=name, path=path, size=len(link_target),
                                          mode="0777/lrwxrwxrwx", is_dir=False,
-                                         stamp=stamp, links=1)
+                                         stamp=stamp, epoch=epoch, links=1)
             return (f"  File: {name} -> {link_target}\n  Size: {len(link_target):<10}\t"
                     f"Blocks: 8         IO Block: 4096   symbolic link\n"
                     f"Device: 8,1\tInode: {self._inode_of(path):<12}Links: 1\n"
@@ -5878,13 +6084,20 @@ class VirtualHost:
                     f"{_mode_string(numeric, directory=is_dir, setuid=canonical in _SETUID_PATHS)}")
         # A path the attacker wrote carries its real write time; a baked-in one carries
         # its deterministic stamp. Never a time from before the machine booted.
-        moment = datetime.fromtimestamp(
-            self.mtimes.get(canonical, _BOOT_EPOCH - 86_400), timezone.utc)
+        #
+        # This MUST be `_mtime_epoch`, the same source `ls -l` and `find -newermt` read.
+        # It used to be `self.mtimes.get(path, _BOOT_EPOCH - 86_400)`, a CONSTANT fallback,
+        # so every baked-in file on the box reported the identical mtime in `stat` while
+        # `ls -l` showed a per-name date and `find -newermt` filtered on yet another value:
+        # three views of one inode disagreeing, and `stat` claiming a whole filesystem
+        # written in the same second — the same class as the shared-inode defect (F1).
+        epoch = self._mtime_epoch(canonical)
+        moment = datetime.fromtimestamp(epoch, timezone.utc)
         stamp = moment.strftime("%Y-%m-%d %H:%M:%S.000000000 +0000")
         if fmt is not None:
             return self._stat_format(fmt, name=name, path=canonical, size=size,
                                      mode=mode, is_dir=is_dir, stamp=stamp,
-                                     links=self._link_count(canonical))
+                                     epoch=epoch, links=self._link_count(canonical))
         owner_pair = self._uid_gid_of(canonical)
         return (f"  File: {name}\n  Size: {size:<10}\tBlocks: {size // 512 + 8:<4}"
                 f"IO Block: 4096   {'directory' if is_dir else 'regular file'}\n"
@@ -5910,9 +6123,23 @@ class VirtualHost:
         return "    0/    root  )   Gid: (    0/    root"
 
     def _stat_format(self, fmt: str, *, name: str, path: str, size: int,
-                     mode: str, is_dir: bool, stamp: str, links: int) -> str:
-        """`stat -c FORMAT` — the specifiers that carry meaning, the rest passed through."""
+                     mode: str, is_dir: bool, stamp: str, epoch: float,
+                     links: int) -> str:
+        """`stat -c FORMAT` — the specifiers that carry meaning, the rest passed through.
+
+        The epoch family (`%X`, `%Y`, `%Z`, `%W`) is SECONDS SINCE EPOCH, an integer, and it
+        is what every shell script reads: `find -newer`, `touch -d @$(stat -c %Y f)`, and
+        `$((now - mt))`. They used to return the human stamp, so
+
+            mt=$(stat -c %Y /etc/passwd); now=$(date +%s); echo $((now-mt))
+
+        printed `bash: mt=2026-08-23: command not found` and then arithmetic on a string —
+        while `date +%s` in the same session answered in epoch, so the two commands
+        contradicted each other about the clock. `%x`/`%y`/`%z` stay human-readable, as they
+        are in GNU stat.
+        """
         numeric = mode.split("/", 1)[0]
+        seconds = str(int(epoch))
         substitutions = {
             "n": name, "N": f"'{name}'", "i": str(self._inode_of(path)),
             "h": str(links), "s": str(size), "b": str(size // 512), "B": "512",
@@ -5920,8 +6147,9 @@ class VirtualHost:
             "F": "directory" if is_dir else "regular file",
             "f": "40ed" if is_dir else "81a4", "a": numeric.lstrip("0") or "0",
             "A": mode.split("/", 1)[1], "u": "root", "U": "root",
-            "g": "root", "G": "root", "x": stamp, "X": stamp.split(".")[0],
-            "y": stamp, "Y": stamp.split(".")[0], "z": stamp, "Z": stamp,
+            "g": "root", "G": "root", "x": stamp, "X": seconds,
+            "y": stamp, "Y": seconds, "z": stamp, "Z": seconds,
+            "w": stamp, "W": seconds,
         }
         owner = self.owners.get(path)
         if owner:

@@ -915,3 +915,177 @@ def test_each_internal_host_serves_its_own_page() -> None:
     assert "fileserver" in fileserver
     assert "db-staging" in db
     assert fileserver != db
+
+
+# --- byte fidelity: the surface must not invent or destroy bytes -----------------
+#
+# Every test below pins a CROSS-COMMAND contradiction: two commands, one file, two answers.
+# They are the cheapest possible tells — an attacker does not need a hypothesis, only two
+# commands — and each one was reproducible on the surface before the fix.
+
+def _write(host: VirtualHost, command: str) -> str:
+    host.run(command)
+    return command.rsplit(">", 1)[-1].strip()
+
+
+def test_a_redirect_stores_exactly_the_bytes_the_producer_wrote() -> None:
+    """`printf 'x' > f` stored TWO bytes, and `cat a > b` added a newline to the copy.
+
+    The redirect appended "\n" unconditionally. So `printf 'x' > f; wc -c f` said 2 for a
+    1-byte printf, and `cat a > b` produced a file that was not byte-identical to `a` —
+    `md5sum a` and `md5sum b` disagreed about the copy the attacker had just made.
+    """
+    host = VirtualHost()
+    host.run("printf 'x' > /tmp/one")
+    assert host.run("wc -c /tmp/one").split()[0] == "1"
+
+    host.run("printf 'a\nb' > /tmp/two")          # no trailing newline
+    assert host.run("wc -c /tmp/two").split()[0] == "3"
+    assert host.run("wc -l /tmp/two").split()[0] == "1"
+
+    host.run("echo hi > /tmp/src")
+    host.run("cat /tmp/src > /tmp/dst")
+    assert host.run("md5sum /tmp/src").split()[0] == host.run("md5sum /tmp/dst").split()[0]
+    assert host.run("wc -c /tmp/dst").split()[0] == host.run("wc -c /tmp/src").split()[0]
+
+
+def test_a_pipe_does_not_add_a_byte_to_a_byte_copier() -> None:
+    """`cat f | md5sum` disagreed with `md5sum f`, and `cat f | wc -c` with `wc -c f`.
+
+    The pipe boundary appended a terminator to every producer. That is right for `ls` and
+    wrong for `cat`/`head`/`tail`, which copy bytes: the same file hashed two ways in two
+    consecutive commands.
+    """
+    host = VirtualHost()
+    host.run("printf 'abc' > /tmp/nl0")
+    assert host.run("cat /tmp/nl0 | wc -c").strip() == "3"
+    assert host.run("cat /tmp/nl0 | md5sum").split()[0] == host.run("md5sum /tmp/nl0").split()[0]
+    assert host.run("head -1 /tmp/nl0").strip() == "abc"
+    assert host.run("head -1 /tmp/nl0 | wc -c").strip() == "3"
+
+
+def test_wc_counts_newlines_like_gnu_wc() -> None:
+    """`wc -l` counted LINES, so a file with no trailing newline reported one too many.
+
+    "abc" is 0 lines to GNU wc and was 1 here; "x\ny" is 1 and was 2. The old comment chose
+    splitlines() to stop `wc -l f` and `cat f | wc -l` disagreeing — but the disagreement was
+    the pipe inventing a terminator for `cat`, so both paths were wrong together.
+    """
+    host = VirtualHost()
+    host.run("printf 'abc' > /tmp/n0")
+    host.run("printf 'x\ny' > /tmp/n1")
+    host.run("printf 'a\nb\n' > /tmp/n2")
+    for path, newlines, size in (("/tmp/n0", "0", "3"), ("/tmp/n1", "1", "3"),
+                                 ("/tmp/n2", "2", "4")):
+        assert host.run(f"wc -l {path}").split()[0] == newlines, path
+        assert host.run(f"wc -c {path}").split()[0] == size, path
+    # the two paths still agree, which is what the old comment was protecting
+    for path in ("/tmp/n0", "/tmp/n1", "/tmp/n2"):
+        assert host.run(f"wc -l {path}").split()[0] == \
+            host.run(f"cat {path} | wc -l").strip(), path
+
+
+def test_baked_text_files_end_with_a_newline() -> None:
+    """`wc -l /etc/passwd` said 23 for 24 accounts, and `getent passwd | wc -l` said 24.
+
+    Every generated table was assembled by joining lines, so none ended with a newline. A
+    real /etc/passwd does, and the disagreement between the two commands was the tell.
+    """
+    host = VirtualHost()
+    body = host.run("cat /etc/passwd")
+    assert body.endswith("\n"), "a text file on a real filesystem ends with a newline"
+    assert int(host.run("wc -l /etc/passwd").split()[0]) == len(body.splitlines())
+    assert host.run("getent passwd | wc -l").strip() == \
+        host.run("wc -l /etc/passwd").split()[0]
+    assert host.run("tail -c 1 /etc/passwd").strip() == ""
+
+
+# --- one inode, one answer: stat / ls / find must agree --------------------------
+
+def _short_stamp(epoch: int) -> str:
+    """The `Mon DD HH:MM` form `ls -l` prints for a recent file."""
+    from datetime import datetime, timezone
+
+    moment = datetime.fromtimestamp(epoch, timezone.utc)
+    return f"{moment.strftime('%b')} {moment.day:2d} {moment.hour:02d}:{moment.minute:02d}"
+
+
+def test_stat_and_ls_report_the_same_mtime() -> None:
+    """`stat` said EVERY baked-in file was modified at the same instant; `ls -l` did not.
+
+    `_stat_one` fell back to the constant `_BOOT_EPOCH - 86_400` while `ls -l` and
+    `find -newermt` both read `_baked_mtime`. So `ls -l /etc/passwd` said Jan 15, `stat
+    /etc/passwd` said one date for the whole filesystem, and `find -newermt` filtered on a
+    third value — three views of one inode. A filesystem whose every file shares one mtime is
+    the same impossibility as every file sharing one inode (capstone F1).
+    """
+    host = VirtualHost()
+    stamps = set()
+    for path in ("/etc/passwd", "/etc/shadow", "/usr/bin/bash", "/etc/crontab",
+                 "/var/log/syslog"):
+        epoch = int(host.run(f"stat -c %Y {path}").strip())
+        stamps.add(epoch)
+        assert _short_stamp(epoch) in host.run(f"ls -l {path}"), path
+        assert f"Modify: {host.run(f'stat -c %y {path}').strip()[:10]}" in host.run(
+            f"stat {path}"), path
+    assert len(stamps) > 1, "every file on the box reported one identical mtime"
+
+
+def test_stat_epoch_specifiers_are_seconds_since_epoch() -> None:
+    """`stat -c %Y` printed a DATE, so shell arithmetic on it was nonsense.
+
+    `%X`/`%Y`/`%Z`/`%W` are epoch seconds in GNU stat and are what scripts read:
+    `mt=$(stat -c %Y f); now=$(date +%s); echo $((now-mt))`. Returning the human stamp made
+    that expression fail while `date +%s` in the same session answered in epoch — two
+    commands disagreeing about the clock.
+    """
+    host = VirtualHost()
+    now = int(host.run("date +%s").strip())
+    for spec in ("%X", "%Y", "%Z", "%W"):
+        value = host.run(f"stat -c {spec} /etc/passwd").strip()
+        assert value.lstrip("-").isdigit(), f"{spec} -> {value!r} is not an epoch"
+        # a file cannot have been modified in the future
+        assert int(value) <= now, (spec, value, now)
+    # the human specifiers stay human
+    assert "-" in host.run("stat -c %y /etc/passwd")
+
+
+def test_du_reports_the_operand_and_honours_its_flags() -> None:
+    """`du` answered the constant `4096\t.` for every argument.
+
+    It ignored the operand (`du -b /tmp/x` named `.`), ignored `-b` (apparent size) and
+    ignored `-h`. So `du -b f` contradicted `wc -c f` and `stat -c %s f` about the same file
+    in the same session, and `du -h` printed raw bytes where GNU prints `4.0K`.
+    """
+    host = VirtualHost()
+    host.run("printf 'hello world' > /tmp/d12")        # 11 bytes
+    assert host.run("du -b /tmp/d12").strip() == "11\t/tmp/d12"
+    assert host.run("du /tmp/d12").split()[0] == "4"    # one 4 KiB block
+    assert host.run("du -h /tmp/d12").startswith("4.0K")
+    assert host.run("du -b /tmp/d12").split()[0] == host.run("wc -c /tmp/d12").split()[0]
+    # a directory sums its subtree, and names it
+    total = host.run("du -s /usr").strip()
+    assert total.endswith("/usr"), total
+    assert int(total.split()[0]) > 4
+
+
+def test_ls_lists_every_path_stat_can_see() -> None:
+    """`ls /usr/bin` omitted five binaries that `which`, `stat` and `find` all served.
+
+    The curated entry lists were maintained by hand while `find` and glob expansion read the
+    content table, so the two disagreed: `chsh`, `gpasswd`, `newgrp`, `pkexec` and
+    `fusermount3` were missing from `/usr/bin`, `lastlog` from `/var/log`, and `sshd_config`
+    from `/etc/ssh`. `echo /usr/bin/ch*` even expanded to `/usr/bin/chsh` that `ls` denied.
+    This is the converse of the project's `LISTED => ANSWERABLE` gate.
+    """
+    host = VirtualHost()
+    for directory, name in (("/usr/bin", "chsh"), ("/usr/bin", "pkexec"),
+                            ("/var/log", "lastlog"), ("/etc/ssh", "sshd_config"),
+                            ("/proc", "cpuinfo")):
+        assert name in host.run(f"ls {directory}").split(), (directory, name)
+        # whatever `ls` omits must not be readable either — it is, so `ls` was wrong
+        assert "No such file" not in host.run(f"stat {directory}/{name}")
+    # the listing and the glob now read the same source
+    globbed = {entry.rsplit("/", 1)[-1] for entry in host.run("echo /usr/bin/*").split()}
+    for name in host.run("ls /usr/bin").split():
+        assert name in globbed, name
