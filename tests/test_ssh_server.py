@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import asyncssh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -81,11 +82,45 @@ def test_loopback_protocol_allows_local_peer_but_still_requires_key_auth() -> No
     assert protocol.peer_allowed
     assert protocol.begin_auth("honeypot") is True
     assert conn.authorized_keys == str(Path("client.pub"))
+    # A wrong username must NOT be answered differently from a right username with a wrong
+    # key: closing here was a username-enumeration oracle. The connection stays open and the
+    # key list is emptied, so key auth fails with the same shape as a rejected key.
     assert protocol.begin_auth("other-user") is True
-    assert conn.closed
+    assert not conn.closed
+    assert conn.authorized_keys == []
     assert protocol.public_key_auth_supported() is True
     assert protocol.password_auth_supported() is False
     assert protocol.kbdint_auth_supported() is False
+
+
+class StrictConnection(FakeConnection):
+    """A fake that still routes the key list through asyncssh's real parser.
+
+    `FakeConnection` records whatever it is handed, so it cannot see that `""` is not a valid
+    key set: asyncssh treats a `str` as a PATH, resolves `""` to '.', and raises inside the
+    handshake. That failure is invisible to a recording fake and is exactly the kind of thing
+    a mock erases, so this one delegates the parse.
+    """
+
+    def set_authorized_keys(self, keys) -> None:
+        asyncssh.read_authorized_keys(keys)
+        super().set_authorized_keys(keys)
+
+
+def test_a_wrong_username_hands_asyncssh_a_parseable_key_list() -> None:
+    """The wrong-username branch must survive asyncssh's parser, not just a mock.
+
+    Passing `""` raised PermissionError inside `begin_auth` on a real handshake, so the
+    connection died with `ConnectionLost` plus a traceback — a louder, more distinctive
+    failure than the enumeration oracle it was meant to close. An empty LIST is an empty key
+    set and fails auth the same way a rejected key does.
+    """
+    conn = StrictConnection("127.0.0.1")
+    protocol = _PublicKeyOnlyServer(set(), Path("client.pub"), loopback_bind=True)
+    protocol.connection_made(conn)
+    assert protocol.begin_auth("other-user") is True       # must not raise
+    assert not conn.closed
+    assert conn.authorized_keys == []
 
 
 def test_private_protocol_rejects_non_allowlisted_peer() -> None:
