@@ -1003,11 +1003,16 @@ def test_baked_text_files_end_with_a_newline() -> None:
 # --- one inode, one answer: stat / ls / find must agree --------------------------
 
 def _short_stamp(epoch: int) -> str:
-    """The `Mon DD HH:MM` form `ls -l` prints for a recent file."""
+    """The form `ls -l` prints: `Mon DD HH:MM` when recent, `Mon DD  YYYY` when old.
+
+    GNU ls switches to the year once a file is more than about six months old — the year
+    IS the signal that the file is old. Every baked-in file here is older than that, so
+    this compares the year form against `stat`, which names the year outright.
+    """
     from datetime import datetime, timezone
 
     moment = datetime.fromtimestamp(epoch, timezone.utc)
-    return f"{moment.strftime('%b')} {moment.day:2d} {moment.hour:02d}:{moment.minute:02d}"
+    return f"{moment.strftime('%b')} {moment.day:2d}  {moment.year}"
 
 
 def test_stat_and_ls_report_the_same_mtime() -> None:

@@ -193,6 +193,9 @@ _BIN_DIR_NAMES = (
     "ssh-keygen", "sshd", "stat", "strings", "su", "sudo", "systemctl", "tail", "tar", "tee",
     "test", "timedatectl", "top", "tr", "true", "truncate", "umount", "uname", "uniq",
     "unzip", "uptime", "vim", "wc", "wget", "which", "whoami", "xargs", "zip",
+    # Coreutils that every Ubuntu box has and this surface silently lacked: `which nl`
+    # answered nothing, so the tool did not exist as far as the host was concerned.
+    "nl", "tac", "rev", "expand",
     # `/etc/passwd` gives the `sync` account the shell `/bin/sync`, and `/bin` is a
     # usrmerge link into /usr/bin — so a real box has /usr/bin/sync. `stat /bin/sync`
     # answered "No such file" for a shell the passwd table named.
@@ -1363,13 +1366,25 @@ def _brace_words(body: str, depth: int) -> list[str] | None:
         return words
     match = _BRACE_RANGE.match(body)
     if match:
-        start, stop = int(match.group(1)), int(match.group(2))
+        start_text, stop_text = match.group(1), match.group(2)
+        start, stop = int(start_text), int(stop_text)
         step = int(match.group(3)) if match.group(3) else 1
         if step == 0 or abs(stop - start) > _BRACE_MAX_WORDS:
             return [body]
+        # bash zero-PADS a range when an endpoint is written zero-padded: `{01..03}` is
+        # `01 02 03`, not `1 2 3`, and the width comes from the widest endpoint. Padding is
+        # what makes `for f in $(seq -w ...)` and brace loops produce sortable names.
+        width = 0
+        if (start_text.lstrip("-").startswith("0") and len(start_text.lstrip("-")) > 1) or \
+                (stop_text.lstrip("-").startswith("0") and len(stop_text.lstrip("-")) > 1):
+            width = max(len(start_text.lstrip("-")), len(stop_text.lstrip("-")))
         if start <= stop:
-            return [str(v) for v in range(start, stop + 1, abs(step))]
-        return [str(v) for v in range(start, stop - 1, -abs(step))]
+            values = range(start, stop + 1, abs(step))
+        else:
+            values = range(start, stop - 1, -abs(step))
+        if width:
+            return [f"{v:0{width}d}" for v in values]
+        return [str(v) for v in values]
     match = _BRACE_CHARS.match(body)
     if match:
         start, stop = ord(match.group(1)), ord(match.group(2))
@@ -1480,6 +1495,24 @@ _PATH_TECHNIQUE_PRIOR: tuple[tuple["re.Pattern[str]", str], ...] = (    (re.comp
 _ARCHIVE_STUB = ("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03synthetic-archive\n{members}\n")
 
 
+def _glob_to_re(pattern: str) -> str:
+    """A shell pattern (`*`, `?`, literal everything else) as a regex.
+
+    `${X/./_}` replaced the FIRST CHARACTER of the value, because the pattern went to
+    `re` as-is and `.` matches anything in a regex. In a shell pattern `.` is a literal dot,
+    so `a.b.c` must lose its dots, not its letters.
+    """
+    out: list[str] = []
+    for ch in pattern:
+        if ch == "*":
+            out.append(".*")
+        elif ch == "?":
+            out.append(".")
+        else:
+            out.append(re.escape(ch))
+    return "".join(out)
+
+
 def _strip_glob(value: str, pattern: str, *, suffix: bool, longest: bool) -> str:
     """`${VAR#pat}`-family removal: drop the shortest/longest matching prefix or suffix."""
     if not pattern or not value:
@@ -1575,6 +1608,87 @@ def _tee(args: list[str], operands: list[str], stdin: str, files: dict[str, str]
         removed.discard(path)
         touch(path)
     return stdin
+
+
+_BLOCK_OPENERS = frozenset({"if", "for", "while", "case"})
+_BLOCK_CLOSERS = frozenset({"fi", "done", "esac"})
+_CONSTRUCT_KEYWORDS = _BLOCK_OPENERS
+
+
+def _split_statements(text: str) -> list[str]:
+    """Split on `;` at ANY block depth, respecting quotes — the raw statements.
+
+    A `;;` is preserved as its own token (the `case` clause separator) and a backslash-
+    escaped semicolon keeps its escaped form, because both are terminators a parser must
+    SEE rather than split on.
+    """
+    out: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif ch == "\\" and i + 1 < n and text[i + 1] == ";":
+            buf.append("\\;")
+            i += 2
+            continue
+        elif text.startswith(";;", i):
+            out.append("".join(buf).strip())
+            out.append(";;")
+            buf = []
+            i += 2
+            continue
+        elif ch == ";":
+            out.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        out.append(tail)
+    return [st for st in out if st]
+
+
+def _statements(text: str) -> list[str]:
+    """The line's statements, merged so that a whole block is ONE statement.
+
+    `_split_operators` splits on every `;`, which is right for a flat command list and
+    wrong for a construct: `if true; then if false; then echo A; else echo B; fi; fi` has
+    semicolons that BELONG to the inner `if`, and splitting on them hands the shell
+    `bash: if: command not found`. Depth tracking keeps each block intact, so the parser
+    sees one construct instead of its torn-apart keywords.
+    """
+    raw = _split_statements(text)
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for statement in raw:
+        words = statement.split()
+        opens = sum(1 for w in words if w in _BLOCK_OPENERS)
+        closes = sum(1 for w in words if w in _BLOCK_CLOSERS)
+        if depth > 0:
+            current.append(statement)
+        elif closes and not opens and parts:
+            # A stray terminator (`…; fi; fi`) belongs to the block it closes.
+            parts[-1] = f"{parts[-1]}; {statement}"
+            continue
+        else:
+            current = [statement]
+        depth = max(0, depth + opens - closes)
+        if depth == 0:
+            parts.append("; ".join(current))
+            current = []
+    if current:
+        parts.append("; ".join(current))
+    return parts
 
 
 def _split_operators(command: str) -> list[tuple[str, str]]:
@@ -1851,9 +1965,19 @@ def _digest(kind: str, text: str) -> str:
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _stamp_at(epoch: float) -> str:
-    """An `ls -l` timestamp for a real epoch (the recent form: `Mon DD HH:MM`)."""
+def _stamp_at(epoch: float, now: float | None = None) -> str:
+    """An `ls -l` timestamp for a real epoch, in GNU's two forms.
+
+    GNU ls prints `Mon DD HH:MM` for a file touched within the last six months and
+    `Mon DD  YYYY` for anything older (or in the future): the year IS the signal that the
+    file is old. This surface printed the time-of-day for every file, so 357 of the host's
+    492 baked-in files — every one older than six months — advertised a freshness they did
+    not have, and `ls -l` contradicted `stat -c %y`, which names the year outright.
+    """
     moment = datetime.fromtimestamp(epoch, timezone.utc)
+    reference = _BOOT_EPOCH + _UPTIME_AT_OPEN if now is None else now
+    if abs(reference - epoch) > 15_777_000:          # ~183 days, GNU's own threshold
+        return f"{_MONTHS[moment.month - 1]} {moment.day:2d}  {moment.year}"
     return f"{_MONTHS[moment.month - 1]} {moment.day:2d} {moment.hour:02d}:{moment.minute:02d}"
 
 
@@ -1942,6 +2066,10 @@ _INTERNAL_PAGES: dict[str, tuple[str, str]] = {
 _FOR_LOOP_RE = re.compile(
     r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.*?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
 _WHILE_LOOP_RE = re.compile(r"^while\s+(.+?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
+# `for ((init; condition; update)); do body; done`. The `((` … `))` head may carry its own
+# `;` separators, which is why the statement splitter treats a parenthesised run as one.
+_C_FOR_RE = re.compile(
+    r"^for\s*\(\((.*?);\s*(.*?);\s*(.*?)\)\)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
 # Round D: `if`/`then`/`fi` and `case`/`esac` answered `bash: if: command not found` — the
 # control-flow constructs an attacker's own scripts are made of. Single-level, like the
 # loops above: nested blocks are a documented limitation, not a silent wrong answer.
@@ -2476,6 +2604,23 @@ def _sed(script: str, text: str, quiet: bool) -> str:
         if not (0 <= index < len(lines)):
             return ""
         return lines[index] if quiet else "\n".join(lines[:index + 1])
+    range_match = re.fullmatch(r"(\d+)(?:,(\d+))?([pd])", script)
+    if range_match:
+        # `2,3p` / `2p` / `1,$d`: an address RANGE. The single-address forms above were
+        # the only ones handled, so `sed -n '2,3p'` printed the WHOLE FILE — a wrong
+        # answer rather than a refusal, and one that dumps a file the caller asked to
+        # sample.
+        first = int(range_match.group(1))
+        last_text = range_match.group(2)
+        last = len(lines) if last_text == "$" else (
+            int(last_text) if last_text else first)
+        action = range_match.group(3)
+        chosen = [line for number, line in enumerate(lines, 1) if first <= number <= last]
+        if action == "d":
+            kept = [line for number, line in enumerate(lines, 1)
+                    if not (first <= number <= last)]
+            return "\n".join(kept)
+        return "\n".join(chosen)
     return text
 
 
@@ -2502,6 +2647,135 @@ def _awk_value(token: str, fields: list[str], nr: int,
         return 0.0
 
 
+def _awk_arith(expression: str, fields: list[str], nr: int,
+               env: dict[str, float]) -> float | None:
+    """Evaluate a small arithmetic expression over awk values (`s/NR`, `$2*3`, `n+1`).
+
+    `awk '{s+=$2} END {print s/NR}'` is THE average one-liner, and `print s/NR` answered
+    nothing because the print renderer only understood bare `$N` and variable names.
+    """
+    tokens = re.findall(r"\$\w+|\d+(?:\.\d+)?|[A-Za-z_]\w*|[+\-*/%()]", expression)
+    if not tokens or "".join(tokens) != re.sub(r"\s+", "", expression):
+        return None
+    position = 0
+
+    def peek():
+        return tokens[position] if position < len(tokens) else None
+
+    def take():
+        nonlocal position
+        token = tokens[position]
+        position += 1
+        return token
+
+    def factor():
+        token = peek()
+        if token == "(":
+            take()
+            value = expression_top()
+            if peek() == ")":
+                take()
+            return value
+        if token == "-":
+            take()
+            return -factor()
+        return _awk_value(take(), fields, nr, env)
+
+    def term():
+        value = factor()
+        while peek() in {"*", "/", "%"}:
+            op = take()
+            right = factor()
+            if op == "*":
+                value *= right
+            elif op == "/":
+                value = value / right if right else 0.0
+            else:
+                value = value % right if right else 0.0
+        return value
+
+    def expression_top():
+        value = term()
+        while peek() in {"+", "-"}:
+            op = take()
+            right = term()
+            value = value + right if op == "+" else value - right
+        return value
+
+    try:
+        return expression_top()
+    except (ValueError, IndexError):
+        return None
+
+
+def _awk_printf(fmt: str, rest: str, fields: list[str], nr: int,
+                env: dict[str, float]) -> str | None:
+    """`printf "%s=%s\n", $1, $2` — the format-string form of `print`.
+
+    `print` alone echoed the whole line when a format was present, which answers a question
+    the caller did not ask. The supported conversions are the ones a one-liner uses:
+    %s %d %i %f %c and %%.
+    """
+    arguments: list[str] = []
+    for part in (p.strip() for p in rest.split(",")):
+        if not part:
+            continue
+        if part.startswith('"') and part.endswith('"'):
+            arguments.append(part[1:-1])
+        elif part.startswith("$") and part[1:].isdigit():
+            index = int(part[1:])
+            arguments.append(fields[index - 1] if 0 < index <= len(fields) else "")
+        elif part in {"NR", "NF"}:
+            arguments.append(str(nr if part == "NR" else len(fields)))
+        elif part in env:
+            value = env[part]
+            arguments.append(str(int(value)) if value == int(value) else str(value))
+        else:
+            value = _awk_arith(part, fields, nr, env)
+            if value is None:
+                return None
+            arguments.append(str(int(value)) if value == int(value) else str(value))
+    out: list[str] = []
+    cursor = 0
+    argument = 0
+    while cursor < len(fmt):
+        ch = fmt[cursor]
+        if ch == "\\" and cursor + 1 < len(fmt):
+            escapes = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"'}
+            out.append(escapes.get(fmt[cursor + 1], fmt[cursor + 1]))
+            cursor += 2
+            continue
+        if ch == "%" and cursor + 1 < len(fmt):
+            spec = fmt[cursor + 1]
+            if spec == "%":
+                out.append("%")
+                cursor += 2
+                continue
+            if argument >= len(arguments):
+                return None
+            value = arguments[argument]
+            argument += 1
+            if spec in {"d", "i"}:
+                try:
+                    out.append(str(int(float(value))))
+                except ValueError:
+                    out.append("0")
+            elif spec == "f":
+                try:
+                    out.append(f"{float(value):f}")
+                except ValueError:
+                    out.append("0.000000")
+            elif spec == "c":
+                out.append(value[:1])
+            else:
+                out.append(value)
+            cursor += 2
+            continue
+        out.append(ch)
+        cursor += 1
+    return "".join(out)
+
+
 def _awk_print(expression: str, fields: list[str], nr: int,
                env: dict[str, float]) -> str | None:
     """Render one `print a, b` list, or ``None`` when it names something unsupported."""
@@ -2522,23 +2796,70 @@ def _awk_print(expression: str, fields: list[str], nr: int,
         elif re.fullmatch(r"-?\d+(\.\d+)?", part):
             rendered.append(part)
         else:
-            return None
+            value = _awk_arith(part, fields, nr, env)
+            if value is None:
+                return None
+            rendered.append(str(int(value)) if value == int(value) else str(value))
     return " ".join(rendered)
 
 
-def _awk_cond(condition: str, nr: int, fields: list[str]) -> bool:
-    """`NR==N` and `$N=="text"` — the two filters that open most one-liners."""
+def _awk_compare(condition: str, nr: int, fields: list[str],
+                 env: dict[str, float]) -> bool:
+    """`NR==N`, `$N=="text"`, and `$N > var` — the filters that open most one-liners.
+
+    The field-vs-field comparison (`awk '$2>m {m=$2}'`, the running-maximum idiom) was
+    missing: an unrecognised condition returned True for every line and the `=` assignment
+    never ran, so the idiom printed an empty maximum instead of the largest value.
+    """
     numeric = re.fullmatch(r"NR\s*(==|!=|>=|<=|>|<)\s*(\d+)", condition)
     if numeric:
         operator, value = numeric.group(1), int(numeric.group(2))
         return {"==": nr == value, "!=": nr != value, ">=": nr >= value,
                 "<=": nr <= value, ">": nr > value, "<": nr < value}[operator]
-    textual = re.fullmatch(r"\$(\d+)\s*==\s*\"([^\"]*)\"", condition)
+    textual = re.fullmatch(r"\$(\d+)\s*(==|!=|>=|<=|>|<)\s*\"([^\"]*)\"", condition)
     if textual:
         index = int(textual.group(1))
         value = fields[index - 1] if 0 < index <= len(fields) else ""
-        return value == textual.group(2)
+        operator = textual.group(2)
+        return {"==": value == textual.group(3), "!=": value != textual.group(3),
+                ">=": value >= textual.group(3), "<=": value <= textual.group(3),
+                ">": value > textual.group(3), "<": value < textual.group(3)}[operator]
+    field_op = re.fullmatch(
+        r"\$(\d+|NR|NF)\s*(==|!=|>=|<=|>|<)\s*([A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?)",
+        condition)
+    if field_op:
+        left = _awk_value(field_op.group(1), fields, nr, env)
+        right = _awk_value(field_op.group(3), fields, nr, env)
+        operator = field_op.group(2)
+        return {"==": left == right, "!=": left != right, ">=": left >= right,
+                "<=": left <= right, ">": left > right, "<": left < right}[operator]
     return True
+
+
+def _split_printf_arguments(text: str) -> tuple[str, str] | None:
+    """Split a printf call into (format, rest) on the comma AFTER the format string.
+
+    The format itself may contain commas, so the split is at the first comma that sits
+    outside the quoted format.
+    """
+    text = text.strip()
+    if not text.startswith('"'):
+        return None
+    cursor = 1
+    while cursor < len(text):
+        if text[cursor] == "\\":
+            cursor += 2
+            continue
+        if text[cursor] == '"':
+            break
+        cursor += 1
+    if cursor >= len(text):
+        return None
+    fmt = text[1:cursor]
+    rest = text[cursor + 1:].lstrip()
+    if rest.startswith(","):
+        rest = rest[1:]
+    return fmt, rest
 
 
 def _awk(program: str, text: str, separator: str | None = None) -> str:
@@ -2572,23 +2893,48 @@ def _awk(program: str, text: str, separator: str | None = None) -> str:
     out: list[str] = []
     for nr, line in enumerate(lines, 1):
         fields = line.split(separator) if separator else line.split()
-        if condition and not _awk_cond(condition, nr, fields):
+        if condition and not _awk_compare(condition, nr, fields, env):
             continue
-        for assign in re.finditer(r"([A-Za-z_]\w*)\s*\+=\s*(\$\w*|\d+(?:\.\d+)?|NR|NF)",
-                                  body):
-            env[assign.group(1)] = env.get(assign.group(1), 0.0) + \
-                _awk_value(assign.group(2), fields, nr, env)
-        printed = re.search(r"print\s+(.+?)(?:;|$)", body)
-        if printed:
+        # `+=` accumulates and plain `=` stores (the running maximum), both over the same
+        # value grammar.
+        for assign in re.finditer(
+                r"([A-Za-z_]\w*)\s*(\+=|=)\s*(`\$\w*`|\$\w*|\d+(?:\.\d+)?|NR|NF)".replace("`", ""),
+                body):
+            name, operator, source = assign.group(1), assign.group(2), assign.group(3)
+            value = _awk_value(source, fields, nr, env)
+            env[name] = env.get(name, 0.0) + value if operator == "+=" else value
+        # re.S: a format string may hold a REAL newline (`printf "%s=%s\n"`), and `.`
+        # does not cross one — so the search found nothing and the whole line was echoed.
+        printed = re.search(r"print\s+(.+?)(?:;|$)", body, re.S)
+        printf_match = re.search(r"printf\s+(.+?)(?:;|$)", body, re.S)
+        if printf_match:
+            pieces = _split_printf_arguments(printf_match.group(1))
+            if pieces is not None:
+                rendered = _awk_printf(pieces[0], pieces[1], fields, nr, env)
+                if rendered is not None:
+                    # printf's format string carries its own terminator, so the line
+                    # join below must not add a second one.
+                    out.append(rendered.rstrip("\n"))
+        elif printed:
             rendered = _awk_print(printed.group(1), fields, nr, env)
             if rendered is not None:
                 out.append(rendered)
         elif "print" in body:
             out.append(line)
     if end_block:
-        printed = re.search(r"print\s+(.+?)(?:;|$)", end_block)
-        if printed:
-            rendered = _awk_print(printed.group(1), [], 0, env)
+        printed = re.search(r"print\s+(.+?)(?:;|$)", end_block, re.S)
+        printf_match = re.search(r"printf\s+(.+?)(?:;|$)", end_block, re.S)
+        # awk's NR is still SET inside END — it is the record count — so `END {print s/NR}`
+        # divides by the number of lines, not by zero. Passing 0 made every average print 0.
+        records = len(lines)
+        if printf_match:
+            pieces = _split_printf_arguments(printf_match.group(1))
+            if pieces is not None:
+                rendered = _awk_printf(pieces[0], pieces[1], [], records, env)
+                if rendered is not None:
+                    out.append(rendered)
+        elif printed:
+            rendered = _awk_print(printed.group(1), [], records, env)
             if rendered is not None:
                 out.append(rendered)
     return "\n".join(out)
@@ -3220,42 +3566,117 @@ class VirtualHost:
         return self._execute(command)
 
     def _expand_conditional(self, command: str) -> str | None:
-        """Run an `if …; then …; [else …;] fi` or a `case … in …; esac`, or None.
+        """Run an `if`/`case` construct located anywhere in the line, or None.
 
         Round D: these answered `bash: if: command not found` / `bash: case: command not
         found`. An attacker's own scripts are built out of them, and `command not found`
-        for a shell keyword is a louder tell than for an obscure binary.
+        for a shell keyword is a louder tell than for an obscure binary. The construct is
+        located through `_statements`, so a block is never split at a `;` that belongs to
+        it, and whatever surrounds it runs in order.
         """
-        flat = re.sub(r"\s*\n\s*", " ; ", command.strip())
-        located = _CONDITIONAL_RE.search(flat)
-        if not located:
-            return None
-        # Run whatever surrounds the block, in order. An ANCHORED match meant
-        # `if …; fi; echo after` never matched, so the `;` split turned `if` into a command
-        # name — the construct only worked when it was the entire line.
-        prefix = flat[:located.start()].strip().strip(";").strip()
-        suffix = flat[located.end():].strip().strip(";").strip()
+        return self._expand_construct(command)
+
+    def _run_conditional(self, block: str) -> str:
+        first = block.split()[0] if block.split() else ""
+        if first == "if":
+            return self._run_if(block)
+        if first == "case":
+            return self._run_case(block)
+        return ""
+
+    def _run_if(self, block: str) -> str:
+        """Run an `if`/`elif`/`else` chain, with arbitrarily nested constructs.
+
+        The regex this replaces matched LAZILY, so it tore a construct apart. For
+        `if true; then if false; then echo A; else echo B; fi; fi` it captured the INNER
+        if's `else echo B` as the OUTER else-branch and ran the wrong branch; and `elif`
+        was not a keyword at all, so it stayed inside the then-branch and answered
+        `bash: elif: command not found` AFTER the wrong branch had already run. Both are
+        the same failure: a construct answered the opposite of the question it was asked.
+        """
+        statements = _split_statements(block)
+        head = statements[0].split(None, 1) if statements else []
+        if len(head) < 2 or head[0] != "if":
+            return ""
+        condition = head[1].strip()
+        index = 1
+        if index >= len(statements) or not statements[index].startswith("then"):
+            return ""                      # `if` without `then`: not a construct we own
+        lead = statements[index][4:].strip()
+        body = [lead] if lead else []
+        # The lead statement can itself OPEN a block (`then if false`, `then for i ...`),
+        # and it is consumed before the loop, so its depth is counted here or the nested
+        # construct's `else`/`fi` would be read as the OUTER if's.
+        depth = (sum(1 for w in lead.split() if w in _BLOCK_OPENERS)
+                 - sum(1 for w in lead.split() if w in _BLOCK_CLOSERS))
+        index += 1
+        taken: str | None = None
+        tail = ""
+        while index < len(statements):
+            statement = statements[index]
+            words = statement.split()
+            first = words[0] if words else ""
+            if depth == 0 and first == "elif":
+                # bash evaluates the chain IN ORDER and stops at the first true one, so a
+                # later condition is never evaluated once a branch has been taken.
+                if taken is None and self._test_condition(condition):
+                    taken = "; ".join(body)
+                condition = statement[4:].strip()
+                body = []
+                index += 1
+                if index < len(statements) and statements[index].startswith("then"):
+                    rest = statements[index][4:].strip()
+                    body = [rest] if rest else []
+                    depth = (sum(1 for w in rest.split() if w in _BLOCK_OPENERS)
+                             - sum(1 for w in rest.split() if w in _BLOCK_CLOSERS))
+                    index += 1
+                continue
+            if depth == 0 and first == "else":
+                if taken is None and self._test_condition(condition):
+                    taken = "; ".join(body)
+                # `else echo C` is ONE statement: the keyword and its body share it, so
+                # the body has to be lifted out of the keyword's own statement.
+                previous = statements[index]
+                lead = previous[4:].strip() if len(previous) > 4 else ""
+                body = [lead] if lead else []
+                index += 1
+                while index < len(statements):
+                    words2 = statements[index].split()
+                    if depth == 0 and words2 and words2[0] == "fi":
+                        tail = statements[index][2:].strip()
+                        break
+                    depth += sum(1 for w in words2 if w in _BLOCK_OPENERS)
+                    depth = max(0, depth - sum(1 for w in words2 if w in _BLOCK_CLOSERS))
+                    body.append(statements[index])
+                    index += 1
+                if taken is None:
+                    taken = "; ".join(body)     # the else-branch is unconditional
+                break
+            if depth == 0 and first == "fi":
+                if taken is None and self._test_condition(condition):
+                    taken = "; ".join(body)
+                tail = statement[2:].strip()
+                break
+            # A body statement may itself open a block (`then if false`, `then for i …`),
+            # so the depth is counted from EVERY word, not just the first.
+            depth += sum(1 for w in words if w in _BLOCK_OPENERS)
+            depth = max(0, depth - sum(1 for w in words if w in _BLOCK_CLOSERS))
+            body.append(statement)
+            index += 1
         outputs: list[str] = []
-        if prefix:
-            chunk = self._execute(prefix)
+        if taken is not None:
+            chunk = self._execute(taken) if taken.strip() else ""
             if chunk:
                 outputs.append(chunk)
-        chunk = self._run_conditional(located.group(0).strip())
-        if chunk:
-            outputs.append(chunk)
-        if suffix:
-            chunk = self._execute(suffix)
+        if tail:
+            rest = tail.strip(";&| ").strip()
+            chunk = self._execute(rest) if rest else ""
             if chunk:
                 outputs.append(chunk)
         return "\n".join(outputs)
 
-    def _run_conditional(self, block: str) -> str:
-        """Execute one already-isolated `if …; fi` or `case …; esac` block."""
-        match = _IF_RE.match(block)
-        if match:
-            condition, then_body, else_body = match.groups()
-            branch = then_body if self._test_condition(condition) else (else_body or "")
-            return self._execute(branch) if branch.strip() else ""
+    def _run_case(self, block: str) -> str:
+        """Run one `case … in …; esac`, split on `;;` clause separators."""
         match = _CASE_RE.match(block)
         if match:
             subject, body = match.groups()
@@ -3268,42 +3689,76 @@ class VirtualHost:
                 for pattern in patterns.split("|"):
                     if _glob_match(subject, pattern.strip()):
                         return self._execute(action.strip()) if action.strip() else ""
-            return ""
         return ""
 
     def _expand_loop(self, command: str) -> str | None:
-        """Run a `for`/`while` loop the shell would run, or None when this is not a loop.
+        """Run a `for`/`while` loop located anywhere in the line, or None."""
+        return self._expand_construct(command)
 
-        Round 4: `for i in 1 2 3 4 5; do echo "seq $i"; done` answered
-        `bash: for: command not found` (and `do`, and `done`) — no loop parsing existed, and
-        a `for` loop is the first construct anyone reaches for when enumerating. The loop is
-        located ANYWHERE in the line and run before the `;` split, so an initialiser
-        (`i=1; while …; done`) is handled too.
+    def _expand_construct(self, command: str) -> str | None:
+        """Run the OUTERMOST shell construct in the line, with its prefix and suffix.
+
+        Both expanders used a regex SEARCH over the whole line, so a construct NESTED
+        inside another was found first: `if true; then for i in 1 2; do echo $i; done; fi`
+        grabbed the inner `for` and treated `if true; then` as a prefix to execute, which
+        answered `bash: if: command not found`. Splitting into statements first makes the
+        outer construct the one that is found, and the inner one is handled by recursion
+        when its branch runs.
         """
-        # Accept the multi-line form by folding newlines into separators, which is what the
-        # shell's grammar effectively does.
         flat = re.sub(r"\s*\n\s*", " ; ", command.strip())
-        match = _LOOP_RE.search(flat)
-        if not match:
+        parts = _statements(flat)
+        index = next((i for i, part in enumerate(parts)
+                      if part.split() and part.split()[0] in _CONSTRUCT_KEYWORDS), None)
+        if index is None:
             return None
-        prefix = flat[:match.start()].strip().strip(";").strip()
-        suffix = flat[match.end():].strip().strip(";").strip()
         outputs: list[str] = []
-        if prefix:
-            chunk = self._execute(prefix)
+        for part in parts[:index]:
+            chunk = self._execute(part)
             if chunk:
                 outputs.append(chunk)
-        chunk = self._run_loop(match.group(0).strip())
+        chunk = self._run_construct(parts[index])
         if chunk:
             outputs.append(chunk)
-        if suffix:
-            chunk = self._execute(suffix)
+        for part in parts[index + 1:]:
+            chunk = self._execute(part)
             if chunk:
                 outputs.append(chunk)
         return "\n".join(outputs)
 
+    def _run_construct(self, block: str) -> str:
+        first = block.split()[0] if block.split() else ""
+        if first == "if":
+            return self._run_if(block)
+        if first == "case":
+            return self._run_case(block)
+        if first in ("for", "while"):
+            return self._run_loop(block)
+        return ""
+
     def _run_loop(self, text: str) -> str:
         """Execute one already-isolated `for`/`while` loop."""
+        c_style = _C_FOR_RE.match(text)
+        if c_style:
+            # `for ((i=0; i<3; i++)); do …; done` — the counting loop. Its `;` separators
+            # live inside `((…))`, so the statement splitter must keep the head intact
+            # (it does: the `((` … `))` run is one statement) and this runner evaluates
+            # the three fields as a real shell does.
+            init, condition, update, body = c_style.groups()
+            outputs: list[str] = []
+            if init.strip():
+                self._execute(init.strip())
+            for _ in range(_MAX_LOOP_ITERATIONS):
+                if condition.strip() and not self._arith_true(condition):
+                    break
+                chunk = self._execute(body)
+                if chunk:
+                    outputs.append(chunk)
+                if self.exit_requested:
+                    break
+                if update.strip():
+                    self._execute(self._c_update(update.strip()))
+            self.last_status = 0
+            return "\n".join(outputs)
         for_match = _FOR_LOOP_RE.match(text)
         if for_match:
             var, words, body = for_match.groups()
@@ -3421,12 +3876,12 @@ class VirtualHost:
         rather than separators, resolves redirect targets relative to the working directory,
         supports `<`, and tracks an exit status so `echo $?` is answerable.
         """
-        loop = self._expand_loop(command)
-        if loop is not None:
-            return loop
-        conditional = self._expand_conditional(command)
-        if conditional is not None:
-            return conditional
+        # ONE dispatch for every block construct. The two separate regex searches that
+        # used to live here found an INNER construct first (a loop inside an `if`), which
+        # is why `_statements` now decides what the outermost construct is.
+        construct = self._expand_construct(command)
+        if construct is not None:
+            return construct
         outputs: list[str] = []
         for segment, operator in _split_operators(command):
             # `&&` and `||` are conditionals. `echo one || echo two` prints ONE line, because
@@ -3647,12 +4102,50 @@ class VirtualHost:
             if body.startswith("#"):
                 value = self._env_value(body[1:])
                 return body, consumed, str(len(value))
+            # ${VAR:offset:length} — the substring form. `${PATH:0:20}` is how a script
+            # reads a path segment by position, and it answered "" (silently empty).
+            substring = re.fullmatch(
+                r"([A-Za-z_][A-Za-z0-9_]*):\s*(-?\d+)(?::(\d+))?", body)
+            if substring:
+                value = self._env_value(substring.group(1))
+                offset = int(substring.group(2))
+                length = int(substring.group(3)) if substring.group(3) else None
+                # `${X: -2}` is "the last two characters" — the SPACE is what tells bash
+                # the offset is negative rather than a `:-` default operator. Without it
+                # `${X: -2}` answered "2".
+                if offset < 0:
+                    start = max(0, len(value) + offset)
+                else:
+                    start = offset
+                return (substring.group(1), consumed,
+                        value[start:] if length is None
+                        else value[start:start + length])
+            # ${VAR/pat/repl} and ${VAR//pat/repl} — substitution. `${X//./_}` is the
+            # idiom for sanitising a name, and it answered "" as well.
+            replace = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(//|/)([^/]*)/(.*)", body)
+            if replace:
+                value = self._env_value(replace.group(1))
+                pattern = replace.group(3)
+                every = replace.group(2) == "//"
+                if not pattern:
+                    return replace.group(1), consumed, value
+                return (replace.group(1), consumed,
+                        re.sub(_glob_to_re(pattern), replace.group(4).replace("\\", "\\\\"),
+                               value, count=0 if every else 1))
             for operator in (":-", ":=", ":+", "-"):
                 name, _, default = body.partition(operator)
                 if _ != operator or not name:
                     continue
                 value = self._env_value(name)
-                if operator in {":-", ":="}:
+                if operator == ":=":
+                    # `${VAR:=default}` ASSIGNS: a later `$VAR` must see the value. The
+                    # surface returned the default without storing it, so
+                    # `echo ${NOPE:=assigned}; echo $NOPE` printed one line instead of two.
+                    if not value:
+                        self.env[name] = self._expand(default)
+                        return name, consumed, self.env[name]
+                    return name, consumed, value
+                if operator == ":-":
                     return name, consumed, value if value else self._expand(default)
                 if operator == ":+":
                     return name, consumed, self._expand(default) if value else ""
@@ -3670,7 +4163,6 @@ class VirtualHost:
                                                    suffix=operator.startswith("%"),
                                                    longest=len(operator) == 2)
             return body, consumed, self._env_value(body)
-            return body, consumed, self._env_value(body)
         match = re.match(r"\$(\?|\$|!|#|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
         if not match:
             return "", 0, ""
@@ -3686,6 +4178,10 @@ class VirtualHost:
             return "0"
         if name == "!":
             return ""
+        if name == "0":
+            # A real interactive shell names itself. `echo $0` answered "" — an empty word
+            # where every shell prints its own name.
+            return "-bash"
         if name.isdigit():
             return ""
         if name in self.env:
@@ -3739,6 +4235,46 @@ class VirtualHost:
             i += 1
         return "".join(out)
 
+    @staticmethod
+    def _c_update(statement: str) -> str:
+        """Rewrite a C-style update (`i++`, `i--`, `i += 2`) as an assignment.
+
+        `i++` is not a command and not an assignment, so running it verbatim left the
+        loop variable unchanged — which is how `for ((i=0; i<3; i++))` came to print the
+        same value until the iteration cap.
+        """
+        match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(\+\+|--|[-+]?=.*)", statement)
+        if not match:
+            return statement
+        name, operation = match.group(1), match.group(2)
+        if operation == "++":
+            return f"{name}=$(({name}+1))"
+        if operation == "--":
+            return f"{name}=$(({name}-1))"
+        operator = operation[0]
+        amount = operation[1:].strip()
+        if operator == "=":
+            return f"{name}={amount}"
+        return f"{name}=$(({name}{operator}{amount}))"
+
+    def _arith_true(self, expression: str) -> bool:
+        """A C-style loop condition: `i<3` is true while the comparison holds.
+
+        Reuses the `$((…))` evaluator so the two cannot disagree about what `i<3` means,
+        and treats a bare non-zero value as true, exactly as bash does.
+        """
+        expanded = self._expand_arith_vars(expression.strip())
+        text = self._arithmetic(expanded)
+        if text.startswith("$(( ") or text.startswith("$(("):
+            # Unparseable: fall back to "the variable is non-zero", which is what a
+            # condition like `i` alone means.
+            return bool(self._expand(expression.strip()).strip()) and \
+                self._expand(expression.strip()).strip() not in {"", "0"}
+        try:
+            return int(text) != 0
+        except ValueError:
+            return self._expand(expression.strip()).strip() not in {"", "0"}
+
     def _expand_arith_vars(self, expression: str) -> str:
         """Substitute KNOWN shell variables into an arithmetic expression before parsing.
 
@@ -3758,7 +4294,11 @@ class VirtualHost:
         `+ - * / % **` and parentheses covers every form an attacker actually reaches for.
         Falls back to the literal text on anything it cannot parse.
         """
-        tokens = re.findall(r"\d+|\*\*|[+\-*/%()]", expression)
+        # Comparisons and the ternary are part of shell arithmetic — `$((a > b))` is 1 or
+        # 0, and `$((x ? a : b))` is how a one-liner picks a value. Without them the token
+        # scan failed, the literal `$((3 > 2))` survived expansion, and the REDIRECT parser
+        # then ate the `>` — so `echo $((3 > 2))` answered an empty line.
+        tokens = re.findall(r"\d+|\*\*|==|!=|<=|>=|[<>?:+\-*/%()]", expression)
         if not tokens or "".join(tokens) != re.sub(r"\s+", "", expression):
             return f"$(({expression}))"
         position = 0
@@ -3821,8 +4361,36 @@ class VirtualHost:
                 value = value + right if op == "+" else value - right
             return value
 
+        def comparison() -> int:
+            value = expr()
+            while peek() in {"<", ">", "<=", ">=", "==", "!="}:
+                op = take()
+                right = expr()
+                value = int({
+                    "<": value < right, ">": value > right,
+                    "<=": value <= right, ">=": value >= right,
+                    "==": value == right, "!=": value != right,
+                }[op])
+            return value
+
+        def ternary() -> int:
+            value = comparison()
+            if peek() == "?":
+                take()
+                if value:
+                    when_true = ternary()
+                    if peek() == ":":
+                        take()
+                    ternary()                      # the untaken branch still parses
+                    return when_true
+                ternary()
+                if peek() == ":":
+                    take()
+                return ternary()
+            return value
+
         try:
-            result = expr()
+            result = ternary()
         except ZeroDivisionError:
             # Round D: a division by zero echoed the expression back (`$((1/0))`), which
             # is a silent wrong answer — bash names the error and the token.
@@ -3948,7 +4516,11 @@ class VirtualHost:
             return 127
         for marker in ("no such file or directory", "permission denied", "cannot access",
                        "cannot remove", "cannot open", "is a directory", "not found",
-                       "invalid mode", "missing operand", "not a directory", "no match"):
+                       "invalid mode", "missing operand", "not a directory", "no match",
+                       # GNU `sort -c` reports disorder and exits 1; without the marker the
+                       # heuristic read the message as success, so `sort -c; echo $?` answered
+                       # 0 for input that is out of order.
+                       "disorder"):
             if marker in low:
                 return 1
         return 0
@@ -4357,7 +4929,8 @@ class VirtualHost:
         if executable in {"base64", "md5sum", "sha256sum", "sha1sum", "wc", "sort", "uniq",
                           "cut", "tr", "sed", "awk", "strings", "file", "stat", "readlink",
                           "realpath", "basename", "dirname", "tar", "gzip", "gunzip", "zip",
-                          "unzip", "xargs", "tee", "sleep", "kill", "killall", "pkill"}:
+                          "unzip", "xargs", "tee", "sleep", "kill", "killall", "pkill",
+                          "nl", "tac", "rev", "expand"}:
             return self._tool(executable, args, stdin)
         if executable in {"nproc"}:
             return str(_CPU_COUNT)
@@ -6559,6 +7132,8 @@ class VirtualHost:
             # silently does not sort is the same class of tell as a printf that does not
             # print.
             operands = [a for a in args if not a.startswith("-")]
+            check_only = any(a.startswith("-") and not a.startswith("--")
+                             and "c" in a[1:] for a in args)
             if operands:
                 files = self._virtual_files()
                 lines: list[str] = []
@@ -6577,6 +7152,22 @@ class VirtualHost:
                        for a in args)
             human = any(a.startswith("-") and not a.startswith("--") and "h" in a[1:]
                         for a in args)
+            if check_only:
+                # `sort -c` CHECKS and reports; it does not sort. It sorted-and-printed,
+                # so the standard `if sorted; then …` guard could never see disorder —
+                # and it printed the whole file, which is the opposite of a check.
+                human = any(a.startswith("-") and not a.startswith("--")
+                            and "h" in a[1:] for a in args)
+                key = (_numeric_key if numeric else
+                       _human_key if human else
+                       str.casefold if fold else (lambda text: text))
+                for index in range(1, len(lines)):
+                    if key(lines[index - 1]) > key(lines[index]):
+                        self.last_status = 1
+                        return (f"sort: {operands[0] if operands else '-'}: "
+                                f"{index + 1}: disorder: {lines[index]}")
+                self.last_status = 0
+                return ""
             if fold:
                 lines.sort(key=str.casefold)
             elif numeric:
@@ -6636,7 +7227,71 @@ class VirtualHost:
             if executable == "tee":
                 return _tee(args, operands, stdin, self.files, self._resolve,
                             self.removed, self._touch_meta)
+            if executable == "xargs":
+                # `which xargs` answered /usr/bin/xargs and the command did NOTHING but
+                # echo stdin — so `echo /etc/hostname | xargs cat` printed the PATH instead
+                # of the file. A tool the surface claims to have must not be a no-op.
+                return self._xargs(args, stdin)
             return stdin
+        if executable in {"nl", "tac", "rev", "expand"}:
+            # Coreutils the host advertises and the table did not implement, so all four
+            # answered "" for a file that plainly has content. They live OUTSIDE the
+            # filter bucket above on purpose: nesting them there left them unreachable.
+            if executable == "nl":
+                # GNU numbers NON-EMPTY lines by default, six columns wide, then a tab.
+                width = 6
+                all_lines = False
+                rest: list[str] = []
+                for arg in args:
+                    if arg == "-ba":
+                        all_lines = True
+                    elif arg.startswith("-b"):
+                        all_lines = "a" in arg[1:]
+                    elif arg.startswith("-w") and arg[2:].isdigit():
+                        width = int(arg[2:])
+                    elif not arg.startswith("-"):
+                        rest.append(arg)
+                body = self._read(rest, stdin)
+                out: list[str] = []
+                number = 0
+                for line in body.splitlines():
+                    if line.strip() or all_lines:
+                        number += 1
+                        out.append(f"{number:>{width}}\t{line}")
+                    else:
+                        out.append("\t" + line)
+                return "\n".join(out)
+            if executable == "tac":
+                # Reverse the LINES, keeping each line's own terminator.
+                body = self._read(operands, stdin)
+                return "".join(reversed(body.splitlines(keepends=True)))
+            if executable == "rev":
+                # Reverse each line's CHARACTERS.
+                body = self._read(operands, stdin)
+                return "\n".join(line[::-1] for line in body.splitlines())
+            # `expand`: tabs become spaces at the next 8-column stop (`-t N` changes it).
+            stop = 8
+            rest = []
+            for arg in args:
+                if arg.startswith("-t") and arg[2:].isdigit():
+                    stop = int(arg[2:])
+                elif not arg.startswith("-"):
+                    rest.append(arg)
+            body = self._read(rest, stdin)
+            out = []
+            for line in body.splitlines():
+                column = 0
+                rendered = []
+                for ch in line:
+                    if ch == "\t":
+                        spaces = stop - (column % stop) if stop else 1
+                        rendered.append(" " * spaces)
+                        column += spaces
+                    else:
+                        rendered.append(ch)
+                        column += 1
+                out.append("".join(rendered))
+            return "\n".join(out)
         if executable in {"kill", "killall", "pkill"}:
             # Round C: `killall rsyslogd` printed nothing (reads as success) and `ps aux`
             # still listed rsyslogd — a kill that does not kill. `kill 999` on a pid that
@@ -6778,6 +7433,58 @@ class VirtualHost:
                 errors.append(f"{name}: no process found")
         self.last_status = 0 if killed_any else 1
         return "\n".join(errors)
+
+    def _xargs(self, args: list[str], stdin: str) -> str:
+        """`xargs` — build and run command lines from stdin.
+
+        Whitespace-separated (quotes honoured), `-n N` caps the arguments per run, and
+        `-I{}` replaces `{}` and runs once per argument. GNU's `-r` (no-run-if-empty) is
+        the default here because running the command with no arguments is rarely what a
+        caller means on a decoy host.
+        """
+        batch = 0
+        replace_token: str | None = None
+        command: list[str] = []
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg == "-n" and index + 1 < len(args) and args[index + 1].isdigit():
+                batch = int(args[index + 1])
+                index += 2
+                continue
+            if arg.startswith("-n") and arg[2:].isdigit():
+                batch = int(arg[2:])
+            elif arg.startswith("-I") and len(arg) > 2:
+                replace_token = arg[2:]
+            elif arg in {"-r", "--no-run-if-empty", "-t", "-0"}:
+                pass                             # -t (echo) and -0 are accepted, ignored
+            elif not arg.startswith("-") and not command:
+                command = args[index:]
+                break
+            index += 1
+        if not command:
+            command = ["echo"]
+        try:
+            words = shlex.split(stdin)
+        except ValueError:
+            words = stdin.split()
+        if not words:
+            return ""
+        outputs: list[str] = []
+        if replace_token is not None:
+            for word in words:
+                line = " ".join(part.replace(replace_token, word) for part in command)
+                chunk = self._execute(line)
+                if chunk:
+                    outputs.append(chunk)
+            return "\n".join(outputs)
+        size = batch if batch > 0 else len(words)
+        for start_at in range(0, len(words), size):
+            line = " ".join(command + words[start_at:start_at + size])
+            chunk = self._execute(line)
+            if chunk:
+                outputs.append(chunk)
+        return "\n".join(outputs)
 
     def _archive(self, executable: str, args: list[str]) -> str:
         """`tar`/`gzip`/`zip` create real entries in the overlay (Round C).
@@ -7087,6 +7794,45 @@ class VirtualHost:
             return self.mtimes[path]
         return _baked_mtime(posixpath.basename(path), posixpath.dirname(path))
 
+    def _find_printf(self, fmt: str, path: str) -> str:
+        """Render one `find -printf` format for `path`.
+
+        The specifiers a one-liner uses: `%f` basename, `%p` path, `%s` size, `%d` depth,
+        `%i` inode, `%n` links, `%y` type letter, `%m` octal mode, `%u`/`%g` owner and
+        group, plus the newline and tab escapes.
+        """
+        files = self._virtual_files()
+        owner, _, group = self._owner_of(path).partition(":")
+        values = {
+            "f": posixpath.basename(path),
+            "p": path,
+            "s": str(len(files.get(path, ""))),
+            "d": str(len(path.strip("/").split("/")) if path.strip("/") else "0"),
+            "i": str(self._inode_of(path)),
+            "n": str(self._link_count(path)),
+            "y": "d" if path in self._known_dirs() else (
+                "l" if path in self.symlinks else "f"),
+            "m": format(self.modes.get(path, 0o755 if path in self._known_dirs()
+                                       else 0o644), "o"),
+            "u": owner, "g": group or owner,
+        }
+        out: list[str] = []
+        cursor = 0
+        while cursor < len(fmt):
+            ch = fmt[cursor]
+            if ch == "\\" and cursor + 1 < len(fmt):
+                escapes = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+                out.append(escapes.get(fmt[cursor + 1], fmt[cursor + 1]))
+                cursor += 2
+                continue
+            if ch == "%" and cursor + 1 < len(fmt):
+                out.append(values.get(fmt[cursor + 1], ""))
+                cursor += 2
+                continue
+            out.append(ch)
+            cursor += 1
+        return "".join(out)
+
     def _find(self, args: list[str]) -> str:
         """`find <root> [-name|-iname <glob>] [-type f|d] [-perm [-/]MODE] [-newer* <t>]`.
 
@@ -7117,6 +7863,9 @@ class VirtualHost:
         min_depth: int | None = None
         newer_than: float | None = None
         size_test: tuple[str, int] | None = None
+        links_test: tuple[str, int] | None = None
+        regex_test: str | None = None
+        printf_format: str | None = None
         want_user: str | None = None
         want_group: str | None = None
         exec_template: list[str] | None = None
@@ -7166,6 +7915,26 @@ class VirtualHost:
                     cursor += 1
                 exec_template = template or None
                 i = cursor + 1
+                continue
+            if arg == "-links" and value is not None:
+                # `-links` compares the hard-link count. An unknown option lets its VALUE
+                # become the search root (the `-size` trap), so `-links 2 -name x`
+                # searched a directory literally called "2" and answered nothing.
+                links_test = (value[0] if value[0] in "+-" else "=",
+                              int(value.lstrip("+-")))
+                i += 2
+                continue
+            if arg == "-regex" and value is not None:
+                # A match against the WHOLE path, which is GNU's default (`-name`
+                # matches the basename only).
+                regex_test = value
+                i += 2
+                continue
+            if arg == "-printf" and value is not None:
+                # `-printf` REPLACES the output format; the option was unknown and its
+                # argument became the root, so the predicate answered nothing at all.
+                printf_format = value
+                i += 2
                 continue
             if arg in {"-maxdepth", "-mindepth"} and value is not None and value.isdigit():
                 # Round A (2026-10-13): `-maxdepth` was not a known option, so its VALUE
@@ -7232,6 +8001,21 @@ class VirtualHost:
                     continue
                 if want_group is not None and group != want_group:
                     continue
+            if links_test is not None:
+                operator, threshold = links_test
+                actual_links = self._link_count(path)
+                if operator == "+" and actual_links <= threshold:
+                    continue
+                if operator == "-" and actual_links >= threshold:
+                    continue
+                if operator == "=" and actual_links != threshold:
+                    continue
+            if regex_test is not None:
+                try:
+                    if not re.fullmatch(regex_test, path):
+                        continue
+                except re.error:
+                    pass
             name = posixpath.basename(path)
             if pattern is not None:
                 match = _glob_match(name.lower() if icase else name,
@@ -7244,6 +8028,9 @@ class VirtualHost:
                 # Print under the operand the user gave: real `find /bin -name bash` says
                 # `/bin/bash`, not `/usr/bin/bash`, even though it searches the latter.
                 hits.append(display_root.rstrip("/") + path[len(root.rstrip("/")):])
+        if printf_format is not None:
+            return "\n".join(self._find_printf(printf_format, hit)
+                              for hit in sorted(set(hits)))
         if exec_template is not None:
             # `-exec` was unimplemented, so `find … -exec ls -l {} \\;` printed the file
             # list instead of the command's output — a different question's answer.
