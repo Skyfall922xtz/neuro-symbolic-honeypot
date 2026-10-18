@@ -1,0 +1,226 @@
+From 96be9fee3c9566122887f79ccf24b21a35c5becb Mon Sep 17 00:00:00 2001
+From: "qwen.ai[bot]" <qwenlm-intl@service.alibaba.com>
+Date: Sun, 18 Oct 2026 03:25:38 +0000
+Subject: [PATCH] Fix round-3 recon bugs: quoted-text false-positive
+ escalation, dead code
+
+disposition.py: severity patterns ran over the whole command line, so inert
+text inside single quotes (echo 'cat /etc/shadow') or after a comment
+(ls  # >> /etc/crontab) escalated sessions to MALICIOUS on evidence that
+never executed. Patterns now run against _scan_text, the executable shape of
+the line: single-quoted regions become empty tokens, double-quoted regions
+keep literal text but lose expansions, trailing comments are dropped, while
+backtick and $(...) substitutions stay visible because they DO execute.
+Verified: false-positive cases no longer fire credential/persistence
+indicators; true positives (cat /etc/shadow, echo $(cat /etc/shadow),
+curl | sh, >> /etc/crontab) still classify correctly.
+
+live_session.py: remove unreachable duplicate return in parameter-expansion
+branch (dead code).
+
+Regression: 757 passed, 34 skipped; task 4.19 gate 33/33.
+---
+ src/gnsr/honeypot/disposition.py  | 163 +++++++++++++++++++++++++++++-
+ src/gnsr/honeypot/live_session.py |   1 -
+ 2 files changed, 162 insertions(+), 2 deletions(-)
+
+diff --git a/src/gnsr/honeypot/disposition.py b/src/gnsr/honeypot/disposition.py
+index f221b6e..a7f4a6c 100644
+--- a/src/gnsr/honeypot/disposition.py
++++ b/src/gnsr/honeypot/disposition.py
+@@ -196,6 +196,163 @@ r"^/(etc|boot|usr|bin|sbin|lib|var/spool|root/\.ssh)",
+ )
+ 
+ 
++# Quote/comment stripping, applied before pattern matching (round-3 recon, verified):
++# the severity patterns used to run over the WHOLE command line, so inert text inside
++# single quotes (`echo 'cat /etc/shadow'`) or after a comment (`ls  # >> /etc/crontab`)
++# escalated a session to MALICIOUS on evidence that never executed. The live surface
++# already answers such commands as literal strings — shlex with comments stripped, and
++# single quotes suppress all expansion (live_session._split_single_quotes documents the
++# same rule) — so the classifier reading them as executed syntax contradicts the
++# surface's own behaviour.
++
++
++def _consume_paren(text: str, start: int) -> int:
++    """Index just past the balanced group opened at ``text[start] == '('``.
++
++    Quote-aware: parens inside quotes do not close the group. Returns len(text) when
++    the group is unterminated (bash rejects such a line; treating the rest as consumed
++    is the safe direction for indicator matching).
++    """
++    depth = 0
++    state = ""
++    i, n = start, len(text)
++    while i < n:
++        ch = text[i]
++        if state:
++            if ch == "\\" and state == '"' and i + 1 < n:
++                i += 2
++                continue
++            if ch == state:
++                state = ""
++            i += 1
++            continue
++        if ch in "'\"":
++            state = ch
++            i += 1
++            continue
++        if ch == "\\" and i + 1 < n:
++            i += 2
++            continue
++        if ch == "(":
++            depth += 1
++        elif ch == ")":
++            depth -= 1
++            if depth == 0:
++                return i + 1
++        i += 1
++    return n
++
++
++def _scan_text(command: str) -> str:
++    """The executable shape of a command line, for indicator matching only.
++
++    Single-quoted regions become empty tokens (bash keeps the word, runs nothing);
++    double-quoted regions keep their contents but lose expansions (the payload did not
++    execute here); trailing ``#`` comments are dropped. Backtick and ``$(...)``
++    substitutions are kept VISIBLE because they DO execute — `echo $(cat /etc/shadow)`
++    really reads the shadow file. Backslash escapes are preserved so pipe-to-shell still
++    sees an escaped pipeline. Deterministic and total: an unterminated quote simply
++    leaves the rest treated as quoted, which is exactly how bash would reject the line.
++    """
++    out: list[str] = []
++    state = ""          # "", "'", or '"'
++    i, n = 0, len(command)
++    while i < n:
++        ch = command[i]
++        if state == "":
++            if ch == "#":
++                # `#` starts a comment only at a word boundary (real shell rule).
++                prev = command[i - 1] if i else " "
++                if prev in " \t\n;&|(":
++                    break
++                out.append(ch)
++                i += 1
++                continue
++            if ch == "'":
++                j = i + 1
++                closed = False
++                while j < n:
++                    if command[j] == "'":
++                        closed = True
++                        break
++                    j += 1
++                # Inert literal word: keep the quoting visible so adjacent words
++                # do not merge, drop everything inside.
++                out.append("''")
++                i = j + 1 if closed else n
++                continue
++            if ch == '"':
++                j = i + 1
++                closed = False
++                while j < n:
++                    if command[j] == "\\" and j + 1 < n:
++                        j += 2
++                        continue
++                    if command[j] == '"':
++                        closed = True
++                        break
++                    j += 1
++                inner = command[i + 1: j]
++                # Double quotes expand $vars and $(cmds); the literal text is data,
++                # but a substitution inside them executes, so scan recursively.
++                out.append('"' + _scan_text(inner) + ('"' if closed else ''))
++                i = j + 1 if closed else n
++                continue
++            if ch == "`":
++                # Command substitution DOES execute: keep the payload visible so the
++                # patterns can see what actually ran.
++                j = i + 1
++                closed = False
++                while j < n:
++                    if command[j] == "\\" and j + 1 < n:
++                        j += 2
++                        continue
++                    if command[j] == "`":
++                        closed = True
++                        break
++                    j += 1
++                out.append(_scan_text(command[i + 1: j]))
++                i = j + 1 if closed else n
++                continue
++            if ch == "$" and command.startswith("$(", i):
++                end = _consume_paren(command, i + 1)
++                out.append(_scan_text(command[i + 2: end - 1]))
++                i = end
++                continue
++            if ch == "\\" and i + 1 < n:
++                out.append(ch)
++                out.append(command[i + 1])
++                i += 2
++                continue
++            out.append(ch)
++            i += 1
++            continue
++        if state == "'":
++            if ch == "'":
++                state = ""
++            i += 1
++            continue
++        # state == '"': contents stay visible (they can be data patterns like
++        # "/etc/shadow"), but expansions inside do not execute.
++        if ch == "\\" and i + 1 < n:
++            out.append(command[i + 1])
++            i += 2
++            continue
++        if ch == '"':
++            state = ""
++            out.append(ch)
++            i += 1
++            continue
++        if ch == "$" and command.startswith("$(", i):
++            end = _consume_paren(command, i + 1)
++            out.append(_scan_text(command[i + 2: end - 1]))
++            i = end
++            continue
++        out.append(ch)
++        i += 1
++    return "".join(out)
++
++
+ def indicators_for(command: str, family: str | None = None,
+                    tactic: str | None = None) -> list[str]:
+     """The indicators one command contributes, most severe first.
+@@ -209,11 +366,15 @@ def indicators_for(command: str, family: str | None = None,
+     first, and only classified by family when its text says nothing. That is what keeps
+     `cat /etc/shadow` a credential read rather than "a cat", and `ps aux` reconnaissance
+     rather than "an execution".
++
++    Patterns run against :func:`_scan_text`, the EXECUTABLE shape of the line: quoted
++    payloads and comments are inert words, and treating them as executed syntax produced
++    false MALICIOUS escalations for sessions that only ever echoed a string.
+     """
+     if not command or not command.strip():
+         return []
+     text = command.strip()
+-    low = text.lower()
++    low = _scan_text(text).lower()
+     found: list[str] = []
+ 
+     def add(name: str) -> None:
+diff --git a/src/gnsr/honeypot/live_session.py b/src/gnsr/honeypot/live_session.py
+index 440684f..13750af 100644
+--- a/src/gnsr/honeypot/live_session.py
++++ b/src/gnsr/honeypot/live_session.py
+@@ -3143,7 +3143,6 @@ class VirtualHost:
+                                                    suffix=operator.startswith("%"),
+                                                    longest=len(operator) == 2)
+             return body, consumed, self._env_value(body)
+-            return body, consumed, self._env_value(body)
+         match = re.match(r"\$(\?|\$|!|#|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
+         if not match:
+             return "", 0, ""
+-- 
+2.39.5
+
