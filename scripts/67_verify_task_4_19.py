@@ -90,7 +90,9 @@ def main() -> int:
 
     crashed = measure(broken, name="broken", repeats=3)
     add(bool(crashed.errors), "a raising responder is recorded as an error")
-    add(crashed.tells == [], "and is not scored as a tell")
+    add(crashed.tells == ["profile_incomplete"],
+        "and the incomplete profile is itself flagged, never scored clean",
+        str(crashed.tells))
     add(crashed.commands == [], "and contributes no timing samples")
 
     # --- 4. the penalty is a difference, so constant overhead cancels -------

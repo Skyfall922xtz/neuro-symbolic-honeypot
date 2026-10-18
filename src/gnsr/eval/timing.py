@@ -206,7 +206,9 @@ def measure(responder: Responder, *, name: str = "responder", repeats: int = 7,
     """Profile one responder's latency, and record the timing tells it exhibits.
 
     A responder that raises on a command is recorded as an error and that command is skipped,
-    never scored as instant — a broken responder must not look like a fast one.
+    never scored as instant — a broken responder must not look like a fast one. The whole
+    profile is then marked `profile_incomplete`, because an empty tell list would read as
+    perfectly timed.
     """
     report = TimingReport(responder=name, repeats=repeats)
     for command in (*memory_only, *disk_touching):
@@ -216,6 +218,12 @@ def measure(responder: Responder, *, name: str = "responder", repeats: int = 7,
             report.errors.append(f"{command}: {type(exc).__name__}")
 
     if report.errors:
+        # A responder that crashed mid-profile has NO tells computed, and an empty tell list
+        # reads as "perfectly timed" to every consumer of this report. That is the failure
+        # mode this module exists to prevent: a broken responder must not look like a stealthy
+        # one, any more than it may look like a fast one. Record the incompleteness AS a tell
+        # so downstream scoring treats a crashed profile as unevidenced, not clean.
+        report.tells.append("profile_incomplete")
         return report
 
     if report.disk_penalty_ms < DISK_PENALTY_FLOOR_MS:

@@ -186,7 +186,10 @@ def test_a_raising_responder_is_an_error_not_a_fast_reply() -> None:
 
     report = measure(broken, name="broken", repeats=3)
     assert report.errors
-    assert report.tells == []
+    # A crashed profile carries NO computed tells — and an empty tell list reads as
+    # "perfectly timed" to every consumer. The fix: the incompleteness itself is recorded
+    # as a tell, so a broken responder can never masquerade as a stealthy one.
+    assert report.tells == ["profile_incomplete"], report.tells
     assert report.commands == []
 
 
