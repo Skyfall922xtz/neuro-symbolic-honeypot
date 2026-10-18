@@ -221,3 +221,66 @@ def test_worst_posture_across_sessions() -> None:
 def test_blank_commands_contribute_nothing() -> None:
     assert indicators_for("") == []
     assert indicators_for("   ") == []
+
+
+# --- inert text is not evidence --------------------------------------------------
+def test_echoing_a_string_is_not_reading_the_file() -> None:
+    """`echo 'cat /etc/shadow'` prints a string; it never opens the file.
+
+    The severity patterns used to run over the whole command line, so a session that only
+    ever echoed text was escalated to MALICIOUS on evidence that never executed. The surface
+    itself answers this command with the literal `cat /etc/shadow` and runs nothing, so the
+    classifier was contradicting the behaviour it describes.
+    """
+    for command in ("echo 'cat /etc/shadow'", 'echo "cat /etc/shadow"',
+                    "printf '%s' 'cat /etc/shadow'", "printf 'cat /etc/shadow'"):
+        found = indicators_for(command)
+        assert "credential_access" not in found, command
+        assert severity_of(found) < INDICATOR_SEVERITY["credential_access"], command
+
+
+def test_a_comment_is_not_a_persistence_write() -> None:
+    """`ls  # >> /etc/crontab` is a listing plus a comment; `shlex` drops the comment before
+    the surface ever sees it, so the write never happened."""
+    found = indicators_for("ls  # >> /etc/crontab")
+    assert "persistence" not in found, found
+    assert found == ["recon"], found
+    # A `#` that is not at a word boundary is part of the word, not a comment.
+    assert indicators_for("echo a#b") == ["execution"]
+
+
+def test_a_substitution_inside_an_echo_still_executes() -> None:
+    """`echo` ignores its text, but `$(...)` and backticks run before it prints. Blanking the
+    whole argument would have hidden a real credential read."""
+    assert "credential_access" in indicators_for("echo $(cat /etc/shadow)")
+    assert "credential_access" in indicators_for("echo `cat /etc/shadow`")
+    assert "credential_access" in indicators_for('echo "$(cat /etc/shadow)"')
+
+
+def test_a_print_builtin_piped_into_a_shell_is_code_again() -> None:
+    """`echo 'cat /etc/shadow' | sh` is the evasion the print-only rule would open.
+
+    `echo` does not evaluate its argument — but the pipe does. Stripping the argument and
+    stopping there would leave a payload the shell is about to run looking inert.
+    """
+    for command in ("echo 'cat /etc/shadow' | sh", "echo 'cat /etc/shadow' | bash"):
+        assert "credential_access" in indicators_for(command), command
+
+
+def test_a_quoted_payload_for_an_interpreter_is_still_evidence() -> None:
+    """Quoting does not make code inert — the receiving program decides.
+
+    `sh -c 'cat /etc/shadow'` runs. Blanking quoted text wholesale (the obvious fix for the
+    echo false positive) would have turned every one of these from credential_access
+    (severity 5, MALICIOUS) into a bare `execution` (severity 2, suspicious): an evasion any
+    attacker types for free. This test exists because that regression is worse than the
+    false positive it repairs.
+    """
+    for command in ("sh -c 'cat /etc/shadow'", "bash -c 'cat /etc/shadow'",
+                    "eval 'cat /etc/shadow'", "python3 -c 'cat /etc/shadow'"):
+        assert "credential_access" in indicators_for(command), command
+    assert "persistence" in indicators_for("sh -c 'echo x >> /etc/crontab'")
+    assert "impact" in indicators_for("bash -c 'rm -rf / --no-preserve-root'")
+    # A quoted path is not a quoted program: `cat '/etc/shadow'` really reads the file.
+    assert "credential_access" in indicators_for("cat '/etc/shadow'")
+    assert "credential_access" in indicators_for('cat "/etc/shadow"')

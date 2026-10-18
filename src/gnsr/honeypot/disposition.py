@@ -196,6 +196,214 @@ r"^/(etc|boot|usr|bin|sbin|lib|var/spool|root/\.ssh)",
 )
 
 
+# --- inert text: what the line would actually EXECUTE -------------------------------
+#
+# The severity patterns used to run over the whole command line, so text that never
+# executes still escalated a session. `echo 'cat /etc/shadow'` prints a string; the
+# surface answers it with the literal `cat /etc/shadow` and runs nothing. `ls  # >> ...`
+# is a listing plus a comment, which `shlex` drops before the surface ever sees it. Reading
+# either as executed syntax made the classifier contradict the behaviour it describes, and
+# escalated a benign session to MALICIOUS on evidence that never ran.
+#
+# The obvious fix — drop everything inside quotes — is WRONG, and dangerously so. Bash
+# executes a quoted payload whenever the receiving program interprets it as code:
+# `sh -c 'cat /etc/shadow'`, `bash -c '...'`, `python -c '...'`, `perl -e '...'` and
+# `awk 'BEGIN{system(...)}'` all run. Blanking quoted text turns every one of those from
+# credential_access (severity 5, MALICIOUS) into a bare `execution` (severity 2,
+# suspicious) — an evasion any attacker types for free. Quoting is not what makes text
+# inert; the receiving command is.
+#
+# So the rule is narrow and stated as a whitelist, which fails safe:
+#   * `#` comments are dropped, because the shell drops them (word-boundary rule).
+#   * a quoted argument is data ONLY for the commands that never interpret it as code —
+#     `echo` and `printf`. For those, only `$(...)` and backtick substitutions survive,
+#     because those DO execute.
+#   * everywhere else the quoted text stays visible, because it may well execute.
+#
+# An unlisted command therefore keeps its payload and can only ever over-fire, never
+# silently under-fire.
+
+# Commands that print their argument and never evaluate it.
+_PRINT_ONLY = frozenset({"echo", "printf"})
+
+# Command-position prefixes that do not change who receives the argument.
+_CMD_PREFIXES = frozenset({"sudo", "env", "nohup", "command", "time", "nice", "builtin"})
+
+# Characters that end one simple command and start the next.
+_SEGMENT_BREAKS = ";|&\n(){}"
+
+
+def _consume_paren(text: str, start: int) -> int:
+    """Index just past the balanced group opened at ``text[start] == '('``.
+
+    Quote-aware: parens inside quotes do not close the group. Returns len(text) when the
+    group is unterminated (bash rejects such a line; treating the rest as consumed is the
+    safe direction for indicator matching).
+    """
+    depth = 0
+    state = ""
+    i, n = start, len(text)
+    while i < n:
+        ch = text[i]
+        if state:
+            if ch == "\\" and state == '"' and i + 1 < n:
+                i += 2
+                continue
+            if ch == state:
+                state = ""
+            i += 1
+            continue
+        if ch in "'\"":
+            state = ch
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _executable_parts(text: str) -> str:
+    """The parts of an inert argument bash would still run: ``$(...)`` and backticks.
+
+    `echo $(cat /etc/shadow)` really reads the shadow file even though `echo` ignores the
+    text around it, so the substitution has to stay visible to the patterns.
+    """
+    parts: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "$" and text.startswith("$(", i):
+            end = _consume_paren(text, i + 1)
+            parts.append(text[i + 2: end - 1])
+            i = end
+            continue
+        if ch == "`":
+            close = text.find("`", i + 1)
+            if close < 0:
+                parts.append(text[i + 1:])
+                break
+            parts.append(text[i + 1: close])
+            i = close + 1
+            continue
+        i += 1
+    return " ".join(parts)
+
+
+def _scan_text(command: str, *, strip_print_args: bool = True) -> str:
+    """The executable shape of a command line, for indicator matching only.
+
+    Deterministic and total. A trailing ``#`` comment is dropped; a quoted argument is
+    blanked only for :data:`_PRINT_ONLY` commands, and even then its substitutions are
+    kept. Everything else is passed through untouched, so a payload handed to `sh -c`,
+    `python -c`, `perl -e`, `awk` or `eval` stays visible.
+
+    ``strip_print_args`` exists for one case: `echo 'cat /etc/shadow' | sh`. The print
+    builtin never evaluates its argument, but the pipe does, so the caller rescans with
+    stripping disabled whenever the line feeds an interpreter.
+    """
+    out: list[str] = []
+    i, n = 0, len(command)
+    word: list[str] = []
+    cmd_word = ""
+    expect_cmd = True
+
+    def end_word() -> None:
+        nonlocal cmd_word, expect_cmd
+        token = "".join(word)
+        word.clear()
+        if expect_cmd and token:
+            if token in _CMD_PREFIXES:
+                return          # a prefix; the real command word is still to come
+            cmd_word = token
+            expect_cmd = False
+
+    def break_segment() -> None:
+        nonlocal cmd_word, expect_cmd
+        cmd_word = ""
+        expect_cmd = True
+        word.clear()
+
+    while i < n:
+        ch = command[i]
+        if ch == "#":
+            # `#` starts a comment only at a word boundary (the real shell rule);
+            # `foo#bar` is one literal word.
+            if (command[i - 1] if i else " ") in " \t\n;&|(":
+                break
+            out.append(ch)
+            word.append(ch)
+            i += 1
+            continue
+        if ch in " \t":
+            end_word()
+            out.append(ch)
+            i += 1
+            continue
+        if ch in _SEGMENT_BREAKS:
+            end_word()
+            break_segment()
+            out.append(ch)
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            j = i + 1
+            while j < n:
+                if quote == '"' and command[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if command[j] == quote:
+                    break
+                j += 1
+            closed = j < n
+            inner = command[i + 1: j]
+            end_word()
+            if cmd_word in _PRINT_ONLY and strip_print_args:
+                # A print builtin never evaluates its argument; only substitutions run.
+                body = _executable_parts(inner)
+            else:
+                # Could be code for the receiving program (`sh -c`, `awk`, `eval`).
+                body = inner
+            out.append(quote + body + (quote if closed else ""))
+            if expect_cmd:
+                cmd_word = inner
+                expect_cmd = False
+            i = j + 1 if closed else n
+            continue
+        if ch == "`":
+            close = command.find("`", i + 1)
+            body = command[i + 1: close] if close >= 0 else command[i + 1:]
+            out.append(body)          # a substitution DOES execute: keep it visible
+            i = close + 1 if close >= 0 else n
+            continue
+        if ch == "$" and command.startswith("$(", i):
+            end = _consume_paren(command, i + 1)
+            out.append(command[i + 2: end - 1])
+            i = end
+            continue
+        if ch == "\\" and i + 1 < n:
+            out.append(ch)
+            out.append(command[i + 1])
+            word.append(command[i + 1])
+            i += 2
+            continue
+        out.append(ch)
+        word.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def indicators_for(command: str, family: str | None = None,
                    tactic: str | None = None) -> list[str]:
     """The indicators one command contributes, most severe first.
@@ -209,11 +417,22 @@ def indicators_for(command: str, family: str | None = None,
     first, and only classified by family when its text says nothing. That is what keeps
     `cat /etc/shadow` a credential read rather than "a cat", and `ps aux` reconnaissance
     rather than "an execution".
+
+    Patterns run against :func:`_scan_text`, the EXECUTABLE shape of the line: comments are
+    dropped and a quoted argument to a print builtin is inert, because treating either as
+    executed syntax escalated sessions that only ever echoed a string. A payload handed to a
+    program that evaluates it (`sh -c`, `python -c`, `awk`) is left alone — see the comment
+    block above `_PRINT_ONLY` for why blanking all quoted text would be worse than the bug.
     """
     if not command or not command.strip():
         return []
     text = command.strip()
-    low = text.lower()
+    scan = _scan_text(text)
+    if scan != text and _PIPE_TO_SHELL.search(scan):
+        # `echo 'cat /etc/shadow' | sh` — the print builtin does not evaluate its argument,
+        # but the pipe does. Rescan without stripping so the payload stays visible.
+        scan = _scan_text(text, strip_print_args=False)
+    low = scan.lower()
     found: list[str] = []
 
     def add(name: str) -> None:
