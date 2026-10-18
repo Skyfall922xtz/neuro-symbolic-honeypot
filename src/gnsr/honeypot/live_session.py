@@ -3143,7 +3143,6 @@ class VirtualHost:
                                                    suffix=operator.startswith("%"),
                                                    longest=len(operator) == 2)
             return body, consumed, self._env_value(body)
-            return body, consumed, self._env_value(body)
         match = re.match(r"\$(\?|\$|!|#|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
         if not match:
             return "", 0, ""
