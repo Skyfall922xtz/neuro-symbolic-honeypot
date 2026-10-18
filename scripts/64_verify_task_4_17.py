@@ -112,7 +112,10 @@ def main() -> int:
 
     # --- defect 2: /root/.ssh is listed AND readable ------------------------
     host = VirtualHost()
-    add(".ssh" in host.run("ls /root").split(), "`ls /root` lists .ssh")
+    # `ls -A`, because plain `ls` hides dotfiles on every real system — `.ssh` is only
+    # listed by a command that asks for hidden entries. The check is the same: /root/.ssh
+    # is listed AND readable.
+    add(".ssh" in host.run("ls -A /root").split(), "`ls -A /root` lists .ssh")
     ssh_listing = host.run("ls -la /root/.ssh")
     add("No such file" not in ssh_listing and "cannot access" not in ssh_listing,
         "`ls -la /root/.ssh` succeeds")

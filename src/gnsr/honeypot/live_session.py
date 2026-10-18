@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import gzip
 import hashlib
 import logging
 import posixpath
@@ -192,6 +193,8 @@ _BIN_DIR_NAMES = (
     "ssh-keygen", "sshd", "stat", "strings", "su", "sudo", "systemctl", "tail", "tar", "tee",
     "test", "timedatectl", "top", "tr", "true", "truncate", "umount", "uname", "uniq",
     "unzip", "uptime", "vim", "wc", "wget", "which", "whoami", "xargs", "zip",
+    # `ps aux` runs these by name; `ls /usr/bin` has to list what the process table uses.
+    "dbus-daemon",
 )
 # usrmerge. Ubuntu 22.04 ships `/bin`, `/sbin`, `/lib` and `/lib64` as symlinks into `/usr`,
 # so all four resolve, `ls /bin` lists `/usr/bin`, and `readlink /bin` prints `usr/bin`. The
@@ -205,7 +208,10 @@ _SYMLINKS = {
 # The sbin set. `/usr/sbin` is a real directory on the box and `ps aux` already names
 # `/usr/sbin/sshd`, `/usr/sbin/cron` and `/usr/sbin/rsyslogd`, so it has to list them.
 _SBIN_NAMES = (
+    # `init` because `ps aux` lists PID 1 as `/sbin/init`; leaving it out made ps name a
+    # binary that `stat` denied — the process table contradicting the filesystem.
     "adduser", "agetty", "apparmor_parser", "cron", "groupadd", "groupdel", "groupmod",
+    "init",
     "invoke-rc.d", "ldconfig", "nginx", "nologin", "pam-auth-update", "pppd", "rsyslogd",
     "service", "sshd", "useradd", "userdel", "usermod", "visudo",
 )
@@ -249,6 +255,16 @@ for _path in _SETUID_PATHS:
 _SBIN_PATHS = {f"/usr/sbin/{_name}" for _name in _SBIN_NAMES}
 for _path in _SBIN_PATHS:
     _SYSTEM_BINARIES.setdefault(_path, 8192 + (sum(ord(c) for c in _path) * 41) % 40960)
+# Daemons `ps aux` names by their REAL path. Every one must be readable, or the process
+# table reports a process running a binary the filesystem denies — the `/sbin/init` defect
+# four more times. On a usrmerge box `/lib/systemd/...` IS `/usr/lib/systemd/...`.
+_DAEMON_PATHS = (
+    "/usr/lib/systemd/systemd-journald",
+    "/usr/lib/systemd/systemd-udevd",
+    "/usr/lib/systemd/systemd-resolved",
+)
+for _path in _DAEMON_PATHS:
+    _SYSTEM_BINARIES.setdefault(_path, 8192 + (sum(ord(c) for c in _path) * 37) % 40960)
 # Directories those paths imply. `find` walks `_known_dirs()`, so a binary whose
 # parent is not a known directory would be unreachable by `find` and reachable by
 # `cat` — the exact inconsistency Task 4.15 established a rule against.
@@ -385,6 +401,11 @@ def _inode_for(path: str) -> int:
     return 131_073 + int.from_bytes(digest[:4], "big") % 899_999
 
 
+# One CPU count for every view of the CPU: `/proc/cpuinfo` emits one block per unit and
+# `nproc` returns it. They disagreed (cpuinfo 1, nproc 2) because each had its own literal.
+_CPU_COUNT = 2
+
+
 _PROC_FILES = {
     "/proc/uptime": "4137653.42 15238441.77",
     "/proc/version": ("Linux version 5.15.0-1031-azure (buildd@lcy02-amd64-045) "
@@ -395,10 +416,16 @@ _PROC_FILES = {
                       "MemAvailable:    6392712 kB\nBuffers:          148372 kB\n"
                       "Cached:          1461732 kB\nSwapTotal:             0 kB\n"
                       "SwapFree:              0 kB"),
-    "/proc/cpuinfo": ("processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\n"
-                      "model\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL "
-                      "CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\n"
-                      "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep"),
+    "/proc/cpuinfo": "\n\n".join(
+        "processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\n"
+        "model\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL "
+        "CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\n"
+        "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep" % index
+        # ONE BLOCK PER CPU, from the same count `nproc` and `lscpu` report. A single
+        # block while `nproc` said 2 and `lscpu` said "CPU(s): 2 / On-line: 0,1" is the
+        # kernel contradicting the tools that read it — and `grep -c ^processor
+        # /proc/cpuinfo` is a first-minute enumeration command.
+        for index in range(_CPU_COUNT)),
     "/proc/mounts": ("sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n"
                      "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"
                      "/dev/root / ext4 rw,relatime,discard 0 0\n"
@@ -1978,6 +2005,40 @@ def _human_size(size: int) -> str:
     return f"{size}"
 
 
+def _mem_human(kilobytes: int) -> str:
+    """The `free -h` cell: binary units with an `i`, e.g. `7.8Gi` / `12Mi`.
+
+    GNU free writes `7.8Gi`, not `7.8G` — the `i` is how a reader tells binary units from
+    decimal ones — and drops the decimal once the number reaches two digits (`12Mi`).
+    """
+    if kilobytes <= 0:
+        return "0B"
+    value = float(kilobytes) * 1024
+    for unit in ("B", "Ki", "Mi", "Gi", "Ti"):
+        if value < 1024 or unit == "Ti":
+            if unit == "B":
+                return f"{int(value)}B"
+            return f"{value:.0f}{unit}" if value >= 10 else f"{value:.1f}{unit}"
+        value /= 1024
+    return f"{kilobytes}K"
+
+
+def _df_human(kilobytes: int) -> str:
+    """The `df -h` cell: DECIMAL suffixes, e.g. `39G` / `9.4G` — not `39.0Gi`.
+
+    `df` and `free` do not use the same spelling (`39G` vs `7.8Gi`), and printing one in
+    the other's form is a small but free tell.
+    """
+    if kilobytes <= 0:
+        return "0"
+    value = float(kilobytes)
+    for unit in ("K", "M", "G", "T"):
+        if value < 1024 or unit == "T":
+            return f"{value:.0f}{unit}" if value >= 10 else f"{value:.1f}{unit}"
+        value /= 1024
+    return f"{kilobytes}K"
+
+
 def _symbolic_umask(umask: int) -> str:
     """The `umask -S` form: the permissions a NEW file would NOT mask away."""
     fields = []
@@ -2248,19 +2309,217 @@ def _wc_line(lines: int, words: int, chars: int, flags: str, name: str) -> str:
 
 
 def _sed(script: str, text: str, quiet: bool) -> str:
-    """A deliberately tiny sed: the `-n Np` / `Np` form, and pass-through otherwise.
+    """A small sed: `s/OLD/NEW/[g]`, `Np`, `Nd`, and `$d`; anything else passes through.
 
-    An empty reply for `sed -n 1p /etc/passwd` was a tell — sed always prints something for
-    a non-empty file. This handles the one form an attacker actually reaches for, and passes
-    anything else through unchanged rather than inventing output.
+    The substitution form used to be a no-op — `echo abc | sed 's/b/X/'` printed `abc`,
+    and `sed 's/a/X/g'` printed the input unchanged. A filter that returns its input is
+    not a refusal an attacker can recognise as one: it looks like the text really did not
+    contain the pattern, which is a wrong ANSWER rather than a missing feature.
     """
+    if script.startswith("s") and len(script) > 1 and script[1] in "/|#@,:":
+        delim = script[1]
+        parts = script[2:].split(delim)
+        if len(parts) >= 2:
+            pattern = _bre_to_python(parts[0])
+            replacement = parts[1].replace("\\1", r"\1")
+            flags = parts[2] if len(parts) > 2 else ""
+            try:
+                compiled = re.compile(pattern)
+            except re.error:
+                return text
+            return "\n".join(compiled.sub(replacement, line,
+                                          count=0 if "g" in flags else 1)
+                             for line in text.splitlines())
+    lines = text.splitlines()
+    if script == "$d":
+        return "\n".join(lines[:-1])
+    if script.endswith("d") and script[:-1].isdigit():
+        drop = int(script[:-1])
+        return "\n".join(line for i, line in enumerate(lines, 1) if i != drop)
     if script.endswith("p") and script[:-1].isdigit():
-        lines = text.splitlines()
         index = int(script[:-1]) - 1
         if not (0 <= index < len(lines)):
             return ""
         return lines[index] if quiet else "\n".join(lines[:index + 1])
     return text
+
+
+def _awk_value(token: str, fields: list[str], nr: int,
+               env: dict[str, float]) -> float:
+    """One awk operand as a number: `$N`, `NR`, `NF`, a variable, or a literal."""
+    token = token.strip()
+    if token == "NR":
+        return float(nr)
+    if token == "NF":
+        return float(len(fields))
+    if token.startswith("$") and token[1:].isdigit():
+        index = int(token[1:])
+        value = fields[index - 1] if 0 < index <= len(fields) else ""
+        try:
+            return float(value)
+        except ValueError:
+            return 0.0
+    if token in env:
+        return env[token]
+    try:
+        return float(token)
+    except ValueError:
+        return 0.0
+
+
+def _awk_print(expression: str, fields: list[str], nr: int,
+               env: dict[str, float]) -> str | None:
+    """Render one `print a, b` list, or ``None`` when it names something unsupported."""
+    rendered: list[str] = []
+    for part in (p.strip() for p in expression.split(",")):
+        if part == "$0":
+            rendered.append(" ".join(fields))
+        elif part.startswith("$") and part[1:].isdigit():
+            index = int(part[1:])
+            rendered.append(fields[index - 1] if 0 < index <= len(fields) else "")
+        elif part in {"NR", "NF"}:
+            rendered.append(str(nr if part == "NR" else len(fields)))
+        elif part in env:
+            value = env[part]
+            rendered.append(str(int(value)) if value == int(value) else str(value))
+        elif len(part) >= 2 and part[0] == part[-1] == '"':
+            rendered.append(part[1:-1])
+        elif re.fullmatch(r"-?\d+(\.\d+)?", part):
+            rendered.append(part)
+        else:
+            return None
+    return " ".join(rendered)
+
+
+def _awk_cond(condition: str, nr: int, fields: list[str]) -> bool:
+    """`NR==N` and `$N=="text"` — the two filters that open most one-liners."""
+    numeric = re.fullmatch(r"NR\s*(==|!=|>=|<=|>|<)\s*(\d+)", condition)
+    if numeric:
+        operator, value = numeric.group(1), int(numeric.group(2))
+        return {"==": nr == value, "!=": nr != value, ">=": nr >= value,
+                "<=": nr <= value, ">": nr > value, "<": nr < value}[operator]
+    textual = re.fullmatch(r"\$(\d+)\s*==\s*\"([^\"]*)\"", condition)
+    if textual:
+        index = int(textual.group(1))
+        value = fields[index - 1] if 0 < index <= len(fields) else ""
+        return value == textual.group(2)
+    return True
+
+
+def _awk(program: str, text: str, separator: str | None = None) -> str:
+    """A small awk: `{print}`, `{print $N[, $M]…}`, `{v+=$N} END {print v}`, `NR==N`.
+
+    It returned its INPUT unchanged whenever the program contained "print", so
+    `awk '{print $2}'` echoed the whole line and `awk -F: '{print $1}' /etc/passwd`
+    printed the file verbatim — a tool answering a question it was not asked. That is the
+    same class of tell as a `printf` that does not print, and awk is one of the first
+    commands anyone runs on a table.
+    """
+    lines = text.splitlines()
+    end_block = ""
+    end_match = re.search(r"END\s*\{([^}]*)\}", program)
+    if end_match:
+        end_block = end_match.group(1)
+        program = program[:end_match.start()] + program[end_match.end():]
+    condition = None
+    cond_match = re.match(
+        r"\s*(NR\s*(?:==|!=|>=|<=|>|<)\s*\d+|\$\d+\s*==\s*\"[^\"]*\")\s*", program)
+    if cond_match:
+        condition = cond_match.group(1)
+        program = program[cond_match.end():]
+    block = re.search(r"\{([^}]*)\}", program)
+    body = block.group(1).strip() if block else ""
+    # awk's default action is `{print}`. `awk 'NR==2'` — a condition with no block — must
+    # print the matching line, and returned nothing without this.
+    if not body and condition and not end_block:
+        body = "print"
+    env: dict[str, float] = {}
+    out: list[str] = []
+    for nr, line in enumerate(lines, 1):
+        fields = line.split(separator) if separator else line.split()
+        if condition and not _awk_cond(condition, nr, fields):
+            continue
+        for assign in re.finditer(r"([A-Za-z_]\w*)\s*\+=\s*(\$\w*|\d+(?:\.\d+)?|NR|NF)",
+                                  body):
+            env[assign.group(1)] = env.get(assign.group(1), 0.0) + \
+                _awk_value(assign.group(2), fields, nr, env)
+        printed = re.search(r"print\s+(.+?)(?:;|$)", body)
+        if printed:
+            rendered = _awk_print(printed.group(1), fields, nr, env)
+            if rendered is not None:
+                out.append(rendered)
+        elif "print" in body:
+            out.append(line)
+    if end_block:
+        printed = re.search(r"print\s+(.+?)(?:;|$)", end_block)
+        if printed:
+            rendered = _awk_print(printed.group(1), [], 0, env)
+            if rendered is not None:
+                out.append(rendered)
+    return "\n".join(out)
+
+
+def _tar_header(name: str, size: int, *, mode: int = 0o644,
+                typeflag: bytes = b"0", mtime: int = 0) -> bytes:
+    """One 512-byte POSIX ustar header.
+
+    The surface used to store a fixed 35-42 byte STUB as the archive, so `tar czf` of a
+    one-byte file and of a whole tree produced the same number of bytes and `tar t` had
+    nothing to list. A real header makes the archive's size a function of its contents.
+    """
+    header = bytearray(512)
+    encoded = name.encode("utf-8")[:100]
+    header[0:len(encoded)] = encoded
+    header[100:108] = f"{mode:07o}\0".encode()
+    header[108:116] = b"0000000\0"                 # uid
+    header[116:124] = b"0000000\0"                 # gid
+    header[124:136] = f"{size:011o}\0".encode()
+    header[136:148] = f"{mtime:011o}\0".encode()
+    header[148:156] = b"        "                  # checksum placeholder: spaces
+    header[156:157] = typeflag
+    header[257:263] = b"ustar\0"
+    header[263:265] = b"00"
+    header[265:269] = b"root"
+    header[297:301] = b"root"
+    header[148:156] = f"{sum(header):06o}\0 ".encode()
+    return bytes(header)
+
+
+def _tar_build(entries: list[tuple[str, bytes, bool]]) -> bytes:
+    """A ustar archive: header + padded body per entry, then two zero blocks."""
+    out = bytearray()
+    for name, data, is_dir in entries:
+        out += _tar_header(name, 0 if is_dir else len(data),
+                           mode=0o755 if is_dir else 0o644,
+                           typeflag=b"5" if is_dir else b"0")
+        if not is_dir:
+            out += data
+            out += b"\0" * (-len(data) % 512)
+    out += b"\0" * 1024
+    return bytes(out)
+
+
+def _tar_parse(data: bytes) -> list[tuple[str, bytes, bool]]:
+    """Read a ustar archive back: (name, body, is_dir) per entry."""
+    entries: list[tuple[str, bytes]] = []
+    offset = 0
+    while offset + 512 <= len(data):
+        header = data[offset:offset + 512]
+        if not header.strip(b"\0"):
+            break
+        name = header[0:100].split(b"\0", 1)[0].decode("utf-8", "replace")
+        if header[345:500].strip(b"\0"):
+            name = (header[345:500].split(b"\0", 1)[0].decode("utf-8", "replace")
+                    + "/" + name)
+        try:
+            size = int(header[124:136].strip(b"\0 ") or b"0", 8)
+        except ValueError:
+            break
+        is_dir = header[156:157] == b"5"
+        offset += 512
+        entries.append((name, b"" if is_dir else data[offset:offset + size], is_dir))
+        offset += size + (-size % 512)
+    return entries
 
 
 def _shadow_crackable() -> str:
@@ -2514,6 +2773,51 @@ class VirtualHost:
             if not replaced:
                 return path
         return path
+
+    def _lookup(self, name: str) -> str:
+        """The canonical path a READ of `name` reaches: lexical, usrmerge, then hard links.
+
+        Every reader must go through this. `cat /bin/bash` followed the usrmerge symlink
+        while `md5sum /bin/bash`, `ls /bin/bash`, `file` and `find /bin -name bash` did not,
+        so ONE path had two answers depending on which command asked — and `test -f
+        /bin/bash` said no on a box where `cat /bin/bash` printed an ELF header. On Ubuntu
+        22.04 `/bin` IS `/usr/bin`, so every tool reaches `/usr/bin/bash`.
+        """
+        return self._content_path(self._resolve_symlinked(self._resolve(name)))
+
+    def _lookup_parent(self, name: str) -> str:
+        """Resolve every component EXCEPT the last — lstat semantics, which `ls` needs.
+
+        `ls /bin/bash` must reach `/usr/bin/bash`, while `ls -ld /bin` must show the LINK
+        itself (a real `ls -ld /bin` prints `lrwxrwxrwx ... /bin -> usr/bin`). Resolving
+        the whole path would turn the second into a directory row; resolving none of it
+        makes the first a false "No such file".
+        """
+        path = self._resolve(name)
+        head, sep, tail = path.rpartition("/")
+        if not sep:
+            return path
+        head = self._resolve_symlinked(head or "/")
+        return "/" + tail if head == "/" else head.rstrip("/") + "/" + tail
+
+    def _require_files(self, names: list[str], tool: str,
+                       *, message: str | None = None) -> str | None:
+        """The error line for the first operand that names nothing, else ``None``.
+
+        A reader must FAIL on a missing file. Returning "" made `wc -c /tmp/nope` answer
+        "0 /tmp/nope" with exit 0 — a confident zero for a path that does not exist, which
+        is indistinguishable from an empty file, and `head`/`tail`/`du`/`strings`/`sort`/
+        `cut`/`sed` all did the same. That is the accepted-and-ignored class.
+        """
+        files = self._virtual_files()
+        dirs = self._known_dirs()
+        for name in names:
+            path = self._lookup(name)
+            if path not in files and path not in dirs:
+                self.last_status = 1
+                return message.format(name=name) if message else \
+                    f"{tool}: {name}: No such file or directory"
+        return None
 
     def apply_action(self, action_key: str) -> None:
         """Change the fake host surface. Actions never affect the real machine."""
@@ -2879,7 +3183,14 @@ class VirtualHost:
             return bool(parts[0])
         if len(parts) == 2:
             flag, operand = parts
-            path = self._resolve(operand)
+            # The READ resolution, so `[ -f /bin/bash ]` agrees with `cat /bin/bash`.
+            # It answered 1 (false) on a box where `cat /bin/bash` printed an ELF header —
+            # and `[ -f ... ]` is how every installer and privilege-escalation script tests.
+            path = self._lookup(operand)
+            # `-L`/`-h` ask about the LINK (lstat), not what a read reaches: `[ -L /bin ]`
+            # is true on a usrmerge box even though `/bin` resolves to `/usr/bin`.
+            link = self._lookup_parent(operand)
+            is_link = link in self.symlinks or link in _SYMLINKS
             exists = path in self._virtual_files() or path in self._known_dirs()
             return {
                 "-e": exists,
@@ -2889,8 +3200,8 @@ class VirtualHost:
                 "-r": exists,
                 "-w": exists,
                 "-x": path in _SYSTEM_BINARIES or path in _SETUID_PATHS,
-                "-L": path in self.symlinks,
-                "-h": path in self.symlinks,
+                "-L": is_link,
+                "-h": is_link,
                 "-z": operand == "",
                 "-n": operand != "",
             }.get(flag, False)
@@ -3036,8 +3347,14 @@ class VirtualHost:
                 if path == "/dev/null":
                     # The bit bucket: the write succeeds and nothing is stored, which is
                     # what `/dev/null` means.
+                    #
+                    # It must NOT touch last_status. `$?` reports the COMMAND, not the
+                    # redirect: forcing 0 here made
+                    #     false >/dev/null 2>&1 && echo YES
+                    # print YES, and `cmd >/dev/null 2>&1; echo $?` always print 0. That is
+                    # the most common idiom in every shell script, so a single command
+                    # exposed it. A redirect that itself fails still sets 1 above.
                     stdin = ""
-                    self.last_status = 0
                     continue
                 if out_target[1]:
                     # Round 5: `>>` to a PRISTINE system file REPLACED the whole file with
@@ -3334,7 +3651,13 @@ class VirtualHost:
             # The SAME source `ls` reads, so a glob cannot expand to a name the listing
             # denies (or miss one it shows).
             names |= set(self._present_entries(base))
-            hits = sorted(n for n in names if _glob_match(n, pattern))
+            # bash's dotfile rule: a leading dot is matched only by an explicit dot in the
+            # pattern. `echo /tmp/*` was listing `.X11-unix`, which no shell does — and it
+            # contradicted `ls /tmp`, which hides dotfiles, so the same directory had two
+            # different member sets depending on which command asked.
+            hits = sorted(n for n in names
+                          if _glob_match(n, pattern)
+                          and (not n.startswith(".") or pattern.startswith(".")))
             if not hits:
                 out.append(token)
                 continue
@@ -3385,7 +3708,9 @@ class VirtualHost:
             self.last_status = 1
             return ""
         if len(tokens) >= 2 and tokens[0] in {"-e", "-f", "-d", "-r", "-w", "-x", "-s"}:
-            path = self._resolve(tokens[1])
+            # Same READ resolution as `_test_condition`, so `test -f /bin/bash` agrees with
+            # `cat /bin/bash` instead of denying a binary the surface happily prints.
+            path = self._lookup(tokens[1])
             files, dirs = self._virtual_files(), self._known_dirs()
             exists = path in files or path in dirs
             if tokens[0] == "-d":
@@ -3667,6 +3992,27 @@ class VirtualHost:
             # alongside the ones that do — `ls /etc /nonexistent` printing only the error and
             # silently dropping /etc is not what ls does.
             targets = [a for a in args if not a.startswith("-")]
+            recursive = any(a.startswith("-") and not a.startswith("--") and "R" in a[1:]
+                            for a in args)
+            if recursive and not self_dir and self._lookup(
+                    targets[0] if targets else self.cwd) in self._known_dirs():
+                # `-R` was accepted and IGNORED: `ls -R /tmp/r` printed only the top level,
+                # so the flag changed nothing. Real ls prints every directory with a header.
+                chunks: list[str] = []
+
+                def walk(directory: str) -> None:
+                    body = self._list_dir([directory], long_format=long_format, piped=piped,
+                                          show_all=all_entries, almost_all=almost_all,
+                                          show_inode=show_inode, human=human)
+                    chunks.append(f"{directory}:\n{body}" if body else f"{directory}:")
+                    resolved = self._lookup(directory)
+                    for child in sorted(entry for entry in self._known_dirs()
+                                        if posixpath.dirname(entry) == resolved
+                                        and entry not in self.removed):
+                        walk(child)
+
+                walk(targets[0] if targets else self.cwd)
+                return "\n\n".join(chunks)
             if len(targets) > 1:
                 chunks: list[str] = []
                 for target in targets:
@@ -3688,6 +4034,15 @@ class VirtualHost:
                 # row for the directory — `ls -ld /root` showing the directory's contents is
                 # a lie about what -d means that an accountant trips in two commands.
                 path = self._resolve(targets[0])
+                if path in _SYMLINKS:
+                    # usrmerge: `/bin` IS a symlink, so `ls -ld /bin` shows the LINK. It
+                    # printed a `drwxr-xr-x` directory row while `readlink /bin` answered
+                    # `usr/bin` — two commands, two objects, one path.
+                    return (f"lrwxrwxrwx  1 root     root          "
+                            f"{len(_SYMLINKS[path]) - 1:8d} "
+                            f"{_stamp(posixpath.basename(path), posixpath.dirname(path))} "
+                            f"{targets[0]} -> "
+                            f"{posixpath.relpath(_SYMLINKS[path], posixpath.dirname(path))}")
                 if path in self.symlinks:
                     # `ls -ld link` succeeds and shows the LINK (lstat), even when the
                     # target is missing — the same one command must work for both.
@@ -3727,11 +4082,11 @@ class VirtualHost:
                 return self._which(args[1:])
             return ""
         if executable == "df":
-            return _DF_TABLE
+            return self._df(args)
         if executable == "du":
             return self._du(args)
         if executable == "free":
-            return _FREE_TABLE
+            return self._free(args)
         if executable == "ip":
             return self._ip(args)
         if executable == "ifconfig":
@@ -3810,7 +4165,7 @@ class VirtualHost:
                           "unzip", "xargs", "tee", "sleep", "kill", "killall", "pkill"}:
             return self._tool(executable, args, stdin)
         if executable in {"nproc"}:
-            return "2"
+            return str(_CPU_COUNT)
         if executable == "lsblk":
             return _LSBLK
         if executable == "lscpu":
@@ -4211,6 +4566,102 @@ class VirtualHost:
                   if posixpath.dirname(p) == target]
         return found
 
+    def _df(self, args: list[str]) -> str:
+        """`df [-h|-k|-m|-b|-i] [path]` — the units and the inode view are honoured.
+
+        `df -h`, `-k`, `-m` and `-i` all returned the SAME human table, so the flag an
+        attacker types never changed the answer. `df -i` is the standard check for a full
+        inode table and it was answering in gigabytes.
+        """
+        flags = "".join(a[1:] for a in args
+                        if a.startswith("-") and not a.startswith("--"))
+        operands = [a for a in args if not a.startswith("-")]
+        rows = [line.split() for line in _DF_TABLE.splitlines()[1:] if line.split()]
+        if operands:
+            wanted = operands[-1].rstrip("/") or "/"
+            rows = [row for row in rows if row[-1].rstrip("/") == wanted or
+                    (wanted == "/" and row[-1] == "/")]
+
+        def to_kb(value: str) -> int:
+            number = float(value[:-1]) if value[:-1].replace(".", "").isdigit() else 0.0
+            return int(number * {"K": 1, "M": 1024, "G": 1024 ** 2,
+                                 "T": 1024 ** 3}.get(value[-1], 1))
+
+        def render(kilobytes: int) -> str:
+            if "h" in flags:
+                return _df_human(kilobytes)
+            if "m" in flags:
+                return str(kilobytes // 1024)
+            if "b" in flags:
+                return str(kilobytes * 1024)
+            return str(kilobytes)                    # the 1K-block default
+
+        if "i" in flags:
+            lines = [f"{'Filesystem':14}{'Inodes':>9}{'IUsed':>8}{'IFree':>9}{'IUse%':>7} "
+                     f"{'Mounted on'}"]
+            for index, row in enumerate(rows):
+                total = 655_360 + index * 131_072
+                used = 18_000 + index * 7_431
+                lines.append(f"{row[0]:14}{total:9d}{used:8d}{total - used:9d}"
+                             f"{used * 100 // total:6d}% {row[-1]}")
+            return "\n".join(lines)
+        block_label = {"b": "1B-blocks", "m": "1M-blocks"}.get(
+            next((f for f in "bm" if f in flags), ""), "1K-blocks")
+        lines = [f"{'Filesystem':14}{block_label:>10}{'Used':>9}{'Available':>10}"
+                 f"{'Use%':>6} {'Mounted on'}"]
+        if "h" in flags:
+            lines = [f"{'Filesystem':14}{'Size':>6}{'Used':>6}{'Avail':>6}{'Use%':>6} "
+                     f"{'Mounted on'}"]
+        for row in rows:
+            size, used, avail = to_kb(row[1]), to_kb(row[2]), to_kb(row[3])
+            lines.append(f"{row[0]:14}{render(size):>10}{render(used):>9}"
+                         f"{render(avail):>10}{row[4]:>6} {row[-1]}")
+        return "\n".join(lines)
+
+    def _free(self, args: list[str]) -> str:
+        """`free [-b|-k|-m|-g|-h]` — the default is KILOBYTES, as GNU free's is.
+
+        Every flag returned the same human table, so `free -m` — the form everyone types —
+        answered in GiB, and a script parsing the second column got "7.8Gi" instead of a
+        number.
+        """
+        flags = "".join(a[1:] for a in args
+                        if a.startswith("-") and not a.startswith("--"))
+        info: dict[str, int] = {}
+        for line in _PROC_FILES["/proc/meminfo"].splitlines():
+            key, _, rest = line.partition(":")
+            if rest.split():
+                info[key] = int(rest.split()[0])
+        total = info.get("MemTotal", 0)
+        free_mem = info.get("MemFree", 0)
+        buffers = info.get("Buffers", 0)
+        cached = info.get("Cached", 0)
+        available = info.get("MemAvailable", 0)
+        shared = 12_288                               # the table's 12Mi
+        buff_cache = buffers + cached
+        used = max(total - free_mem - buff_cache, 0)
+        swap_total = info.get("SwapTotal", 0)
+        swap_free = info.get("SwapFree", 0)
+
+        def render(kilobytes: int) -> str:
+            if "h" in flags:
+                return _mem_human(kilobytes)
+            if "m" in flags:
+                return str(kilobytes // 1024)
+            if "g" in flags:
+                return str(kilobytes // (1024 ** 2))
+            if "b" in flags:
+                return str(kilobytes * 1024)
+            return str(kilobytes)
+
+        lines = [f"{'':>7}{'total':>12}{'used':>12}{'free':>12}{'shared':>12}"
+                 f"{'buff/cache':>12}{'available':>12}",
+                 f"{'Mem:':<7}{render(total):>12}{render(used):>12}{render(free_mem):>12}"
+                 f"{render(shared):>12}{render(buff_cache):>12}{render(available):>12}",
+                 f"{'Swap:':<7}{render(swap_total):>12}{render(swap_total - swap_free):>12}"
+                 f"{render(swap_free):>12}"]
+        return "\n".join(lines)
+
     def _du(self, args: list[str]) -> str:
         """`du [-b] [-h] [-s] [-a] [path…]` — disk usage, summed the way GNU sums it.
 
@@ -4262,7 +4713,7 @@ class VirtualHost:
         dirs = self._known_dirs()
         index = self._child_index(files, dirs)
         for operand in operands:
-            path = self._resolve(operand)
+            path = self._lookup(operand)
             canonical = self._content_path(path)
             if canonical in dirs:
                 _, walked = self._du_walk(canonical, operand, apparent=apparent,
@@ -4270,6 +4721,11 @@ class VirtualHost:
                                           render=render, index=index, files=files,
                                           dirs=dirs)
                 lines.extend(walked)
+            elif canonical not in files:
+                # A missing operand is an ERROR. `du /tmp/nope` answered "0\t/tmp/nope"
+                # with exit 0 — a confident zero for a path that does not exist.
+                self.last_status = 1
+                lines.append(f"du: cannot access '{operand}': No such file or directory")
             else:
                 lines.append(
                     f"{render(self._du_bytes(canonical, apparent, files, dirs))}\t{operand}")
@@ -4349,17 +4805,15 @@ class VirtualHost:
     def _list_dir(self, args: list[str], *, long_format: bool = False,
                   piped: bool = False, show_all: bool = False, almost_all: bool = False,
                   show_inode: bool = False, human: bool = False) -> str:
-        target = args[-1] if args and not args[-1].startswith("-") else self.cwd
-        target = self._resolve(target)
-        # usrmerge. On Ubuntu 22.04 `/bin`, `/sbin`, `/lib` and `/lib64` are SYMLINKS into
-        # `/usr`, so `ls /bin` lists `/usr/bin` and `readlink /bin` prints `usr/bin`. The
-        # surface answered "No such file" for all four, which a live AI attacker reported —
-        # and it is a real tell on 22.04, where every one of them resolves.
-        target = _SYMLINKS.get(target, target)
+        raw_arg = args[-1] if args and not args[-1].startswith("-") else self.cwd
+        # usrmerge, at EVERY component. On Ubuntu 22.04 `/bin`, `/sbin`, `/lib` and
+        # `/lib64` are symlinks into `/usr`, so `ls /bin/bash` reaches `/usr/bin/bash` —
+        # the same path `cat /bin/bash` reads. Rewriting only the WHOLE path meant
+        # `ls /bin` listed the directory while `ls /bin/bash` denied the file inside it.
+        target = self._lookup(raw_arg)
         # `ls -l <symlink>` (no -d) stats the argument ITSELF: one row, `l` type, arrow.
         # Real ls uses lstat on command-line arguments, and this surface must say the same
         # thing `ls -ld <symlink>` and `stat <symlink>` say.
-        raw_arg = args[-1] if args and not args[-1].startswith("-") else target
         if target in self.symlinks:
             owner = self._owner_of(posixpath.dirname(target))
             return (f"lrwxrwxrwx  1 {owner:8s}         "
@@ -4855,7 +5309,11 @@ class VirtualHost:
         # line with no terminator. A binary body keeps its exact bytes, and an empty file
         # stays empty (`touch` really does create a zero-byte file).
         files = {
-            p: c if not c or c.startswith("\x7fELF") or c.endswith("\n") else c + "\n"
+            # Order matters for SPEED: almost every baked text file already ends with a
+            # newline, so the O(1) check must come first. Scanning every body for a NUL
+            # cost ~1 ms per `_virtual_files()` call, which is paid by every command.
+            p: c if not c or c.endswith("\n") or c.startswith("\x7fELF") or "\x00" in c[:1024]
+            else c + "\n"
             for p, c in files.items()
         }
         files.update(self.files)
@@ -4918,7 +5376,15 @@ class VirtualHost:
             operands = operands[:-1]        # `tail -c 1` reads stdin, not a file called "1"
         text = stdin
         if operands:
-            text = self._virtual_files().get(self._resolve(operands[-1]), "")
+            # A missing file is an ERROR. Returning "" made `head /tmp/nope` print nothing
+            # and exit 0, so `head -c1 f` looked like an empty file rather than a missing
+            # one — the same accepted-and-ignored class as `wc -c` answering 0.
+            error = self._require_files([operands[-1]], executable,
+                                        message=f"{executable}: cannot open '{{name}}' "
+                                                "for reading: No such file or directory")
+            if error is not None:
+                return error
+            text = self._virtual_files().get(self._lookup(operands[-1]), "")
         if byte_count is not None:
             return text[-byte_count:] if executable == "tail" else text[:byte_count]
         # keepends=True: GNU head/tail copy the BYTES of the lines they emit, so a file whose
@@ -4952,7 +5418,7 @@ class VirtualHost:
         if recursive:
             # Round B: `-r` searched only targets[0] and ignored -l. Recursion walks EVERY
             # root given, and -l prints the file names, not the matching lines.
-            roots = [self._resolve(t) for t in targets] if targets else [self.cwd]
+            roots = [self._lookup(t) for t in targets] if targets else [self.cwd]
             hits: list[str] = []
             for p, content in sorted(self._virtual_files().items()):
                 if not any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots):
@@ -4977,7 +5443,7 @@ class VirtualHost:
             counts: list[str] = []
             missing: list[str] = []
             for t in targets:
-                path = self._resolve(t)
+                path = self._lookup(t)
                 if path in known_dirs and path not in files:
                     missing.append(t)
                     out.append(f"grep: {t}: Is a directory")
@@ -5001,7 +5467,11 @@ class VirtualHost:
                     out.append("\n".join(
                         (f"{prefix}{i}:" if numbered else prefix) + ln for i, ln in selected))
             if count_only:
-                body = "\n".join(counts)
+                # `grep -c` must still report a file it could not read. It exited 2 but
+                # printed NOTHING, so "no matches" and "no such file" produced the same
+                # output — a silent zero hiding a missing input.
+                body = "\n".join([part for part in out if part.startswith("grep: ")]
+                                 + counts)
             else:
                 body = "\n".join(part for part in out if part)
         else:
@@ -5360,10 +5830,28 @@ class VirtualHost:
             return ""
         if executable == "mkdir":
             parents = any(a.startswith("-") and "p" in a[1:] for a in args)
+            files = self._virtual_files()
             for p in operands:
                 path = self._resolve(p)
                 if not parents and posixpath.dirname(path) not in self._known_dirs():
                     return f"mkdir: cannot create directory '{p}': No such file or directory"
+                if parents:
+                    # `-p` creates EVERY missing component, not just the leaf. Registering
+                    # only the leaf left `/tmp/a` and `/tmp/a/b` nonexistent while
+                    # `/tmp/a/b/c` answered `stat` and `ls /tmp/a` listed its child — so
+                    # `mkdir -p /tmp/a/b/c; cd /tmp/a` failed on a directory that `ls`
+                    # said was there. One flag, three commands, three answers.
+                    current = ""
+                    for part in (q for q in path.split("/") if q):
+                        current += "/" + part
+                        if current in files:
+                            return (f"mkdir: cannot create directory '{p}': "
+                                    "Not a directory")
+                        self.dirs.add(current)
+                        self.removed.discard(current)
+                        self._touch_meta(current)
+                        self.modes.setdefault(current, 0o777 & ~self.umask)
+                    continue
                 self.dirs.add(path)
                 self.removed.discard(path)
                 self._touch_meta(path)
@@ -5657,7 +6145,7 @@ class VirtualHost:
         """The last operand's content if it names a virtual file, else stdin."""
         if not operands:
             return stdin
-        return self._virtual_files().get(self._resolve(operands[-1]), "")
+        return self._virtual_files().get(self._lookup(operands[-1]), "")
 
     def _wc(self, args: list[str], operands: list[str], stdin: str) -> str:
         flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
@@ -5671,17 +6159,91 @@ class VirtualHost:
         if not operands:
             text = stdin
             return _wc_line(text.count("\n"), len(text.split()), len(text), flags, "")
+        # A missing operand is an ERROR, not a zero. `wc -c /tmp/nope` answered
+        # "0 /tmp/nope" with exit 0, which is indistinguishable from an empty file and
+        # breaks `wc -c f` as an existence test.
+        error = self._require_files(operands, "wc")
+        if error is not None:
+            return error
         files = self._virtual_files()
         out: list[str] = []
         totals = [0, 0, 0]
         for name in operands:
-            text = files.get(self._resolve(name), "")
+            text = files.get(self._lookup(name), "")
             counts = [text.count("\n"), len(text.split()), len(text)]
             totals = [totals[i] + counts[i] for i in range(3)]
             out.append(_wc_line(*counts, flags, name))
         if len(operands) > 1:
             out.append(_wc_line(*totals, flags, "total"))
         return "\n".join(out)
+
+    def _path_ancestors(self, path: str) -> list[str]:
+        """Every directory from `/` down to `path`, so an extract can create the tree."""
+        parts = [part for part in path.split("/") if part]
+        return ["/" + "/".join(parts[:index]) for index in range(1, len(parts) + 1)]
+
+    def _archive_bytes(self, target: str) -> bytes | None:
+        """The stored archive as bytes, or ``None`` when it does not exist.
+
+        The body is stored latin-1 decoded so a gzip blob survives the text-only overlay
+        byte for byte; encoding it back is exact.
+        """
+        content = self._virtual_files().get(self._resolve(target))
+        if content is None:
+            return None
+        try:
+            raw = content.encode("latin-1")
+        except UnicodeEncodeError:
+            raw = content.encode("utf-8")
+        if raw[:2] == b"\x1f\x8b":
+            try:
+                return gzip.decompress(raw)
+            except OSError:
+                return raw
+        return raw
+
+    def _tar_entries(self, members: list[str], base: str
+                     ) -> tuple[list[tuple[str, bytes, bool]] | None, object]:
+        """(entries, names) for `tar c`, or (None, offending-member) if one is missing."""
+        files = self._virtual_files()
+        dirs = self._known_dirs()
+        entries: list[tuple[str, bytes, bool]] = []
+        names: list[str] = []
+        for member in members:
+            if member.startswith("/"):
+                real = self._lookup(member)
+                stored = member.lstrip("/")
+            else:
+                real = self._lookup(posixpath.normpath(posixpath.join(base, member)))
+                stored = posixpath.relpath(real, base)
+            if real in dirs:
+                prefix = stored.rstrip("/")
+                entries.append((prefix + "/", b"", True))
+                names.append(prefix + "/")
+                children: list[tuple[str, str, bool]] = []
+                for child in files:
+                    if child.startswith(real.rstrip("/") + "/"):
+                        children.append(
+                            (child, prefix + "/" + child[len(real.rstrip("/")) + 1:], False))
+                # Nested DIRECTORIES are members too: `tar tzf` lists `tmp/t/sub/`, and a
+                # listing that skips them disagrees with `find` about the tree it archived.
+                for child_dir in dirs:
+                    if child_dir != real and child_dir.startswith(real.rstrip("/") + "/"):
+                        children.append(
+                            (child_dir,
+                             prefix + "/" + child_dir[len(real.rstrip("/")) + 1:] + "/",
+                             True))
+                for child, name, is_dir in sorted(children):
+                    entries.append((name, b"" if is_dir else files[child].encode("utf-8"),
+                                    is_dir))
+                    names.append(name)
+                continue
+            if real in files:
+                entries.append((stored, files[real].encode("utf-8"), False))
+                names.append(stored)
+                continue
+            return None, member
+        return entries, names
 
     def _tool(self, executable: str, args: list[str], stdin: str = "") -> str:
         """Utilities that read, hash, filter or stream. Never real I/O."""
@@ -5697,7 +6259,7 @@ class VirtualHost:
             files = self._virtual_files()
             lines: list[str] = []
             for operand in operands:
-                path = self._resolve(operand)
+                path = self._lookup(operand)
                 if path in files:
                     lines.append(f"{_digest(executable, files[path])}  {operand}")
                 else:
@@ -5712,11 +6274,41 @@ class VirtualHost:
             return self._wc(args, operands, stdin)
         if executable == "sed":
             script = operands[0] if operands else ""
-            return _sed(script, self._read(operands[1:], stdin), quiet="-n" in args)
+            files = operands[1:]
+            error = self._require_files(files, "sed")
+            if error is not None:
+                return error
+            return _sed(script, self._read(files, stdin), quiet="-n" in args)
         if executable == "awk":
-            program = next((a for a in args if a.startswith("{")), "")
-            text = self._read([a for a in operands if a != program], stdin)
-            return text if "print" in program else ""
+            # The PROGRAM is the first non-option operand, and a bare condition
+            # (`NR==2`, `$1=="x"`) has no braces — picking only `{...}` tokens made awk
+            # treat the condition as a FILE and answer "No such file or directory".
+            rest = list(args)
+            separator: str | None = None
+            index = 0
+            while index < len(rest):
+                arg = rest[index]
+                if arg == "-F" and index + 1 < len(rest):
+                    separator = rest[index + 1]
+                    del rest[index:index + 2]
+                    continue
+                if arg.startswith("-F") and len(arg) > 2:
+                    separator = arg[2:]
+                    del rest[index]
+                    continue
+                if arg == "-v" and index + 1 < len(rest):
+                    del rest[index:index + 2]
+                    continue
+                if arg.startswith("-"):
+                    del rest[index]
+                    continue
+                index += 1
+            program = rest[0] if rest else ""
+            files = rest[1:]
+            error = self._require_files(files, "awk")
+            if error is not None:
+                return error
+            return _awk(program, self._read(files, stdin), separator=separator)
         if executable == "sort":
             # Round B: `sort` was a lexicographic no-op that also ignored its FILE operands
             # (`sort /etc/passwd` sorted nothing), `sort -n` put 755 before 9, and -r/-u/-f
@@ -5761,13 +6353,32 @@ class VirtualHost:
                 lines = deduped
             return "\n".join(lines)
         if executable == "uniq":
-            out: list[str] = []
-            previous = None
-            for line in stdin.splitlines():
-                if line != previous:
-                    out.append(line)
-                previous = line
-            return "\n".join(out)
+            # `uniq` ignored BOTH its flags and its file operand. `uniq -c` printed the
+            # deduplicated lines with no counts, `-d`/`-u` did nothing, and
+            # `uniq /etc/hostname` answered "" because it only ever read stdin — so the
+            # file form, which is how uniq is normally used, looked like an empty file.
+            flags = "".join(a[1:] for a in args
+                            if a.startswith("-") and not a.startswith("--"))
+            text = stdin
+            if operands:
+                error = self._require_files(operands, "uniq")
+                if error is not None:
+                    return error
+                text = self._virtual_files().get(self._lookup(operands[-1]), "")
+            groups: list[tuple[str, int]] = []
+            for line in text.splitlines():
+                if groups and groups[-1][0] == line:
+                    groups[-1] = (line, groups[-1][1] + 1)
+                else:
+                    groups.append((line, 1))
+            if "d" in flags:
+                groups = [g for g in groups if g[1] > 1]
+            elif "u" in flags:
+                groups = [g for g in groups if g[1] == 1]
+            if "c" in flags:
+                # GNU pads the count to seven columns: `      2 a`.
+                return "\n".join(f"{count:7d} {line}" for line, count in groups)
+            return "\n".join(line for line, _count in groups)
         if executable in {"tr", "cut", "strings", "xargs", "tee"}:
             if executable == "tr":
                 # Round B: `tr` passed stdin through UNCHANGED, so
@@ -5835,7 +6446,7 @@ class VirtualHost:
             # a live AI attacker had `stat` and `file` disagreeing about the same inode, and
             # a setuid bit on a text file is impossible output.
             name = operands[-1] if operands else "."
-            target = self._resolve(name)
+            target = self._lookup(name)
             content = self._virtual_files().get(target)
             if content is None:
                 return f"{name}: cannot open `{name}' (No such file or directory)"
@@ -5942,29 +6553,69 @@ class VirtualHost:
             create = "c" in flags
             listing = "t" in flags
             extract = "x" in flags
+            change_dir: str | None = None
+            if "-C" in operands:
+                position = operands.index("-C")
+                if position + 1 < len(operands):
+                    change_dir = operands[position + 1]
+                    operands = operands[:position] + operands[position + 2:]
+            base = self._resolve(change_dir) if change_dir else self.cwd
             target = next((a for a in operands if a.endswith((".tar", ".tar.gz", ".tgz",
                                                               ".tar.bz2", ".tar.xz"))), None)
             if target is None and operands:
                 target = operands[0]
             if create and target:
                 path = self._resolve(target)
-                members = [self._resolve(p) for p in operands if p != target]
-                self.files[path] = _ARCHIVE_STUB.format(members="\n".join(members))
+                entries, names = self._tar_entries(
+                    [p for p in operands if p != target], base)
+                if entries is None:
+                    self.last_status = 2
+                    return (f"tar: {names}: Cannot stat: No such file or directory\n"
+                            "tar: Exiting with failure status due to previous errors")
+                # A REAL ustar archive, not a fixed stub. The stub was 35-42 bytes for any
+                # input, so `tar czf` of a 1-byte file and of a 1 MB tree were byte-for-byte
+                # the same size, and `tar t` could only list the top-level operands because
+                # the members were never written down. `tar x` then created EMPTY files at
+                # the ORIGINAL absolute paths — it exited 0 and restored nothing, which is
+                # silent data loss rather than a missing feature.
+                raw = _tar_build(entries)
+                if "z" in flags:
+                    raw = gzip.compress(raw, compresslevel=9, mtime=0)
+                self.files[path] = raw.decode("latin-1")
                 self.removed.discard(path)
+                self.dirs.discard(path)
                 self._touch_meta(path)
-                self.archives[path] = members
+                self.archives[path] = names
                 return ""
             if listing and target:
-                path = self._resolve(target)
-                if path not in self._virtual_files():
+                raw = self._archive_bytes(target)
+                if raw is None:
                     self.last_status = 2
                     return (f"tar: {target}: Cannot open: No such file or directory\n"
                             f"tar: Error is not recoverable: exiting now")
-                members = self.archives.get(path) or [path]
-                return "\n".join(members)
+                return "\n".join(name for name, _data, _is_dir in _tar_parse(raw))
             if extract and target:
-                for member in self.archives.get(self._resolve(target), []):
-                    self.files.setdefault(member, "")
+                raw = self._archive_bytes(target)
+                if raw is None:
+                    self.last_status = 2
+                    return (f"tar: {target}: Cannot open: No such file or directory\n"
+                            f"tar: Error is not recoverable: exiting now")
+                for name, data, is_dir in _tar_parse(raw):
+                    destination = self._resolve(posixpath.join(base, name))
+                    if is_dir:
+                        for component in self._path_ancestors(destination):
+                            self.dirs.add(component)
+                            self.removed.discard(component)
+                        continue
+                    parent = posixpath.dirname(destination)
+                    if parent:
+                        for component in self._path_ancestors(parent):
+                            self.dirs.add(component)
+                            self.removed.discard(component)
+                    self.files[destination] = data.decode("utf-8", "replace")
+                    self.removed.discard(destination)
+                    self.dirs.discard(destination)
+                    self._touch_meta(destination)
                 return ""
             return ""
         if executable == "gzip":
@@ -6030,10 +6681,16 @@ class VirtualHost:
                   follow: bool = False) -> str:
         path = self._resolve(name)
         files = self._virtual_files()
-        is_symlink = path in self.symlinks
+        # `/bin` IS a symlink on a usrmerge box, so `stat /bin` (lstat) must report a LINK
+        # while `stat /bin/awk` reports the file it reaches. Reporting "directory" for
+        # /bin contradicted `readlink /bin` and `ls -ld /bin` in two consecutive commands.
+        is_symlink = path in self.symlinks or path in _SYMLINKS
         kernel_target = self._kernel_link_target(path)
         if (is_symlink or kernel_target is not None) and not follow:
-            link_target = (self.symlinks.get(path) or kernel_target or "")
+            if path in _SYMLINKS:
+                link_target = posixpath.relpath(_SYMLINKS[path], posixpath.dirname(path))
+            else:
+                link_target = (self.symlinks.get(path) or kernel_target or "")
             epoch = self._mtime_epoch(path)
             stamp = _stamp_at(epoch)
             if fmt is not None:
@@ -6048,7 +6705,9 @@ class VirtualHost:
                     f"Modify: {stamp}\n"
                     f"Change: {stamp}")
         if is_symlink:
-            path = self._resolve(self.symlinks[path])
+            # `-L` follows the link. Both link tables must be consulted: `/bin` lives in
+            # `_SYMLINKS`, not in the attacker's `symlinks` overlay.
+            path = self._resolve(self.symlinks.get(path) or _SYMLINKS[path])
             name = path
         if kernel_target is not None:
             path = self._resolve(kernel_target)
@@ -6144,7 +6803,8 @@ class VirtualHost:
             "n": name, "N": f"'{name}'", "i": str(self._inode_of(path)),
             "h": str(links), "s": str(size), "b": str(size // 512), "B": "512",
             "o": "4096", "d": "8,1", "t": "81", "T": "1",
-            "F": "directory" if is_dir else "regular file",
+            "F": ("symbolic link" if mode.endswith("lrwxrwxrwx")
+                  else "directory" if is_dir else "regular file"),
             "f": "40ed" if is_dir else "81a4", "a": numeric.lstrip("0") or "0",
             "A": mode.split("/", 1)[1], "u": "root", "U": "root",
             "g": "root", "G": "root", "x": stamp, "X": seconds,
@@ -6199,6 +6859,10 @@ class VirtualHost:
         root — the same silent trap `-maxdepth` fell into in Round A.
         """
         root = self.cwd
+        # The path as the user typed it, for DISPLAY. `find` matches against the resolved
+        # tree (so `/bin` searches `/usr/bin`) but prints results under the operand it was
+        # given — real `find /bin -name bash` says `/bin/bash`, not `/usr/bin/bash`.
+        display_root = self.cwd
         pattern: str | None = None
         icase = False
         want_type: str | None = None
@@ -6243,7 +6907,10 @@ class VirtualHost:
                 i += 2
                 continue
             if not arg.startswith("-"):
-                root = self._resolve(arg)
+                display_root = self._resolve(arg)
+                # usrmerge, so `find /bin -name bash` finds the binary that `cat /bin/bash`
+                # reads. Resolving lexically only made find deny a file the surface served.
+                root = self._lookup(arg)
             i += 1
 
         prefix = root if root.endswith("/") else root + "/"
@@ -6276,7 +6943,12 @@ class VirtualHost:
                                     pattern.lower() if icase else pattern)
                 if not match:
                     continue
-            hits.append(path)
+            if root == display_root:
+                hits.append(path)
+            else:
+                # Print under the operand the user gave: real `find /bin -name bash` says
+                # `/bin/bash`, not `/usr/bin/bash`, even though it searches the latter.
+                hits.append(display_root.rstrip("/") + path[len(root.rstrip("/")):])
         return "\n".join(sorted(set(hits)))
 
 

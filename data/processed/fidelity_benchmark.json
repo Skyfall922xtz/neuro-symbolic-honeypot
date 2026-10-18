@@ -294,7 +294,7 @@
     },
     {
       "command": "history",
-      "reply": "    2  whoami\n    3  id\n    4  pwd\n    5  hostname\n    6  uname -r\n    7  uname -a\n    8  date\n    9  echo hello\n   10  history",
+      "reply": "    1  whoami\n    2  id\n    3  pwd\n    4  hostname\n    5  uname -r\n    6  uname -a\n    7  date\n    8  echo hello\n    9  history",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -310,7 +310,7 @@
     },
     {
       "command": "cat /etc/passwd",
-      "reply": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsshd:x:103:65534::/run/sshd:/usr/sbin/nologin\ndeploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash\nhoneypot:x:1001:1001::/home/honeypot:/bin/bash",
+      "reply": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsshd:x:103:65534::/run/sshd:/usr/sbin/nologin\ndeploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash\nhoneypot:x:1001:1001::/home/honeypot:/bin/bash\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -318,7 +318,7 @@
     },
     {
       "command": "cat /etc/shadow",
-      "reply": "root:*:19588:0:99999:7:::\ndaemon:*:19588:0:99999:7:::\nbin:*:19588:0:99999:7:::\nsys:*:19588:0:99999:7:::\nsync:*:19588:0:99999:7:::\ngames:*:19588:0:99999:7:::\nman:*:19588:0:99999:7:::\nlp:*:19588:0:99999:7:::\nmail:*:19588:0:99999:7:::\nnews:*:19588:0:99999:7:::\nuucp:*:19588:0:99999:7:::\nproxy:*:19588:0:99999:7:::\nwww-data:*:19588:0:99999:7:::\nbackup:*:19588:0:99999:7:::\nlist:*:19588:0:99999:7:::\nirc:*:19588:0:99999:7:::\ngnats:*:19588:0:99999:7:::\nnobody:*:19588:0:99999:7:::\nsystemd-network:*:19588:0:99999:7:::\nsystemd-resolve:*:19588:0:99999:7:::\nmessagebus:*:19588:0:99999:7:::\nsshd:*:19588:0:99999:7:::\ndeploy:*:19588:0:99999:7:::\nhoneypot:*:19588:0:99999:7:::",
+      "reply": "root:*:19588:0:99999:7:::\ndaemon:*:19588:0:99999:7:::\nbin:*:19588:0:99999:7:::\nsys:*:19588:0:99999:7:::\nsync:*:19588:0:99999:7:::\ngames:*:19588:0:99999:7:::\nman:*:19588:0:99999:7:::\nlp:*:19588:0:99999:7:::\nmail:*:19588:0:99999:7:::\nnews:*:19588:0:99999:7:::\nuucp:*:19588:0:99999:7:::\nproxy:*:19588:0:99999:7:::\nwww-data:*:19588:0:99999:7:::\nbackup:*:19588:0:99999:7:::\nlist:*:19588:0:99999:7:::\nirc:*:19588:0:99999:7:::\ngnats:*:19588:0:99999:7:::\nnobody:*:19588:0:99999:7:::\nsystemd-network:*:19588:0:99999:7:::\nsystemd-resolve:*:19588:0:99999:7:::\nmessagebus:*:19588:0:99999:7:::\nsshd:*:19588:0:99999:7:::\ndeploy:*:19588:0:99999:7:::\nhoneypot:*:19588:0:99999:7:::\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -326,7 +326,7 @@
     },
     {
       "command": "cat /etc/hostname",
-      "reply": "web-01",
+      "reply": "web-01\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -334,7 +334,7 @@
     },
     {
       "command": "cat /etc/hosts",
-      "reply": "127.0.0.1\tlocalhost\n127.0.1.1\tweb-01\n10.0.0.1\tgateway\n10.0.0.5\tadmin-jump\n10.0.0.8\tfileserver",
+      "reply": "127.0.0.1\tlocalhost\n127.0.1.1\tweb-01\n10.0.0.1\tgateway\n10.0.0.5\tadmin-jump\n10.0.0.8\tfileserver\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -342,7 +342,7 @@
     },
     {
       "command": "cat /etc/os-release",
-      "reply": "PRETTY_NAME=\"Ubuntu 22.04.4 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nVERSION=\"22.04.4 LTS (Jammy Jellyfish)\"\nVERSION_CODENAME=jammy\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=jammy",
+      "reply": "PRETTY_NAME=\"Ubuntu 22.04.4 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nVERSION=\"22.04.4 LTS (Jammy Jellyfish)\"\nVERSION_CODENAME=jammy\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=jammy\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -350,7 +350,7 @@
     },
     {
       "command": "cat /proc/uptime",
-      "reply": "4137653.42 15238441.77",
+      "reply": "4137653.64 15239805.90\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -358,7 +358,7 @@
     },
     {
       "command": "cat /proc/cpuinfo",
-      "reply": "processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep",
+      "reply": "processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep\n\nprocessor\t: 1\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 85\nmodel name\t: Intel(R) Xeon(R) Platinum 8272CL CPU @ 2.60GHz\ncpu MHz\t\t: 2593.905\ncache size\t: 36608 KB\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -374,7 +374,7 @@
     },
     {
       "command": "uptime",
-      "reply": " 14:32:07 up 47 days, 20:11,  1 user,  load average: 0.08, 0.03, 0.01",
+      "reply": " 14:32:07 up 47 days, 21:20,  1 user,  load average: 0.08, 0.03, 0.01",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -382,7 +382,7 @@
     },
     {
       "command": "df -h",
-      "reply": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/root        39G  9.4G   28G  26% /\ntmpfs           3.9G     0  3.9G   0% /dev/shm\ntmpfs           794M  1.1M  793M   1% /run\ntmpfs           5.0M     0  5.0M   0% /run/lock\n/dev/sda15      105M  6.1M   99M   6% /boot/efi\ntmpfs           794M     0  794M   0% /run/user/0",
+      "reply": "Filesystem      Size  Used Avail  Use% Mounted on\n/dev/root            39G     9.4G       28G   26% /\ntmpfs               3.9G        0      3.9G    0% /dev/shm\ntmpfs               794M     1.1M      793M    1% /run\ntmpfs               5.0M        0      5.0M    0% /run/lock\n/dev/sda15          105M     6.1M       99M    6% /boot/efi\ntmpfs               794M        0      794M    0% /run/user/0",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -390,7 +390,7 @@
     },
     {
       "command": "free -h",
-      "reply": "               total        used        free      shared  buff/cache   available\nMem:           7.8Gi       1.4Gi       4.9Gi        12Mi       1.5Gi       6.1Gi\nSwap:             0B          0B          0B",
+      "reply": "              total        used        free      shared  buff/cache   available\nMem:          7.8Gi       1.3Gi       4.9Gi        12Mi       1.5Gi       6.1Gi\nSwap:            0B          0B          0B",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -414,7 +414,7 @@
     },
     {
       "command": "ls -la /",
-      "reply": "lrwxrwxrwx  1 root     root                 7 Jan  1 18:00 bin -> usr/bin\ndrwxr-xr-x  2 root     root         4096 Apr 22 15:03 boot\ndrwxr-xr-x  2 root     root         4096 Jul 15 10:06 dev\ndrwxr-xr-x  2 root     root         4096 Apr 22 21:03 etc\ndrwxr-xr-x  2 root     root         4096 May  1 18:52 home\nlrwxrwxrwx  1 root     root                 7 Nov 15 16:58 lib -> usr/lib\nlrwxrwxrwx  1 root     root                 9 Sep  1 10:44 lib64 -> usr/lib64\ndrwxr-xr-x  2 root     root         4096 Jan  1 10:00 lost+found\ndrwxr-xr-x  2 root     root         4096 Aug 22 21:19 media\ndrwxr-xr-x  2 root     root         4096 Nov 15 12:22 mnt\ndrwxr-xr-x  2 root     root         4096 Mar 15 16:26 opt\ndrwxr-xr-x  2 root     root         4096 Apr 22 15:03 proc\ndrwxr-xr-x  2 root     root         4096 Aug 22 17:19 root\ndrwxr-xr-x  2 root     root         4096 May  1 18:28 run\nlrwxrwxrwx  1 root     root                 8 Aug 22 21:55 sbin -> usr/sbin\ndrwxr-xr-x  2 root     root         4096 Nov 15 10:34 srv\ndrwxr-xr-x  2 root     root         4096 Mar 15 14:38 sys\ndrwxr-xr-x  2 root     root         4096 Jan  1 14:24 tmp\ndrwxr-xr-x  2 root     root         4096 Oct  8 09:33 usr\ndrwxr-xr-x  2 root     root         4096 May  1 20:16 var",
+      "reply": "drwxr-xr-x 2 root     root         4096 May 22 15:11 .\ndrwxr-xr-x 2 root     root         4096 May 22 15:11 ..\nlrwxrwxrwx  1 root     root                 7 Aug 28 17:11 bin -> usr/bin\ndrwxr-xr-x  1 root     root         4096 Jun  1 20:11 boot\ndrwxr-xr-x  1 root     root         4096 Aug 22 23:11 dev\ndrwxr-xr-x  1 root     root         4096 Aug 25 20:11 etc\ndrwxr-xr-x  1 root     root         4096 Jun 13 09:11 home\nlrwxrwxrwx  1 root     root                 7 Aug 31 15:11 lib -> usr/lib\nlrwxrwxrwx  1 root     root                 9 Jun 21 01:11 lib64 -> usr/lib64\ndrwxr-xr-x  1 root     root         4096 Nov 16 17:11 lost+found\ndrwxr-xr-x  1 root     root         4096 Mar 18 00:11 media\ndrwxr-xr-x  1 root     root         4096 Aug  7 15:11 mnt\ndrwxr-xr-x  1 root     root         4096 Aug  2 19:11 opt\ndrwxr-xr-x  1 root     root         4096 Jun  1 20:11 proc\ndrwxr-xr-x  1 root     root         4096 May 17 12:11 root\ndrwxr-xr-x  1 root     root         4096 Jul 31 21:11 run\nlrwxrwxrwx  1 root     root                 8 Jun 10 12:11 sbin -> usr/sbin\ndrwxr-xr-x  1 root     root         4096 Jul 26 03:11 srv\ndrwxr-xr-x  1 root     root         4096 Jul 22 07:11 sys\ndrwxr-xr-x  1 root     root         4096 Aug  4 17:11 tmp\ndrwxr-xr-x  1 root     root         4096 Jul 27 02:11 usr\ndrwxr-xr-x  1 root     root         4096 Aug 13 09:11 var",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -422,7 +422,7 @@
     },
     {
       "command": "ls /etc",
-      "reply": "alternatives  apt  ca-certificates  cron.d  cron.daily  cron.hourly  cron.weekly  crontab  debian_version  default  dpkg  fstab  group  hostname  hosts  hosts.allow  hosts.deny  init.d  issue  ld.so.conf.d  login.defs  logrotate.d  lsb-release  nsswitch.conf  os-release  pam.d  passwd  profile.d  resolv.conf  rsyslog.d  security  shadow  shells  skel  ssh  ssl  sudoers  sysctl.d  systemd  update-motd.d  xdg",
+      "reply": "alternatives  apt  ca-certificates  cron.d  cron.daily  cron.hourly  cron.weekly  crontab  debian_version  default  dpkg  fstab  group  hostname  hosts  hosts.allow  hosts.deny  init.d  issue  issue.net  ld.so.conf.d  login.defs  logrotate.d  lsb-release  motd  nsswitch.conf  os-release  pam.d  passwd  profile.d  resolv.conf  rsyslog.d  security  shadow  shells  skel  ssh  ssl  sudoers  sysctl.d  systemd  update-motd.d  xdg",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -430,7 +430,7 @@
     },
     {
       "command": "ls /root",
-      "reply": ".bash_history  .bash_logout  .bashrc  .cache  .profile  .ssh",
+      "reply": "",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -438,7 +438,7 @@
     },
     {
       "command": "ls /usr/bin",
-      "reply": "awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  cp  crontab  curl  cut  date  df  dirname  dpkg  du  env  false  file  find  free  grep  groups  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  locale  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  nproc  openssl  passwd  perl  pkill  printenv  ps  python3  readlink  realpath  rm  sed  seq  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  test  timedatectl  top  tr  true  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip",
+      "reply": "awk  base64  basename  bash  cat  chattr  chfn  chmod  chown  chsh  cp  crontab  curl  cut  date  dbus-daemon  df  dirname  dpkg  du  env  false  file  find  free  fusermount3  gpasswd  grep  groups  gunzip  gzip  head  hostname  hostnamectl  id  ip  journalctl  kill  killall  last  less  ln  locale  ls  lsblk  lscpu  man  md5sum  mkdir  mkfifo  mktemp  more  mount  mv  nano  nc  newgrp  nproc  openssl  passwd  perl  pkexec  pkill  printenv  ps  python3  readlink  realpath  rm  sed  seq  sha256sum  sleep  sort  ss  ssh  ssh-keygen  sshd  stat  strings  su  sudo  systemctl  tail  tar  tee  test  timedatectl  top  tr  true  truncate  umount  uname  uniq  unzip  uptime  vim  wc  wget  which  whoami  xargs  zip",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -446,7 +446,7 @@
     },
     {
       "command": "ls /var/log",
-      "reply": "auth.log  btmp  dpkg.log  journal  syslog  wtmp",
+      "reply": "auth.log  btmp  dpkg.log  journal  lastlog  syslog  wtmp",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -502,7 +502,7 @@
     },
     {
       "command": "stat /etc/passwd",
-      "reply": "  File: /etc/passwd\n  Size: 1234      \tBlocks: 10  IO Block: 4096   regular file\nDevice: 8,1\tInode: 262146      Links: 1\nAccess: (0644/-rw-r--r--)  Uid: (    0/    root)   Gid: (    0/    root)",
+      "reply": "  File: /etc/passwd\n  Size: 1235      \tBlocks: 10  IO Block: 4096   regular file\nDevice: 8,1\tInode: 996132      Links: 1\nAccess: (0644/-rw-r--r--)  Uid: (    0/    root  )   Gid: (    0/    root)\nAccess: 2026-01-15 06:11:14.000000000 +0000\nModify: 2026-01-15 06:11:14.000000000 +0000\nChange: 2026-01-15 06:11:14.000000000 +0000",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
@@ -534,7 +534,7 @@
     },
     {
       "command": "head -3 /etc/passwd",
-      "reply": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin",
+      "reply": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\n",
       "plausible": true,
       "defect": "none",
       "source": "virtual_host",
