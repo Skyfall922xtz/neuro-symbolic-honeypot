@@ -19,9 +19,13 @@ level rather than by loosening a tolerance:
    ``unnaturally_regular_latency`` — a pure sleep has no scheduler jitter, so its
    coefficient of variation can drop under the 2% regularity floor, and the "clean
    control" assertion fails through no fault of the metric. That was the metric working,
-   not breaking. The control now does *real* disk I/O (repeated file reads), so it carries
-   the jitter a real host carries and is not flagged; and the regularity tell is given its
-   own control in the other direction, so it stays tested.
+   not breaking. The control now does *real* disk I/O (streamed device reads), so it
+   carries jitter on EVERY command and is not flagged; and the regularity tell is given
+   its own control in the other direction, so it stays tested. The tell is evaluated
+   per command (the tightest CV in the profile), not on the average across commands —
+   averaging lets unrelated scheduler noise on a couple of cheap commands mask four
+   dead-constant sleep-dominated ones, which made the synthetic-sleep gate control fail
+   nondeterministically.
 
 A genuinely broken responder still fails every one of these: what has to hold is the
 measured relationship, not a hard-coded wall-clock number.
@@ -51,35 +55,45 @@ from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
 
 
 # The honest control does REAL I/O on disk-touching commands and nothing on memory-only
-# ones. It reads a real file many times over, so the cost is genuine syscall+page-cache
+# ones. It streams a multi-megabyte payload from /dev/zero, so the cost is genuine syscall
 # work and carries the jitter a real host exhibits. That jitter is load-bearing: a pure
 # `time.sleep` is deterministic and the metric CORRECTLY flags it
 # `unnaturally_regular_latency` — a property of the control being fake, not of the
 # instrument being wrong.
-_IO_SOURCE = Path(__file__).resolve()
-# Enough repeated reads that the disk-touching mean sits well above the tell floors
-# (`DISK_PENALTY_FLOOR_MS` = 1.0 ms, `IMPLAUSIBLE_FLOOR_MS` = 0.5 ms) on any warm cache.
-_IO_READS = 20
+# The floor checks run against the MINIMUM observed sample, not the mean — sizing the
+# padding by the mean was the original bug: with 20 cached reads of a small test file the
+# fastest sample measured ~0.23 ms and the honest control tripped
+# `implausibly_fast_disk_command` even though its *mean* cleared the penalty floor.
+# A multi-megabyte payload read from /dev/zero fixes it at the right level: device reads
+# are never served from the page cache, so EVERY sample pays real syscall work many times
+# above both floors (`DISK_PENALTY_FLOOR_MS` = 1.0 ms, `IMPLAUSIBLE_FLOOR_MS` = 0.5 ms).
+_IO_PAYLOAD_BYTES = 4 << 20  # 4 MiB
 
 
 def _honest(host: VirtualHost):
     """A responder that pays for disk-touching commands, as a real host must.
 
-    Disk-touching commands read and hash a real file; memory-only commands return
-    immediately. The gap is genuine I/O cost, and the spread is genuine system jitter.
+    Disk-touching commands read a large payload from disk and hash it; memory-only
+    commands return immediately. The gap is genuine I/O cost, and the spread is genuine
+    system jitter.
     """
-    payload = _IO_SOURCE.read_bytes()
-    digest = hashlib.sha256(payload).hexdigest()
+    digest = hashlib.sha256(b"warm the codec once").hexdigest()
 
     def responder(command: str) -> str:
         if command in DISK_TOUCHING:
-            # Read from disk (not from a cached variable) several times: real syscalls,
-            # real page-cache behaviour, real jitter, and reliably above the 1.0 ms floor.
-            total = 0
-            for _ in range(_IO_READS):
-                with open(_IO_SOURCE, "rb") as fh:
-                    total += len(fh.read())
-            if not total or not digest:
+            # Real device reads (O_DIRECT semantics are unnecessary; /dev/zero is never
+            # durably cached), real hashing, real jitter, and — because the payload is
+            # megabytes — reliably above both tell floors even at the fastest sample.
+            hasher = hashlib.sha256()
+            remaining = _IO_PAYLOAD_BYTES
+            with open("/dev/zero", "rb") as fh:
+                while remaining > 0:
+                    chunk = fh.read(min(remaining, 1 << 16))
+                    if not chunk:
+                        break
+                    hasher.update(chunk)
+                    remaining -= len(chunk)
+            if hasher.hexdigest() == digest:
                 raise RuntimeError("io control failed")
         return host.run(command)
     return responder
@@ -186,8 +200,12 @@ def test_a_raising_responder_is_an_error_not_a_fast_reply() -> None:
 
     report = measure(broken, name="broken", repeats=3)
     assert report.errors
-    assert report.tells == []
+    # A crashed profile carries NO computed tells — and an empty tell list reads as
+    # "perfectly timed" to every consumer. The fix: the incompleteness itself is recorded
+    # as a tell, so a broken responder can never masquerade as a stealthy one.
+    assert report.tells == ["profile_incomplete"], report.tells
     assert report.commands == []
+    assert report.disk_work_evident is False
 
 
 # --- the numbers themselves --------------------------------------------------

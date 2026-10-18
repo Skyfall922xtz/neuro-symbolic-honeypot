@@ -81,8 +81,14 @@ def test_loopback_protocol_allows_local_peer_but_still_requires_key_auth() -> No
     assert protocol.peer_allowed
     assert protocol.begin_auth("honeypot") is True
     assert conn.authorized_keys == str(Path("client.pub"))
+    # A wrong username must NOT be answered differently from a right one with a wrong key:
+    # closing here was a username-enumeration oracle. The connection stays open and the
+    # authorized-keys list is explicitly cleared (asyncssh's default None would fall back
+    # to the server-wide key and silently admit it), so key auth fails against an empty
+    # list — identical shape to every other rejected attempt.
     assert protocol.begin_auth("other-user") is True
-    assert conn.closed
+    assert not conn.closed
+    assert conn.authorized_keys == ""
     assert protocol.public_key_auth_supported() is True
     assert protocol.password_auth_supported() is False
     assert protocol.kbdint_auth_supported() is False

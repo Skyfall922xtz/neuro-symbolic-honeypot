@@ -244,11 +244,26 @@ class _PublicKeyOnlyServer(_server_base()):
     def begin_auth(self, username: str) -> bool:
         # Always require authentication. The authorized_client_keys option does
         # the key matching; returning False here would bypass key auth entirely.
-        if not self.peer_allowed or username != "honeypot":
+        #
+        # An unallowed peer is closed immediately — that is a firewall-shaped response and
+        # identical for every username. A WRONG USERNAME must NOT be: closing here produced
+        # a differential (valid user reaches the key prompt, invalid user gets dropped),
+        # which is a username-enumeration oracle — exactly the fingerprint this project's
+        # own transport probes exist to catch. Real sshd with PasswordAuthentication off
+        # answers `Unable to negotiate ... no matching authentication method` uniformly for
+        # every nonexistent user. So: explicitly install an EMPTY authorized-keys list for a
+        # wrong username (asyncssh's per-connection default is None = "use the server-wide
+        # option", which would silently admit any allowlisted client key), let key auth fail
+        # against that empty list, and keep the connection shape identical for all allowed
+        # peers regardless of the name they tried.
+        if not self.peer_allowed:
             if self.conn:
                 self.conn.close()
         elif self.conn:
-            self.conn.set_authorized_keys(str(self.authorized_client_key_path))
+            if username == "honeypot":
+                self.conn.set_authorized_keys(str(self.authorized_client_key_path))
+            else:
+                self.conn.set_authorized_keys("")
         return True
 
     def public_key_auth_supported(self) -> bool:
@@ -592,7 +607,11 @@ async def _interactive_process(
             try:
                 turn = engine.process(line)
             except (TypeError, ValueError, RuntimeError) as exc:
-                process.stdout.write(f"Input rejected: {exc}\r\n")
+                # Same fix as the exec path above: never print the exception text. It
+                # self-discloses honeypot internals ("a sentence no shell says"), and the
+                # interactive path had kept leaking it after Round D hardened _exec_once.
+                LOG.warning("interactive line refused: %s", exc)
+                process.stdout.write("bash: command line rejected\r\n")
                 continue
 
             _publish_dashboard_event(event_hub, "command_observed",

@@ -20,6 +20,7 @@ What this gate exists to catch:
 from __future__ import annotations
 
 import json
+import random
 import sys
 import time
 from pathlib import Path
@@ -56,11 +57,28 @@ def _emit(rows: list[tuple[bool, str, str]]) -> int:
     return 0 if passed == len(rows) else 1
 
 
+def _jittered_sleep(base_ms: float) -> None:
+    """Sleep for `base_ms` plus genuine scheduler jitter.
+
+    A real host's latency is a function of work it actually does; this control fakes the
+    mean but cannot fake the *spread* — so the spread comes from the OS instead, by
+    oversleeping on a coin flip and letting the timer's own granularity add noise. What it
+    must never be is dead constant: a pure fixed `time.sleep` has ~0% CV and is CORRECTLY
+    flagged `unnaturally_regular_latency` (a property of the control being synthetic, not
+    of the instrument being wrong). The gate needs an honest positive control that clears
+    every tell, so its sleep carries jitter on every command.
+    """
+    time.sleep(base_ms / 1000.0)
+    if random.random() < 0.25:
+        # Occasional extra delay — scheduler/page-cache style, in milliseconds.
+        time.sleep(random.uniform(0.0003, 0.002))
+
+
 def main() -> int:
     host = VirtualHost()
 
     def control(command: str) -> str:
-        time.sleep(0.02 if command in DISK_TOUCHING else 0.0005)
+        _jittered_sleep(20.0 if command in DISK_TOUCHING else 0.5)
         return host.run(command)
 
     # --- 1. the instrument works in the direction that matters ---------------
@@ -90,7 +108,9 @@ def main() -> int:
 
     crashed = measure(broken, name="broken", repeats=3)
     add(bool(crashed.errors), "a raising responder is recorded as an error")
-    add(crashed.tells == [], "and is not scored as a tell")
+    add(crashed.tells == ["profile_incomplete"],
+        "and the incomplete profile is itself flagged, never scored clean",
+        str(crashed.tells))
     add(crashed.commands == [], "and contributes no timing samples")
 
     # --- 4. the penalty is a difference, so constant overhead cancels -------

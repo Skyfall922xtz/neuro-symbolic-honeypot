@@ -135,6 +135,26 @@ class TimingReport:
     def cv(self) -> float:
         return statistics.fmean(c.cv for c in self.commands) if self.commands else 0.0
 
+    @property
+    def disk_command_cvs(self) -> tuple[float, ...]:
+        """Per-command CV over the DISK-TOUCHING group only.
+
+        The regularity tell is evaluated on these, not on a mean across all commands: one
+        scheduler spike on any cheap memory-only command masks a profile whose disk work is
+        dead constant. And it is not evaluated as a minimum either — the *fastest* sample of
+        a heavy multi-megabyte read has near-zero relative spread even on a real host (the
+        absolute jitter is tiny next to a large mean), so a min-over-commands rule false-
+        positives honest I/O controls while still catching sleep-dominated synthetic ones.
+        A real host's disk-touching latency varies with the scheduler and the page cache;
+        a responder that sleeps instead of working does not, on every single command.
+        """
+        rows = [c for c in self.commands if c.command in DISK_TOUCHING]
+        return tuple(c.cv for c in rows)
+
+    @property
+    def max_disk_cv(self) -> float:
+        return max(self.disk_command_cvs, default=0.0)
+
     def as_dict(self) -> dict:
         return {
             "responder": self.responder,
@@ -216,13 +236,26 @@ def measure(responder: Responder, *, name: str = "responder", repeats: int = 7,
             report.errors.append(f"{command}: {type(exc).__name__}")
 
     if report.errors:
+        # A responder that crashed mid-profile has NO tells computed — and an empty tell list
+        # reads as "perfectly timed" to every consumer of this report. That is the failure
+        # mode this module exists to prevent: a broken responder must not look like a
+        # stealthy one, any more than it may look like a fast one. Record the incompleteness
+        # AS a tell so downstream scoring treats a crashed profile as unevidenced, not clean.
+        report.tells.append("profile_incomplete")
         return report
 
     if report.disk_penalty_ms < DISK_PENALTY_FLOOR_MS:
         report.tells.append("no_disk_penalty")
     if report.floor_ms < IMPLAUSIBLE_FLOOR_MS:
         report.tells.append("implausibly_fast_disk_command")
-    if report.cv < REGULARITY_FLOOR_CV:
+    # Regularity is judged on the disk-touching group, and fires only when EVERY one of
+    # them is under the floor. A real host's heavy commands vary with scheduler and page
+    # cache; a responder that *sleeps* instead of working has all of them at ~0% spread.
+    # (Not a mean across commands — cheap memory-only jitter masks constant disk work;
+    # not a minimum — the fastest heavy sample has near-zero relative spread even on a
+    # genuine host.)
+    cvs = report.disk_command_cvs
+    if cvs and all(cv < REGULARITY_FLOOR_CV for cv in cvs):
         report.tells.append("unnaturally_regular_latency")
     return report
 
