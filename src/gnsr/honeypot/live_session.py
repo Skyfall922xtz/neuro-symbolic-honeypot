@@ -193,6 +193,10 @@ _BIN_DIR_NAMES = (
     "ssh-keygen", "sshd", "stat", "strings", "su", "sudo", "systemctl", "tail", "tar", "tee",
     "test", "timedatectl", "top", "tr", "true", "truncate", "umount", "uname", "uniq",
     "unzip", "uptime", "vim", "wc", "wget", "which", "whoami", "xargs", "zip",
+    # `/etc/passwd` gives the `sync` account the shell `/bin/sync`, and `/bin` is a
+    # usrmerge link into /usr/bin — so a real box has /usr/bin/sync. `stat /bin/sync`
+    # answered "No such file" for a shell the passwd table named.
+    "sync",
     # `ps aux` runs these by name; `ls /usr/bin` has to list what the process table uses.
     "dbus-daemon",
 )
@@ -426,10 +430,17 @@ _PROC_FILES = {
         # kernel contradicting the tools that read it — and `grep -c ^processor
         # /proc/cpuinfo` is a first-minute enumeration command.
         for index in range(_CPU_COUNT)),
+    # ONE list of what is mounted: `df` renders these rows and `/proc/mounts` is the
+    # kernel's own view, so the two cannot disagree. df named /run, /run/lock,
+    # /boot/efi and /run/user/0 while /proc/mounts did not know about them.
     "/proc/mounts": ("sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n"
                      "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"
                      "/dev/root / ext4 rw,relatime,discard 0 0\n"
-                     "tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0"),
+                     "tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0\n"
+                     "tmpfs /run tmpfs rw,nosuid,nodev 0 0\n"
+                     "tmpfs /run/lock tmpfs rw,nosuid,nodev 0 0\n"
+                     "tmpfs /run/user/0 tmpfs rw,nosuid,nodev 0 0\n"
+                     "/dev/sda15 /boot/efi vfat rw,relatime,fmask=0022,dmask=0022 0 0"),
     "/proc/self/status": ("Name:\tcat\nUmask:\t0022\nState:\tR (running)\n"
                           "Tgid:\t41233\nPid:\t41233\nPPid:\t41190\n"
                           "Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0"),
@@ -1590,6 +1601,13 @@ def _split_operators(command: str) -> list[tuple[str, str]]:
         elif ch in "'\"":
             quote = ch
             buf.append(ch)
+        elif ch == "\\" and i + 1 < len(command) and command[i + 1] == ";":
+            # `\;` is an ESCAPED semicolon — the terminator of `find … -exec cmd {} \;`,
+            # and a literal everywhere else. Splitting on it tore the `-exec` clause into
+            # two commands, which answered `bash: syntax error: unexpected end of file`.
+            buf.append(";")
+            i += 2
+            continue
         elif ch == ";":
             parts.append(("".join(buf), operator))
             buf, operator = [], ";"
@@ -1930,6 +1948,11 @@ _WHILE_LOOP_RE = re.compile(r"^while\s+(.+?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S
 _IF_RE = re.compile(
     r"^if\s+(.+?)\s*;\s*then\s+(.*?)(?:\s*;\s*else\s+(.*?))?\s*;\s*fi$", re.S)
 _CASE_RE = re.compile(r"^case\s+(.+?)\s+in\s+(.*?)\s*;\s*esac$", re.S)
+# The same forms located ANYWHERE in a line, so `if …; fi; echo after` is recognised
+# before the `;` split tears the keyword into `bash: if: command not found`.
+_CONDITIONAL_RE = re.compile(
+    r"(if\s+.+?\s*;\s*then\s+.*?(?:\s*;\s*else\s+.*?)?\s*;\s*fi"
+    r"|case\s+.+?\s+in\s+.*?;\s*esac)", re.S)
 # The same forms located ANYWHERE in a line, so `i=1; while …; done` is recognised before
 # the `;` split tears the loop into four separate "commands".
 _LOOP_RE = re.compile(
@@ -1977,6 +2000,27 @@ def _owner_for(parent: str) -> str:
     if len(parts) >= 2 and parts[0] == "home":
         return parts[1] or "root"
     return "root"
+
+
+def _primary_group(user: str) -> str:
+    """The group name for `user`'s primary gid, read from the passwd/group tables.
+
+    `ls -l` printed the OWNER in both the owner and group columns, so `chown daemon f`
+    produced `daemon:root daemon:root` — a column that cannot exist, and invisible while
+    everything was owned by root.
+    """
+    gid = None
+    for line in _PASSWD.splitlines():
+        fields = line.split(":")
+        if len(fields) > 3 and fields[0] == user:
+            gid = fields[3]
+            break
+    if gid is not None:
+        for line in _GROUP.splitlines():
+            fields = line.split(":")
+            if len(fields) > 2 and fields[2] == gid:
+                return fields[0]
+    return user
 
 
 def _mode_string(mode: int, *, directory: bool = False, setuid: bool = False) -> str:
@@ -2037,6 +2081,52 @@ def _df_human(kilobytes: int) -> str:
             return f"{value:.0f}{unit}" if value >= 10 else f"{value:.1f}{unit}"
         value /= 1024
     return f"{kilobytes}K"
+
+
+def _parse_find_size(spec: str) -> tuple[str, int] | None:
+    """`find -size` operand -> (operator, bytes). `+N` is "more than", `-N` "less than".
+
+    No suffix means 512-byte blocks, `c` bytes, `k`/`M`/`G` the usual multiples — the
+    forms `find / -size +10M` and `find / -size -1k` actually use.
+    """
+    match = re.fullmatch(r"([+-]?)(\d+)([ckMG]?)", spec.strip())
+    if not match:
+        return None
+    operator = match.group(1) or "="
+    amount = int(match.group(2))
+    scale = {"c": 1, "k": 1024, "M": 1024 ** 2, "G": 1024 ** 3}.get(match.group(3), 512)
+    return operator, amount * scale
+
+
+def _split_heredoc(command: str) -> tuple[str | None, str, str, bool]:
+    """(body, head, tail) for a `<<WORD` heredoc, or ``(None, command, "")``.
+
+    `cat <<EOF` answered `bash: <EOF: No such file or directory` — the redirect parser read
+    `<<` as an input redirection with a file literally named `<EOF`. A heredoc is how every
+    installer, and every script an attacker brings with them, feeds a payload to a command;
+    answering it with an error names the construct as unsupported in one line.
+    """
+    match = re.search(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", command)
+    if not match:
+        return None, command, "", True
+    quoted = bool(match.group(1))
+    delimiter = match.group(2)
+    lines = command.splitlines()
+    body: list[str] = []
+    index = 1
+    while index < len(lines):
+        if lines[index].strip() == delimiter:
+            break
+        body.append(lines[index])
+        index += 1
+    if index >= len(lines):
+        return None, command, "", True        # unterminated: leave it to the normal path
+    head = (lines[0][:match.start()] + lines[0][match.end():]).strip()
+    tail = "\n".join(lines[index + 1:])
+    text = "\n".join(body)
+    if body:
+        text += "\n"
+    return text, head, tail, quoted
 
 
 def _symbolic_umask(umask: int) -> str:
@@ -2214,6 +2304,42 @@ def _human_key(line: str) -> tuple[int, float, str]:
     return (1, float(match.group(1)) * scale, line)
 
 
+def _grep_context(args: list[str]) -> tuple[int, int, list[str]]:
+    """(before, after, args-without-context) for `-A N` / `-B N` / `-C N`.
+
+    The COUNT is an argument to the flag, not a pattern. `grep -A 1 root /etc/passwd`
+    parsed "1" as the pattern, so the flag changed what was searched for as well as being
+    ignored as a context request.
+    """
+    before = after = 0
+    rest: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in {"-A", "-B", "-C"} and index + 1 < len(args)                 and args[index + 1].isdigit():
+            amount = int(args[index + 1])
+            if arg == "-A":
+                after = amount
+            elif arg == "-B":
+                before = amount
+            else:
+                before = after = amount
+            index += 2
+            continue
+        if arg.startswith("-A") and arg[2:].isdigit():
+            after = int(arg[2:])
+        elif arg.startswith("-B") and arg[2:].isdigit():
+            before = int(arg[2:])
+        elif arg.startswith("-C") and arg[2:].isdigit():
+            before = after = int(arg[2:])
+        elif arg in {"-A", "-B", "-C"}:
+            pass                              # a bare context flag with no value
+        else:
+            rest.append(arg)
+        index += 1
+    return before, after, rest
+
+
 def _grep_matcher(pattern: str, *, extended: bool = False, fixed: bool = False,
                   ignore_case: bool = False, word: bool = False) -> "re.Pattern[str]":
     """The matcher for a `grep` pattern.
@@ -2244,6 +2370,7 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
              setuid: bool = False, directory: bool | None = None,
              binary: bool = False, mode_override: int | None = None,
              mtime: float | None = None, owner: str | None = None,
+             group: str | None = None,
              inode: int | None = None, links: int | None = None,
              show_inode: bool = False, human: bool = False) -> str:
     """A plausible `ls -l` line. Deterministic: a name always yields the same row.
@@ -2282,13 +2409,21 @@ def _ls_long(entry: str, parent: str, *, size: int | None = None,
         # live attacker reported as impossible on a real Ubuntu (capstone F14).
         default_owner = _owner_for(parent)
     owner = owner or default_owner
+    # `chown user:group` stores "user:group" on the path (that is what `stat -c %U:%G`
+    # reports), but `ls -l` has TWO columns. Printing the combined string in both produced
+    # `daemon:root daemon:root` — a row no `ls` can emit, invisible while everything was
+    # root-owned.
+    if ":" in owner:
+        owner, _, group = owner.partition(":")
+    group = group or _primary_group(owner)
     if mode_override is not None:
         mode = _mode_string(mode_override, directory=directory, setuid=setuid)
     link_count = links if links is not None else (2 if directory else 1)
     stamp = _stamp_at(mtime) if mtime is not None else _stamp(entry, parent)
     inode_col = f"{inode:>9} " if show_inode and inode is not None else ""
     size_text = _human_size(size) if human else f"{size:8d}"
-    return f"{inode_col}{mode} {link_count:2d} {owner:8s} {owner:8s} {size_text} {stamp} {entry}"
+    return (f"{inode_col}{mode} {link_count:2d} {owner:8s} {group:8s} "
+            f"{size_text} {stamp} {entry}")
 
 
 def _wc_line(lines: int, words: int, chars: int, flags: str, name: str) -> str:
@@ -3066,6 +3201,22 @@ class VirtualHost:
         arXiv:2510.25939) lists as unsolved.
         """
         self.history.append(command)
+        body, head, tail, quoted = _split_heredoc(command)
+        if body is not None:
+            # bash expands `$VAR` and `$(cmd)` in an UNQUOTED heredoc and leaves a quoted
+            # one (`<<'EOF'`) literal — the difference a payload-carrying script relies on.
+            self._pending_stdin = body if quoted else self._expand(body)
+            try:
+                result = self._execute(head)
+            finally:
+                self._pending_stdin = None
+            if tail.strip():
+                more = self._execute(tail)
+                # `cat <<EOF` returns the body WITH its terminator (it is file content);
+                # joining that to the next command with another newline produced a blank
+                # line no shell prints.
+                return "\n".join(part for part in (result.rstrip("\n"), more) if part)
+            return result
         return self._execute(command)
 
     def _expand_conditional(self, command: str) -> str | None:
@@ -3076,12 +3227,36 @@ class VirtualHost:
         for a shell keyword is a louder tell than for an obscure binary.
         """
         flat = re.sub(r"\s*\n\s*", " ; ", command.strip())
-        match = _IF_RE.match(flat)
+        located = _CONDITIONAL_RE.search(flat)
+        if not located:
+            return None
+        # Run whatever surrounds the block, in order. An ANCHORED match meant
+        # `if …; fi; echo after` never matched, so the `;` split turned `if` into a command
+        # name — the construct only worked when it was the entire line.
+        prefix = flat[:located.start()].strip().strip(";").strip()
+        suffix = flat[located.end():].strip().strip(";").strip()
+        outputs: list[str] = []
+        if prefix:
+            chunk = self._execute(prefix)
+            if chunk:
+                outputs.append(chunk)
+        chunk = self._run_conditional(located.group(0).strip())
+        if chunk:
+            outputs.append(chunk)
+        if suffix:
+            chunk = self._execute(suffix)
+            if chunk:
+                outputs.append(chunk)
+        return "\n".join(outputs)
+
+    def _run_conditional(self, block: str) -> str:
+        """Execute one already-isolated `if …; fi` or `case …; esac` block."""
+        match = _IF_RE.match(block)
         if match:
             condition, then_body, else_body = match.groups()
             branch = then_body if self._test_condition(condition) else (else_body or "")
             return self._execute(branch) if branch.strip() else ""
-        match = _CASE_RE.match(flat)
+        match = _CASE_RE.match(block)
         if match:
             subject, body = match.groups()
             subject = self._expand(subject).strip()
@@ -3094,7 +3269,7 @@ class VirtualHost:
                     if _glob_match(subject, pattern.strip()):
                         return self._execute(action.strip()) if action.strip() else ""
             return ""
-        return None
+        return ""
 
     def _expand_loop(self, command: str) -> str | None:
         """Run a `for`/`while` loop the shell would run, or None when this is not a loop.
@@ -3173,14 +3348,29 @@ class VirtualHost:
         FALSE — an `if` that never fires is a silent wrong answer.
         """
         text = condition.strip()
+        bracketed = (text.startswith("[") and text.endswith("]")) or text.startswith("test ")
         if text.startswith("[") and text.endswith("]"):
             text = text[1:-1].strip()
         elif text.startswith("test "):
             text = text[5:].strip()
         text = self._expand(text)
+        if not bracketed:
+            # A bare COMMAND is a condition: run it and use its EXIT STATUS. This used to
+            # be `bool(parts[0])`, which is True for every non-empty word — so
+            #     if false; then echo YES; else echo NO; fi
+            # printed YES, and any condition longer than three words (`if grep -q root
+            # /etc/passwd; then …`) fell through to False. The shell answered the
+            # opposite of the question in both directions.
+            if not text:
+                return False
+            saved = self.last_status
+            self._execute(text)
+            status = self.last_status
+            self.last_status = saved
+            return status == 0
         parts = text.split()
         if len(parts) == 1:
-            return bool(parts[0])
+            return bool(parts[0])            # `[ "$x" ]` — a non-empty string is true
         if len(parts) == 2:
             flag, operand = parts
             # The READ resolution, so `[ -f /bin/bash ]` agrees with `cat /bin/bash`.
@@ -3289,6 +3479,11 @@ class VirtualHost:
                     outputs.append(f"bash: {in_target}: No such file or directory")
                     self.last_status = 1
                     continue
+            pending = getattr(self, "_pending_stdin", None)
+            if pending is not None:
+                # A heredoc body IS this command's stdin. Consumed once, like a real one.
+                stdin = pending
+                self._pending_stdin = None
             stages = _split_pipe(argv)
             for index, stage in enumerate(stages):
                 last = index == len(stages) - 1
@@ -4472,9 +4667,15 @@ class VirtualHost:
                 "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/vm",
                 "/dev", "/run", "/sys",
                 "/var/log/journal", "/var/lib", "/var/lib/dpkg", "/var/lib/dpkg/info",
-                "/var/lib/apt", "/var/lib/apt/lists", "/var/cache", "/var/spool",
+                "/var/lib/apt", "/var/lib/apt/lists", "/var/cache", "/var/cache/man",
+                "/var/spool", "/var/spool/lpd", "/var/spool/news", "/var/spool/uucp",
                 "/var/www/html", "/var/backups", "/var/mail", "/var/opt", "/var/local",
+                "/var/list", "/var/lib/gnats", "/run/systemd", "/run/sshd", "/run/ircd",
                 "/var/spool/cron", "/var/spool/cron/crontabs",
+                # `df` names these as mount points, so they are roots of a filesystem;
+                # leaving /dev/shm undefined while /proc/mounts mounted it there was a
+                # mount the host could not stat.
+                "/dev/shm", "/run/lock", "/run/user", "/run/user/0", "/boot", "/boot/efi",
                 # Round A (2026-10-13): every one of these is a name a listing shows, and a
                 # listed path that answers "No such file or directory" is the cheap
                 # cross-command contradiction an accountant finds in two commands
@@ -5371,31 +5572,55 @@ class VirtualHost:
                 count = abs(int(args[i + 1]))
             elif a.startswith("-") and a[1:].isdigit():
                 count = int(a[1:])
-        operands = [a for a in args if not a.startswith("-")]
-        if byte_count is not None and operands and operands[-1].isdigit():
-            operands = operands[:-1]        # `tail -c 1` reads stdin, not a file called "1"
+        # The VALUE of `-c`/`-n` is a count, not an operand. Dropping only a trailing
+        # digit meant `tail -c 1 /etc/passwd` kept "1" in the operand list — harmless while
+        # only the last operand was read, but it made the missing-file check ask for a file
+        # called `1`.
+        operands: list[str] = []
+        skip_next = False
+        for arg in args:
+            if skip_next:
+                skip_next = False
+                continue
+            if arg in {"-c", "--bytes", "-n"}:
+                skip_next = True
+                continue
+            if arg.startswith("-"):
+                continue
+            operands.append(arg)
         text = stdin
         if operands:
             # A missing file is an ERROR. Returning "" made `head /tmp/nope` print nothing
             # and exit 0, so `head -c1 f` looked like an empty file rather than a missing
             # one — the same accepted-and-ignored class as `wc -c` answering 0.
-            error = self._require_files([operands[-1]], executable,
+            error = self._require_files(operands, executable,
                                         message=f"{executable}: cannot open '{{name}}' "
                                                 "for reading: No such file or directory")
             if error is not None:
                 return error
-            text = self._virtual_files().get(self._lookup(operands[-1]), "")
-        if byte_count is not None:
-            return text[-byte_count:] if executable == "tail" else text[:byte_count]
-        # keepends=True: GNU head/tail copy the BYTES of the lines they emit, so a file whose
-        # last line has no newline produces output with no newline either. Rebuilding the text
-        # with "\n".join() invented a terminator that was not in the source, so
-        # `head -1 f | wc -c` disagreed with the first line's real length.
-        lines = text.splitlines(keepends=True)
-        selected = lines[:count] if executable == "head" else lines[-count:]
-        return "".join(selected)
+
+        def slice_text(text: str) -> str:
+            if byte_count is not None:
+                return text[-byte_count:] if executable == "tail" else text[:byte_count]
+            # keepends=True: GNU head/tail copy the BYTES of the lines they emit, so a file
+            # whose last line has no newline produces output with no newline either.
+            lines = text.splitlines(keepends=True)
+            return "".join(lines[:count] if executable == "head" else lines[-count:])
+
+        if not operands:
+            return slice_text(stdin)
+        files = self._virtual_files()
+        if len(operands) == 1:
+            return slice_text(files.get(self._lookup(operands[0]), ""))
+        # MULTIPLE operands: one section per file with a `==> name <==` header. The old
+        # code used `operands[-1]` only, so `head f1 f2` silently answered for f2 and
+        # dropped f1 — a file the command was explicitly given never appeared.
+        return "\n".join(f"==> {name} <==\n"
+                         f"{slice_text(files.get(self._lookup(name), ''))}"
+                         for name in operands)
 
     def _grep(self, args: list[str], stdin: str = "") -> str:
+        context_before, context_after, args = _grep_context(args)
         flags = "".join(a.lstrip("-") for a in args if a.startswith("-") and a != "-")
         operands = [a for a in args if not a.startswith("-")]
         if not operands:
@@ -5452,8 +5677,8 @@ class VirtualHost:
                     missing.append(t)
                     out.append(f"grep: {t}: No such file or directory")
                     continue
-                selected = [(i, ln) for i, ln in enumerate(files[path].splitlines(), 1)
-                            if matched(ln)]
+                lines = files[path].splitlines()
+                selected = [(i, ln) for i, ln in enumerate(lines, 1) if matched(ln)]
                 prefix = t + ":" if len(targets) > 1 else ""
                 if files_only:
                     if selected and not no_match_files:
@@ -5463,6 +5688,23 @@ class VirtualHost:
                     continue
                 if count_only:
                     counts.append(f"{prefix}{len(selected)}")
+                elif selected and (context_before or context_after):
+                    # `-A`/`-B`/`-C` were parsed and DISCARDED, so `grep -A1` answered as
+                    # if the flag were absent. GNU marks a context line with `-` and a
+                    # match with `:` when `-n` is in play.
+                    hit_lines = {i for i, _line in selected}
+                    wanted: set[int] = set()
+                    for number, _line in selected:
+                        wanted.update(range(max(1, number - context_before),
+                                            min(len(lines), number + context_after) + 1))
+                    rendered = []
+                    for number in sorted(wanted):
+                        if numbered:
+                            separator = ":" if number in hit_lines else "-"
+                            rendered.append(f"{prefix}{number}{separator}{lines[number - 1]}")
+                        else:
+                            rendered.append(prefix + lines[number - 1])
+                    out.append("\n".join(rendered))
                 elif selected:
                     out.append("\n".join(
                         (f"{prefix}{i}:" if numbered else prefix) + ln for i, ln in selected))
@@ -6468,7 +6710,11 @@ class VirtualHost:
             target = self._resolve(operands[-1])
             if target in self.symlinks:
                 if "-f" in args:
-                    return self._resolve(self.symlinks[target])
+                    # `-f` is "canonicalise", i.e. follow the WHOLE chain. Resolving one
+                    # hop returned the intermediate link, so `readlink -f c` answered
+                    # `/tmp/b` while `realpath c` answered `/tmp/a` — two commands, two
+                    # answers about the same path.
+                    return self._resolve_symlinked(self._follow_symlink(target))
                 return self.symlinks[target]
             if target in _SYMLINKS:
                 return posixpath.relpath(_SYMLINKS[target], posixpath.dirname(target))
@@ -6870,6 +7116,10 @@ class VirtualHost:
         max_depth: int | None = None
         min_depth: int | None = None
         newer_than: float | None = None
+        size_test: tuple[str, int] | None = None
+        want_user: str | None = None
+        want_group: str | None = None
+        exec_template: list[str] | None = None
         i = 0
         while i < len(args):
             arg = args[i]
@@ -6893,6 +7143,29 @@ class VirtualHost:
             if arg in {"-newer", "-newerc"}:
                 newer_than = self._mtime_epoch(self._resolve(value)) if value else None
                 i += 2
+                continue
+            if arg == "-size" and value is not None:
+                # `-size` was not a known option, so its VALUE became the search root —
+                # `find /tmp -size +1k` searched a directory called "+1k" and answered
+                # nothing. Same trap as `-maxdepth` in Round A.
+                size_test = _parse_find_size(value)
+                i += 2
+                continue
+            if arg in {"-user", "-group"} and value is not None:
+                if arg == "-user":
+                    want_user = value
+                else:
+                    want_group = value
+                i += 2
+                continue
+            if arg == "-exec":
+                template: list[str] = []
+                cursor = i + 1
+                while cursor < len(args) and args[cursor] not in {";", "\\;"}:
+                    template.append(args[cursor])
+                    cursor += 1
+                exec_template = template or None
+                i = cursor + 1
                 continue
             if arg in {"-maxdepth", "-mindepth"} and value is not None and value.isdigit():
                 # Round A (2026-10-13): `-maxdepth` was not a known option, so its VALUE
@@ -6937,6 +7210,28 @@ class VirtualHost:
                 continue
             if newer_than is not None and self._mtime_epoch(path) <= newer_than:
                 continue
+            if size_test is not None:
+                operator, threshold = size_test
+                if kind == "f":
+                    actual = len(files.get(path, ""))
+                elif kind == "d":
+                    actual = 4096
+                else:
+                    actual = 0
+                if operator == "+" and actual <= threshold:
+                    continue
+                if operator == "-" and actual >= threshold:
+                    continue
+                if operator == "=" and actual != threshold:
+                    continue
+            if want_user is not None or want_group is not None:
+                raw = self._owner_of(path)
+                owner, _, group = raw.partition(":")
+                group = group or _primary_group(owner)
+                if want_user is not None and owner != want_user:
+                    continue
+                if want_group is not None and group != want_group:
+                    continue
             name = posixpath.basename(path)
             if pattern is not None:
                 match = _glob_match(name.lower() if icase else name,
@@ -6949,6 +7244,16 @@ class VirtualHost:
                 # Print under the operand the user gave: real `find /bin -name bash` says
                 # `/bin/bash`, not `/usr/bin/bash`, even though it searches the latter.
                 hits.append(display_root.rstrip("/") + path[len(root.rstrip("/")):])
+        if exec_template is not None:
+            # `-exec` was unimplemented, so `find … -exec ls -l {} \\;` printed the file
+            # list instead of the command's output — a different question's answer.
+            rendered: list[str] = []
+            for hit in sorted(set(hits)):
+                command = " ".join(part.replace("{}", hit) for part in exec_template)
+                chunk = self._execute(command)
+                if chunk:
+                    rendered.append(chunk)
+            return "\n".join(rendered)
         return "\n".join(sorted(set(hits)))
 
 
