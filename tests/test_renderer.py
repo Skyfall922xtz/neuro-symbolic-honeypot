@@ -179,7 +179,10 @@ def test_renderer_unavailable_returns_none_and_engine_falls_back() -> None:
         PROCESSED_DIR, semantic=False, session_id="fb", renderer=rend)
     turn = eng.process("cat /etc/hostname")
     assert turn.llm_used is False
-    assert turn.response == "web-01"          # canned fallback, not an error
+    # A real /etc/hostname ends with a newline, so the file's content (and therefore `cat`'s
+    # stdout) carries one. The transport terminates exactly once, so the client sees one
+    # line either way.
+    assert turn.response.rstrip("\n") == "web-01"   # canned fallback, not an error
     assert eng.rendered_turns == 0
 
 

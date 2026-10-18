@@ -365,6 +365,23 @@ async def _read_bounded_line(reader, *, limit: int, timeout: float, echo=None):
     return finish(), over_limit, False
 
 
+def _write_reply(process, text: str) -> None:
+    """Write one command's stdout to the client, terminated EXACTLY once.
+
+    The reply is the program's bytes. A program whose output already ends in a newline is
+    already terminated — `cat /etc/hostname` prints `web-01\\n` and the next prompt starts on
+    the following line. Appending a second CRLF unconditionally put a blank line after every
+    command whose output ended with a newline, which no real shell does, and that blank line
+    is a fingerprint in its own right.
+    """
+    if not text:
+        return
+    wire = text.replace("\n", "\r\n")
+    if not wire.endswith("\r\n"):
+        wire += "\r\n"
+    process.stdout.write(wire)
+
+
 def _publish_dashboard_event(event_hub, event_type: str, data: dict[str, Any]) -> None:
     """Keep dashboard telemetry best-effort; it must never disrupt an SSH session."""
     if event_hub is None:
@@ -512,7 +529,7 @@ async def _exec_once(process, engine_factory, command: str, event_hub) -> None:
         return
     _publish_dashboard_event(event_hub, "command_observed", _command_event(turn, remote_ip, engine))
     if turn.response:
-        process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
+        _write_reply(process, turn.response)
     _publish_dashboard_event(event_hub, "session_ended",
                              {"session_id": engine.session_id, "remote_ip": remote_ip,
                               "turns": 1, "reason": "exec_complete"})
@@ -617,7 +634,7 @@ async def _interactive_process(
             _publish_dashboard_event(event_hub, "command_observed",
                                      _command_event(turn, remote_ip, engine))
             if turn.response:
-                process.stdout.write(turn.response.replace("\n", "\r\n") + "\r\n")
+                _write_reply(process, turn.response)
             if operator_telemetry:
                 _write_operator_telemetry(process, turn)
             turns += 1
