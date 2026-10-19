@@ -660,36 +660,42 @@ def _tokenize_bash_words(text: str) -> list[tuple[str, bool]]:
     return words
 
 
-# Bash's own `set -o` table (bash 5.x on Ubuntu 22.04). A fabricated subset would read as
-# a partial answer; the real list is short and stable, so it is the one that is printed.
-_SET_OPTIONS_TABLE = (
-    "allexport       off\n"
-    "braceexpand     on\n"
-    "emacs           off\n"
-    "errexit         off\n"
-    "errtrace        off\n"
-    "functrace       off\n"
-    "hashall         on\n"
-    "histexpand      on\n"
-    "history         on\n"
-    "ignoreeof       off\n"
-    "interactive-comments on\n"
-    "keyword         off\n"
-    "monitor         off\n"
-    "noclobber       off\n"
-    "noexec          off\n"
-    "noglob          off\n"
-    "nolog           off\n"
-    "notify          off\n"
-    "nounset         off\n"
-    "onecmd          off\n"
-    "physical        off\n"
-    "pipefail        off\n"
-    "posix           off\n"
-    "privileged      off\n"
-    "verbose         off\n"
-    "vi              off\n"
-    "xtrace          off\n"
+# Bash's own `set -o` list (bash 5.x on Ubuntu 22.04), in bash's own order, with the state
+# an INTERACTIVE login shell starts in. The table is RENDERED from this list rather than
+# stored pre-spaced: bash prints `printf "%-15s\t%s\n"`, so the name is padded to fifteen
+# columns and a TAB follows — the hand-spaced string this replaces was sixteen columns wide
+# and had no tab, a byte-level difference from every real box, and it could not report a
+# flag the session had since changed (`set -e; set -o` answered `errexit off` while the
+# shell was aborting on errors).
+_SET_OPTIONS: tuple[tuple[str, bool], ...] = (
+    ("allexport", False),
+    ("braceexpand", True),
+    ("emacs", True),
+    ("errexit", False),
+    ("errtrace", False),
+    ("functrace", False),
+    ("hashall", True),
+    ("histexpand", True),
+    ("history", True),
+    ("igncr", False),
+    ("ignoreeof", False),
+    ("interactive-comments", True),
+    ("keyword", False),
+    ("monitor", False),
+    ("noclobber", False),
+    ("noexec", False),
+    ("noglob", False),
+    ("nolog", False),
+    ("notify", False),
+    ("nounset", False),
+    ("onecmd", False),
+    ("physical", False),
+    ("pipefail", False),
+    ("posix", False),
+    ("privileged", False),
+    ("verbose", False),
+    ("vi", False),
+    ("xtrace", False),
 )
 
 
@@ -1748,6 +1754,58 @@ _BLOCK_OPENERS = frozenset({"if", "for", "while", "until", "case"})
 _BLOCK_CLOSERS = frozenset({"fi", "done", "esac"})
 _CONSTRUCT_KEYWORDS = _BLOCK_OPENERS
 
+# `name() { ... }` and bash's alternate `function name { ... }` — the second form was in
+# `_define_function`'s docstring but not in its regex, so it answered
+# `bash: function: command not found`.
+_FUNCTION_DEFINITION = re.compile(r"(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{")
+_FUNCTION_KEYWORD_DEFINITION = re.compile(r"function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+
+
+def _embedded_definition(text: str) -> int | None:
+    """Offset of a function definition that begins a LATER statement, or None.
+
+    `x=out; f() { echo hi; }; f` is how a script defines a helper after setting up state.
+    The definition was only recognised at offset 0, so the rest of the line was dispatched
+    as commands: `bash: f(): command not found`, `bash: }: command not found`.
+
+    Only a boundary at BLOCK DEPTH ZERO counts. A definition inside a construct body
+    belongs to that construct (`_execute` recurses into the body, where it is at offset 0),
+    and `for i in 1 2; do …; done; f() { … }` must still be seen after the loop CLOSES —
+    which is why depth is tracked rather than "does the prefix mention a keyword".
+    """
+    quote: str | None = None
+    depth = 0
+    word: list[str] = []
+
+    def flush() -> None:
+        nonlocal depth
+        if not word:
+            return
+        token = "".join(word)
+        word.clear()
+        if token in _BLOCK_OPENERS:
+            depth += 1
+        elif token in _BLOCK_CLOSERS:
+            depth = max(0, depth - 1)
+
+    for index, character in enumerate(text):
+        if quote:
+            if character == quote:
+                quote = None
+        elif character in "'\"":
+            quote = character
+        elif character.isalnum() or character in "_-":
+            word.append(character)
+        else:
+            flush()
+            if character in ";\n" and depth == 0:
+                start = index + 1
+                candidate = text[start:].lstrip()
+                if (_FUNCTION_DEFINITION.match(candidate)
+                        or _FUNCTION_KEYWORD_DEFINITION.match(candidate)):
+                    return start
+    return None
+
 
 def _split_statements(text: str) -> list[str]:
     """Split on `;` at ANY block depth, respecting quotes — the raw statements.
@@ -1879,6 +1937,24 @@ def _split_pipe(argv: list[str]) -> list[list[str]]:
         else:
             stages[-1].append(token)
     return [s for s in stages if s]
+
+
+def _join_lines(chunks: list[str]) -> str:
+    """Join command outputs the way a terminal shows them: one line after another.
+
+    A command whose output already ENDS in a newline (`cat f`, `set -o`, `head`) must not
+    be given a second one. `"\\n".join(...)` did give it one, so `cat f; echo x` printed a
+    blank line between the file and the echo — a shape no shell produces, in the most
+    common compound command there is.
+    """
+    joined = ""
+    for chunk in chunks:
+        if not chunk:
+            continue
+        if joined and not joined.endswith("\n"):
+            joined += "\n"
+        joined += chunk
+    return joined
 
 
 def _stream(text: str, no_newline: bool = False) -> str:
@@ -3436,7 +3512,6 @@ class VirtualHost:
         self._returning = False
         self._breaking = 0
         self._continuing = False
-        self._xtrace_just_enabled = False
 
     def _touch_meta(self, path: str) -> None:
         """Record that `path` was just written: it is now as new as the host's clock."""
@@ -3952,7 +4027,7 @@ class VirtualHost:
             chunk = self._execute(rest) if rest else ""
             if chunk:
                 outputs.append(chunk)
-        return "\n".join(outputs)
+        return _join_lines(outputs)
 
     def _run_case(self, block: str) -> str:
         """Run one `case … in …; esac`, split on `;;` clause separators."""
@@ -4002,7 +4077,7 @@ class VirtualHost:
             chunk = self._execute(part)
             if chunk:
                 outputs.append(chunk)
-        return "\n".join(outputs)
+        return _join_lines(outputs)
 
     def _run_construct(self, block: str) -> str:
         first = block.split()[0] if block.split() else ""
@@ -4060,7 +4135,7 @@ class VirtualHost:
                 if update.strip():
                     self._execute(self._c_update(update.strip()))
             self.last_status = 0
-            return "\n".join(outputs)
+            return _join_lines(outputs)
         for_match = _FOR_LOOP_RE.match(text)
         if for_match:
             var, words, body = for_match.groups()
@@ -4083,7 +4158,7 @@ class VirtualHost:
                 else:
                     self.env[var] = previous
             self.last_status = 0
-            return "\n".join(outputs)
+            return _join_lines(outputs)
         while_match = _WHILE_LOOP_RE.match(text)
         if while_match:
             condition, body = while_match.groups()
@@ -4099,7 +4174,7 @@ class VirtualHost:
                 if self.exit_requested:
                     break
             self.last_status = 0
-            return "\n".join(outputs)
+            return _join_lines(outputs)
         return ""
 
     def _test_condition(self, condition: str) -> bool:
@@ -4199,6 +4274,16 @@ class VirtualHost:
         definition = self._define_function(command)
         if definition is not None:
             return definition
+        # A definition after an earlier statement (`x=out; f() { … }; f`). Checked BEFORE
+        # the construct search, because a body may itself contain `if`/`for` and the
+        # construct search looks anywhere in the line.
+        embedded = _embedded_definition(command)
+        if embedded is not None:
+            prefix = command[:embedded].rstrip(" \t;\n")
+            lead = self._execute(prefix) if prefix else ""
+            defined = self._define_function(command[embedded:].lstrip())
+            if defined is not None:
+                return _join_lines([lead, defined])
         construct = self._expand_construct(command)
         if construct is not None:
             return construct
@@ -4219,9 +4304,6 @@ class VirtualHost:
         outputs: list[str] = []
         self._ran_command = False
         for segment, operator in _split_operators(command):
-            # The command that just enabled `set -x` is not traced itself, and only that
-            # one: bash does not trace the command that turns tracing on.
-            self._xtrace_just_enabled = False
             if self._returning:
                 # `return` ends the function body wherever it appears; without this the
                 # statements after it still ran.
@@ -4297,6 +4379,11 @@ class VirtualHost:
                 stdin = pending
                 self._pending_stdin = None
             stages = _split_pipe(argv)
+            # A pipeline that contains NO stage (`>> 2>&1 |`) leaves the loop below with
+            # nothing to run. The redirect path then read this name unbound and raised
+            # UnboundLocalError OUT of the responder — an attacker typing garbage got a
+            # crash instead of a shell error.
+            no_trailing_newline = False
             for index, stage in enumerate(stages):
                 last = index == len(stages) - 1
                 # A stage that feeds a pipe is handed on the way a real program's stdout is:
@@ -4304,12 +4391,20 @@ class VirtualHost:
                 # `ls /usr/bin` listed 33 entries — the surface's own listing contradicting
                 # its own pipe, and a live AI attacker reported it as critical. The FINAL
                 # stage is left alone, because the transport terminates the reply itself.
+                # Read BEFORE the command runs, because a command may change it: this is
+                # what makes `set +x` traced and `set -x` not.
+                tracing = self.xtrace
                 out = self._answer(stage[0], stage[1:], stdin, piped=not last)
-                if self.xtrace and index == 0 and not self._xtrace_just_enabled:
+                if tracing and index == 0:
                     # bash traces each PROGRAM of a pipeline to stderr before running it,
                     # so `set -x; echo hi 2>&1 | head -1` answers `+ echo hi`. The trace
-                    # rides the pipeline instead of bypassing it.
-                    out = f"+ {' '.join(stage)}\n" + out
+                    # rides the pipeline instead of bypassing it. `tracing` is read BEFORE
+                    # the command runs: `set +x` is itself traced (the flag is still on
+                    # when the line is written) and `set -x` is not (it is still off).
+                    # A SILENT command is traced to one line: bash answers `+ set +x` with
+                    # nothing after it, not a trace line and a blank one.
+                    trace = f"+ {' '.join(stage)}"
+                    out = f"{trace}\n{out}" if out else trace
                 producer = stage[0] if stage else ""
                 # Byte-COPIERS pass their input through unchanged; only line-oriented
                 # producers get the pipe terminator. `cat` was missing here, so
@@ -4401,7 +4496,7 @@ class VirtualHost:
                 outputs.append(stdin)
             if self.exit_requested:
                 break
-        return "\n".join(outputs)
+        return _join_lines(outputs)
 
     # -- expansion ----------------------------------------------------------
     def _expand(self, text: str) -> str:
@@ -7024,7 +7119,9 @@ class VirtualHost:
     def _define_function(self, command: str) -> str | None:
         """Register `name() { ... }` (or `function name { ... }`), or None."""
         text = command.strip()
-        match = re.match(r"(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{", text)
+        match = _FUNCTION_DEFINITION.match(text)
+        if not match:
+            match = _FUNCTION_KEYWORD_DEFINITION.match(text)
         if not match:
             return None
         depth = 0
@@ -7081,53 +7178,107 @@ class VirtualHost:
             self._status_explicit = True
 
     def _set_builtin(self, args: list[str]) -> str:
-        """`set` with FLAGS. Bare `set` prints the variables, as it does in bash."""
+        """`set` with FLAGS. Bare `set` prints the variables, as it does in bash.
+
+        `set +e` / `set +x` / `set +o` are the forms a script uses to turn a flag OFF. They
+        were parsed as POSITIONAL PARAMETERS: `set +e` put "+e" in `$1` and left errexit
+        ON, so `set -e; set +e; false; echo reached` printed nothing — a script that
+        deliberately relaxes the shell had its next failure treated as fatal, and the
+        parameters it never set were visible to `$@`. bash accepts a `+` form for every
+        `-` form, so both are parsed here.
+        """
         if not args:
             return self._env_dump()
-        rest = [a for a in args if not a.startswith("-") or a == "-"]
+        params: list[str] | None = None
         option: str | None = None
-        flags: list[str] = []
+        restore: str | None = None
+        enable: list[str] = []
+        disable: list[str] = []
         index = 0
         while index < len(args):
             token = args[index]
-            if token == "-o":
-                option = args[index + 1] if index + 1 < len(args) else ""
+            if token == "--":
+                params = list(args[index + 1:])
+                break
+            if token == "-":
+                # `set -` turns OFF -v and -x. It is not a positional parameter, so
+                # `set -; echo $#` answers 0, as bash does.
+                disable.extend("xv")
+                index += 1
+                continue
+            if token in {"-o", "+o"}:
+                name = args[index + 1] if index + 1 < len(args) else ""
+                if token == "-o":
+                    option = name
+                else:
+                    restore = name
                 index += 2
                 continue
-            if token.startswith("-") and not token.startswith("--") and len(token) > 1:
-                flags.append(token[1:])
-            elif token == "--":
-                index += 1
-                break
-            index += 1
-        if option == "":
-            return _SET_OPTIONS_TABLE
-        if option == "errexit":
-            self.errexit = True
-            return ""
-        if option == "xtrace":
-            self.xtrace = True
-            self._xtrace_just_enabled = True
-            return ""
-        if option == "noerrexit" or option == "noxtrace":
-            if option == "noerrexit":
-                self.errexit = False
+            if token.startswith("-") and len(token) > 1:
+                enable.extend(token[1:])
+            elif token.startswith("+") and len(token) > 1:
+                disable.extend(token[1:])
             else:
-                self.xtrace = False
-            return ""
-        if rest:
-            self.params = list(rest)
+                params = (params or []) + [token]
+            index += 1
+        if option is not None:
+            return self._set_options_table() if option == "" else self._set_option(option, True)
+        if restore is not None:
+            return (self._set_options_restore() if restore == ""
+                    else self._set_option(restore, False))
+        if params is not None:
+            self.params = params
             self.last_status = 0
             return ""
-        for group in flags:
-            for letter in group:
-                if letter == "e":
-                    self.errexit = True
-                elif letter == "x":
-                    self.xtrace = True
-                    self._xtrace_just_enabled = True
-                elif letter in {"+", " "}:
-                    continue
+        for letter in enable:
+            if letter == "e":
+                self.errexit = True
+            elif letter == "x":
+                self.xtrace = True
+        for letter in disable:
+            # `set +x` is itself traced: bash turns tracing off AFTER writing the trace for
+            # the command that turns it off, so the trace line for `set +x` is expected.
+            if letter == "e":
+                self.errexit = False
+            elif letter == "x":
+                self.xtrace = False
+        self.last_status = 0
+        return ""
+
+    def _option_state(self, name: str, default: bool) -> bool:
+        """The option's CURRENT state. Only errexit and xtrace are enforced, and reporting a
+        static default for those made the table contradict the shell it describes."""
+        if name == "errexit":
+            return self.errexit
+        if name == "xtrace":
+            return self.xtrace
+        return default
+
+    def _set_options_table(self) -> str:
+        """`set -o`: bash's table in bash's own byte format, reflecting the live session."""
+        return "".join(
+            f"{name:<15}\t{'on' if self._option_state(name, default) else 'off'}\n"
+            for name, default in _SET_OPTIONS
+        )
+
+    def _set_options_restore(self) -> str:
+        """`set +o`: the same state as COMMANDS a script can replay (`set -o braceexpand`)."""
+        return "".join(
+            f"set {'-o' if self._option_state(name, default) else '+o'} {name}\n"
+            for name, default in _SET_OPTIONS
+        )
+
+    def _set_option(self, name: str, enabled: bool) -> str:
+        """`set -o NAME` / `set +o NAME`, with bash's error for a name that is not one."""
+        if name not in {option for option, _ in _SET_OPTIONS}:
+            # Locked, or `echo $?` would re-derive 0 from the reply text: bash exits 2.
+            self.last_status = 2
+            self._status_explicit = True
+            return f"bash: set: {name}: invalid option name"
+        if name == "errexit":
+            self.errexit = enabled
+        elif name == "xtrace":
+            self.xtrace = enabled
         self.last_status = 0
         return ""
 
@@ -7919,7 +8070,9 @@ class VirtualHost:
                 for index in range(1, len(lines)):
                     if key(lines[index - 1]) > key(lines[index]):
                         self.last_status = 1
-                        return (f"sort: {operands[0] if operands else '-'}: "
+                        # GNU writes `sort: FILE:LINE: disorder: TEXT` — no space after the
+                        # colon. The spaced form matched no version of coreutils.
+                        return (f"sort: {operands[0] if operands else '-'}:"
                                 f"{index + 1}: disorder: {lines[index]}")
                 self.last_status = 0
                 return ""
@@ -8232,14 +8385,14 @@ class VirtualHost:
                 chunk = self._execute(line)
                 if chunk:
                     outputs.append(chunk)
-            return "\n".join(outputs)
+            return _join_lines(outputs)
         size = batch if batch > 0 else len(words)
         for start_at in range(0, len(words), size):
             line = " ".join(command + words[start_at:start_at + size])
             chunk = self._execute(line)
             if chunk:
                 outputs.append(chunk)
-        return "\n".join(outputs)
+        return _join_lines(outputs)
 
     def _archive(self, executable: str, args: list[str]) -> str:
         """`tar`/`gzip`/`zip` create real entries in the overlay (Round C).
@@ -8675,8 +8828,15 @@ class VirtualHost:
                 # `-links` compares the hard-link count. An unknown option lets its VALUE
                 # become the search root (the `-size` trap), so `-links 2 -name x`
                 # searched a directory literally called "2" and answered nothing.
-                links_test = (value[0] if value[0] in "+-" else "=",
-                              int(value.lstrip("+-")))
+                try:
+                    threshold = int(value.lstrip("+-"))
+                except ValueError:
+                    # GNU answers an error and status 1, in this exact wording. `int()`
+                    # here raised OUT of the responder, and an exception is the loudest
+                    # tell a surface can emit: `find /etc -links abc` was a crash.
+                    self.last_status = 1
+                    return f"find: non-numeric argument to -links: '{value}'"
+                links_test = (value[0] if value[0] in "+-" else "=", threshold)
                 i += 2
                 continue
             if arg == "-regex" and value is not None:

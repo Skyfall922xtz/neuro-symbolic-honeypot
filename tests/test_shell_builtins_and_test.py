@@ -174,28 +174,77 @@ def test_set_x_traces_the_command_it_runs() -> None:
     """`set -x` printed the environment and traced nothing.
 
     bash traces each program of a PIPELINE to stderr before running it, so
-    `set -x; echo hi 2>&1 | head -1` answers `+ echo hi`. The command that turns tracing
-    on is not itself traced.
+    `set -x; echo hi 2>&1 | head -1` answers `+ echo hi`. The trace is written BEFORE the
+    command runs, which is why a `set -x` typed while tracing is already on is itself
+    traced, and the one that turns it on is not.
     """
     host = VirtualHost()
     assert host.run("set -x; echo hi 2>&1 | head -1") == "+ echo hi\n"
-    assert host.run("set -x; echo hi") == "+ echo hi\nhi"
+    # tracing is ON for the rest of this session: bash traces `set -x` itself here.
+    assert host.run("set -x; echo hi") == "+ set -x\n+ echo hi\nhi"
     # a traced `set -o` prints `+ set -o` before its table, exactly as bash does
-    assert "allexport       off" in host.run("set -o")
+    assert host.run("set -o").startswith("+ set -o\nallexport      \toff")
+
+    fresh = VirtualHost()
+    assert fresh.run("set -x; echo hi") == "+ echo hi\nhi"
 
 
 def test_set_o_lists_the_options_in_bashs_own_format() -> None:
     """The option table's columns and states are bash's, not a guess.
 
-    A fabricated subset reads as a partial answer; the real list is short and stable, and
-    `errexit`/`xtrace` must read `off` before either is enabled and `on` after.
+    bash prints `printf "%-15s\t%s\\n"`: the name padded to fifteen columns, then a TAB.
+    The table was hand-spaced to sixteen columns with no tab, which is a byte-level
+    difference from every real box, and `igncr` was missing entirely (27 rows for bash's
+    28). A fabricated subset reads as a partial answer.
     """
     host = VirtualHost()
     table = host.run("set -o")
-    assert "errexit         off" in table
-    assert "xtrace          off" in table
-    assert "braceexpand     on" in table
-    assert "histexpand      on" in table
+    assert "errexit        \toff" in table
+    assert "xtrace         \toff" in table
+    assert "braceexpand    \ton" in table
+    assert "histexpand     \ton" in table
+    # `interactive-comments` is wider than the column: bash follows it with a bare tab.
+    assert "interactive-comments\ton" in table
+    assert len(table.splitlines()) == 28
+
+
+def test_set_o_reports_the_state_the_session_is_actually_in() -> None:
+    """The table answered a STATIC default, so it contradicted the shell it describes.
+
+    `set -e; set -o | grep errexit` answered `off` while the very next failing command
+    aborted — a two-command contradiction, and the same class of defect as the environment
+    dump this builtin replaced.
+    """
+    assert VirtualHost().run("set -e; set -o | grep errexit") == "errexit        \ton"
+    assert VirtualHost().run("set -x; set -o | grep xtrace") == "xtrace         \ton"
+    assert VirtualHost().run("set -e; set +e; set -o | grep errexit") == \
+        "errexit        \toff"
+    assert VirtualHost().run("set -o errexit; false; echo reached") == ""
+
+
+def test_set_plus_forms_turn_a_flag_off_without_touching_the_parameters() -> None:
+    """`set +e` and `set +x` were parsed as POSITIONAL PARAMETERS.
+
+    `set +e` left errexit ON and put "+e" in `$1`: `set -e; set +e; false; echo reached`
+    printed nothing, so a script that deliberately relaxes the shell had its next failure
+    treated as fatal. `set +o` printed nothing at all and made `$#` 1. bash accepts a `+`
+    form for every `-` form.
+    """
+    host = VirtualHost()
+    assert host.run("set -e; set +e; false; echo reached") == "reached"
+    assert host.run("set +e; echo $#") == "0"
+    assert host.run("set -x; set +x; echo hi") == "+ set +x\nhi"
+    # `set -` turns OFF -x/-v and is not a positional parameter
+    assert host.run("set -x; set -; echo hi") == "+ set -\nhi"
+    assert host.run("set -; echo $#") == "0"
+    # an unknown option name is bash's error AND bash's status (2), not a silent success
+    assert host.run("set -o nosuch; echo $?") == "bash: set: nosuch: invalid option name\n2"
+    # `set +o` is the re-executable form of the same table.
+    restore = host.run("set +o")
+    assert "set +o allexport" in restore
+    assert "set -o braceexpand" in restore
+    assert len(restore.splitlines()) == 28
+    assert host.run("set +o; echo $#") == restore + "0"
 
 
 # ------------------------------------------------------------------ functions
@@ -226,6 +275,70 @@ def test_a_function_has_its_own_locals_and_return_status() -> None:
     assert host.run("f() { return 3; }; f; echo $?") == "3"
     # statements after `return` do not run
     assert host.run("f() { echo a; return 1; echo b; }; f") == "a"
+
+
+def test_a_function_can_be_defined_after_another_statement() -> None:
+    """A definition was recognised only at offset 0 of the line.
+
+    `x=out; f() { echo hi; }; f` — how a script defines a helper after setting up state —
+    answered `bash: f(): command not found`, `bash: }: command not found`. A definition
+    after a COMPLETED construct was lost too, which is why the scan tracks block depth
+    rather than looking for a keyword anywhere in the prefix.
+    """
+    host = VirtualHost()
+    assert host.run("x=out; f() { echo hi; }; f") == "hi"
+    assert host.run("for i in 1 2; do echo $i; done; f() { echo z; }; f") == "1\n2\nz"
+    # a body may contain a construct: the definition owns it, the construct does not
+    assert host.run("x=1; f() { if true; then echo A; fi; }; f") == "A"
+    # a definition INSIDE a construct body belongs to that construct
+    assert host.run("if true; then f() { echo B; }; fi; f") == "B"
+    # text inside quotes is not a definition
+    assert host.run("echo 'f() { x; }'") == "f() { x; }"
+
+
+def test_the_function_keyword_form_is_recognised() -> None:
+    """`function f { ... }` was in the docstring but not in the regex.
+
+    It answered `bash: function: command not found` — a keyword bash has accepted since
+    before 2.0, and the form a lot of older scripts are written in.
+    """
+    host = VirtualHost()
+    assert host.run("function f { echo hi; }; f") == "hi"
+    assert host.run("function f() { echo hi; }; f") == "hi"
+
+
+def test_a_malformed_command_answers_instead_of_raising() -> None:
+    """The responder must always REPLY; two inputs raised out of it instead.
+
+    `find /etc -links abc` called `int()` on the option's value — a live ValueError, added
+    with `-links` itself — and `>> 2>&1 |` reached the redirect path with no pipeline stage
+    and read `no_trailing_newline` unbound. An exception is the loudest tell a surface can
+    emit: it is not a wrong answer, it is the absence of one, and it can end the session.
+    """
+    host = VirtualHost()
+    assert host.run("find /etc -links abc -name passwd") == \
+        "find: non-numeric argument to -links: 'abc'"
+    assert host.run(">> 2>&1 |") == ""
+    for command in ("|", ">>", "find /etc -links '' -name x", "find /etc -links -1 -name x"):
+        assert isinstance(host.run(command), str)
+
+
+def test_a_command_that_ends_in_a_newline_does_not_get_a_second_one() -> None:
+    """`cat f; echo x` printed a BLANK LINE between the file and the echo.
+
+    Outputs were joined with `"\\n".join(...)`, so a command whose stdout already ends in a
+    newline (`cat`, `head`, `set -o`) was given another. `cat /etc/passwd; id` is one of the
+    first compound commands anyone types, and no shell answers it with a blank line.
+    """
+    host = VirtualHost()
+    assert host.run("printf 'a\\n' > /tmp/f; cat /tmp/f; echo x") == "a\nx"
+    assert host.run("cat /etc/hostname; echo x") == "web-01\nx"
+    # DOCUMENTED RESIDUAL: bash concatenates byte streams, so a file with NO trailing
+    # newline runs straight into the next output ("ax"). A command's reply here is a string
+    # with no byte-exactness flag, so the join cannot tell `cat` of such a file from `ls`,
+    # whose output does end in a newline. The blank line this test is about is gone; this
+    # one-character difference is the cost of a line-oriented reply model.
+    assert host.run("printf 'a' > /tmp/g; cat /tmp/g; echo x") == "a\nx"
 
 
 # ------------------------------------------------------------------ read

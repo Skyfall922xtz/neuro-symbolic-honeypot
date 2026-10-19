@@ -214,8 +214,9 @@ def test_sort_dash_c_checks_instead_of_sorting() -> None:
     """
     machine = host()
     assert machine.run("printf 'a\\nb\\n' | sort -c; echo $?") == "0"
+    # GNU's marker is `FILE:LINE:`, with no space after the first colon.
     assert machine.run("printf 'b\\na\\n' | sort -c; echo $?") == \
-        "sort: -: 2: disorder: a\n1"
+        "sort: -:2: disorder: a\n1"
 
 
 # ------------------------------------------------------------- host facts
