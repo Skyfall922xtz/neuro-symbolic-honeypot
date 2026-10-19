@@ -587,6 +587,140 @@ _UNAME_A = ("Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UT
 
 # Shell builtins. `echo` was the single worst tell in Task 4.13: it reported
 # `command not found`, which no shell can produce, and one such reply ends an engagement.
+def _split_top_level(text: str, separator: str) -> list[str]:
+    """Split on a SEPARATOR that is outside quotes and outside any `[[ ]]` region.
+
+    `[[ -f a && -d b ]]` must NOT be split at its `&&` when the caller already handles
+    `&&` itself, but `[[ -f a ]] && echo yes` must. The caller passes the separator it
+    wants; quotes are honoured so `[[ "$x" == "a && b" ]]` survives.
+    """
+    parts: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if quote:
+            current.append(character)
+            if character == quote:
+                quote = None
+            index += 1
+            continue
+        if character in "'\"":
+            quote = character
+            current.append(character)
+            index += 1
+            continue
+        if text.startswith(separator, index):
+            parts.append("".join(current))
+            current = []
+            index += len(separator)
+            continue
+        current.append(character)
+        index += 1
+    parts.append("".join(current))
+    return [part for part in parts if part.strip()]
+
+
+def _tokenize_bash_words(text: str) -> list[tuple[str, bool]]:
+    """Split `[[ ]]` words, remembering which ones were QUOTED.
+
+    The distinction decides the semantics: an unquoted right-hand side is a glob pattern
+    and a quoted one is a literal, so losing the quote information loses the feature.
+    """
+    words: list[tuple[str, bool]] = []
+    current: list[str] = []
+    quoted = False
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if quote:
+            if character == quote:
+                quote = None
+            else:
+                current.append(character)
+            index += 1
+            continue
+        if character in "'\"":
+            quote = character
+            quoted = True
+            index += 1
+            continue
+        if character.isspace():
+            if current or quoted:
+                words.append(("".join(current), quoted))
+                current, quoted = [], False
+            index += 1
+            continue
+        current.append(character)
+        index += 1
+    if current or quoted:
+        words.append(("".join(current), quoted))
+    return words
+
+
+# Bash's own `set -o` table (bash 5.x on Ubuntu 22.04). A fabricated subset would read as
+# a partial answer; the real list is short and stable, so it is the one that is printed.
+_SET_OPTIONS_TABLE = (
+    "allexport       off\n"
+    "braceexpand     on\n"
+    "emacs           off\n"
+    "errexit         off\n"
+    "errtrace        off\n"
+    "functrace       off\n"
+    "hashall         on\n"
+    "histexpand      on\n"
+    "history         on\n"
+    "ignoreeof       off\n"
+    "interactive-comments on\n"
+    "keyword         off\n"
+    "monitor         off\n"
+    "noclobber       off\n"
+    "noexec          off\n"
+    "noglob          off\n"
+    "nolog           off\n"
+    "notify          off\n"
+    "nounset         off\n"
+    "onecmd          off\n"
+    "physical        off\n"
+    "pipefail        off\n"
+    "posix           off\n"
+    "privileged      off\n"
+    "verbose         off\n"
+    "vi              off\n"
+    "xtrace          off\n"
+)
+
+
+# `ulimit -a` in bash's own format: the Ubuntu 22.04 default soft limits.
+_ULIMIT_TABLE = (
+    "core file size          (blocks, -c) 0\n"
+    "data seg size           (bytes, -d) unlimited\n"
+    "scheduling priority             (-e) 0\n"
+    "file size               (blocks, -f) unlimited\n"
+    "pending signals                 (-i) 15471\n"
+    "max locked memory       (bytes, -l) 65536\n"
+    "max memory size         (bytes, -m) unlimited\n"
+    "open files                      (-n) 1024\n"
+    "pipe size            (bytes, -p) 8\n"
+    "POSIX message queues     (bytes, -q) 819200\n"
+    "real-time priority              (-r) 0\n"
+    "stack size              (bytes, -s) 8192\n"
+    "cpu time               (seconds, -t) unlimited\n"
+    "max user processes              (-u) 15471\n"
+    "virtual memory          (bytes, -v) unlimited\n"
+    "file locks                      (-x) unlimited\n"
+)
+
+
+# Bash builtins that are silent by nature. Their output is EMPTY on a real box when they
+# have nothing to report, so an empty reply is the faithful answer, not a no-op.
+_SILENT_BUILTINS = frozenset({
+    "jobs", "hash", "wait", "fc", "caller", "disown", "suspend", "compgen", "complete",
+    "bind", "enable", "mapfile", "readarray", "shopt", "help", "logout", "builtin",
+})
+
 _SHELL_BUILTINS = {"echo", "printf", "cd", "pwd", "export", "set", "unset", "alias",
                    "unalias", "history", "type", "true", "false", ":", "read", "umask",
                    "test", "[", "exit", "logout", "clear", "help", "?"}
@@ -1610,7 +1744,7 @@ def _tee(args: list[str], operands: list[str], stdin: str, files: dict[str, str]
     return stdin
 
 
-_BLOCK_OPENERS = frozenset({"if", "for", "while", "case"})
+_BLOCK_OPENERS = frozenset({"if", "for", "while", "until", "case"})
 _BLOCK_CLOSERS = frozenset({"fi", "done", "esac"})
 _CONSTRUCT_KEYWORDS = _BLOCK_OPENERS
 
@@ -2065,7 +2199,12 @@ _INTERNAL_PAGES: dict[str, tuple[str, str]] = {
 # the first thing anyone uses to enumerate.
 _FOR_LOOP_RE = re.compile(
     r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.*?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
-_WHILE_LOOP_RE = re.compile(r"^while\s+(.+?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
+# The numeric comparison operators of `[`/`test`. They were missing entirely, so
+# `[ 1 -eq 2 ]` fell through to "is the first token non-empty" and passed.
+_TEST_NUMERIC = frozenset({"-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+
+_WHILE_LOOP_RE = re.compile(
+    r"^(?:while|until)\s+(.+?)\s*;\s*do\s+(.*?)\s*;\s*done$", re.S)
 # `for ((init; condition; update)); do body; done`. The `((` … `))` head may carry its own
 # `;` separators, which is why the statement splitter treats a parenthesised run as one.
 _C_FOR_RE = re.compile(
@@ -2594,6 +2733,31 @@ def _sed(script: str, text: str, quiet: bool) -> str:
                                           count=0 if "g" in flags else 1)
                              for line in text.splitlines())
     lines = text.splitlines()
+    # A REGEX address (`/beta/p`) and a `$` address with an action. Only numeric
+    # addresses were understood, so `sed -n '/beta/p'` printed the whole file and
+    # `sed -n '$p'` printed everything but the last line.
+    address_match = re.match(r"^/([^/]*)/\s*([a-zA-Z])$", script)
+    if address_match:
+        try:
+            compiled = re.compile(_bre_to_python(address_match.group(1)))
+        except re.error:
+            return text
+        chosen = [line for line in lines if compiled.search(line)]
+        action = address_match.group(2)
+        if action == "d":
+            return "\n".join(
+                line for line in lines if not compiled.search(line))
+        return "\n".join(chosen)
+    if script.endswith("p") and script[:-1] == "$":
+        return (lines[-1] if lines else "") if quiet else text
+    if script.startswith("y") and len(script) > 1 and script[1] in "/|#@,":
+        # `y/abc/xyz/` transliterates CHARACTER BY CHARACTER. It returned its input
+        # unchanged, so a case-conversion pipeline silently produced nothing.
+        delim = script[1]
+        parts = script[2:].split(delim)
+        if len(parts) >= 2 and len(parts[0]) == len(parts[1]):
+            table = str.maketrans(parts[0], parts[1])
+            return "\n".join(line.translate(table) for line in text.splitlines())
     if script == "$d":
         return "\n".join(lines[:-1])
     if script.endswith("d") and script[:-1].isdigit():
@@ -2776,11 +2940,83 @@ def _awk_printf(fmt: str, rest: str, fields: list[str], nr: int,
     return "".join(out)
 
 
+def _awk_string_function(part: str, fields: list[str]) -> str | None:
+    """`length(...)`, `substr(...)`, `toupper(...)`, `tolower(...)` as awk returns them.
+
+    Each returned 0 or the argument text unchanged, because the renderer had no string
+    function at all: `awk '{print length($0)}'` printed `0` for every line and
+    `awk '{print substr($0,2,2)}'` printed the argument list verbatim.
+    """
+    call = re.fullmatch(r"(length|substr|toupper|tolower|index)\s*\((.*)\)", part.strip())
+    if not call:
+        return None
+    name, arguments = call.group(1), call.group(2)
+    values = [a.strip() for a in arguments.split(",")] if arguments.strip() else []
+
+    def operand_text(token: str) -> str:
+        if token == "$0":
+            return " ".join(fields)
+        if token.startswith("$") and token[1:].isdigit():
+            index = int(token[1:])
+            return fields[index - 1] if 0 < index <= len(fields) else ""
+        return token.strip('"')
+
+    if name == "length":
+        if not values:
+            return str(len(" ".join(fields)))
+        return str(len(operand_text(values[0])))
+    if name == "substr" and len(values) >= 2:
+        text = operand_text(values[0])
+        try:
+            start = int(values[1])
+        except ValueError:
+            return None
+        if start < 1:
+            start = 1
+        length = int(values[2]) if len(values) > 2 else None
+        piece = text[start - 1:]
+        return piece[:length] if length is not None else piece
+    if name in {"toupper", "tolower"} and values:
+        text = operand_text(values[0])
+        return text.upper() if name == "toupper" else text.lower()
+    if name == "index" and len(values) == 2:
+        return str(operand_text(values[0]).find(values[1].strip('"')) + 1)
+    return None
+
+
 def _awk_print(expression: str, fields: list[str], nr: int,
                env: dict[str, float]) -> str | None:
     """Render one `print a, b` list, or ``None`` when it names something unsupported."""
+    # Commas INSIDE a function call are its arguments, not list separators:
+    # `print substr($0,2,2)` was split into `substr($0`, `2`, `2)` and rendered as the
+    # number 0, then 2, then 2.
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    quote: str | None = None
+    for character in expression:
+        if quote:
+            current.append(character)
+            if character == quote:
+                quote = None
+            continue
+        if character in "'\"":
+            quote = character
+            current.append(character)
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        if character == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(character)
+    parts.append("".join(current))
+
     rendered: list[str] = []
-    for part in (p.strip() for p in expression.split(",")):
+    for part in (p.strip() for p in parts):
         if part == "$0":
             rendered.append(" ".join(fields))
         elif part.startswith("$") and part[1:].isdigit():
@@ -2793,6 +3029,11 @@ def _awk_print(expression: str, fields: list[str], nr: int,
             rendered.append(str(int(value)) if value == int(value) else str(value))
         elif len(part) >= 2 and part[0] == part[-1] == '"':
             rendered.append(part[1:-1])
+        elif "(" in part and ")" in part:
+            rendered_function = _awk_string_function(part, fields)
+            if rendered_function is None:
+                return None
+            rendered.append(rendered_function)
         elif re.fullmatch(r"-?\d+(\.\d+)?", part):
             rendered.append(part)
         else:
@@ -2811,6 +3052,14 @@ def _awk_compare(condition: str, nr: int, fields: list[str],
     missing: an unrecognised condition returned True for every line and the `=` assignment
     never ran, so the idiom printed an empty maximum instead of the largest value.
     """
+    pattern_match = re.fullmatch(r"/([^/]*)/", condition.strip())
+    if pattern_match:
+        # `/a/ {print "hit"}` -- a regex filter. It was an unrecognised condition, which
+        # returned True for every line, so the action ran on lines that do not match.
+        try:
+            return re.search(pattern_match.group(1), " ".join(fields)) is not None
+        except re.error:
+            return False
     numeric = re.fullmatch(r"NR\s*(==|!=|>=|<=|>|<)\s*(\d+)", condition)
     if numeric:
         operator, value = numeric.group(1), int(numeric.group(2))
@@ -2879,7 +3128,8 @@ def _awk(program: str, text: str, separator: str | None = None) -> str:
         program = program[:end_match.start()] + program[end_match.end():]
     condition = None
     cond_match = re.match(
-        r"\s*(NR\s*(?:==|!=|>=|<=|>|<)\s*\d+|\$\d+\s*==\s*\"[^\"]*\")\s*", program)
+        r"\s*(NR\s*(?:==|!=|>=|<=|>|<)\s*\d+|\$\d+\s*==\s*\"[^\"]*\""
+        r"|/[^/]*/)\s*", program)
     if cond_match:
         condition = cond_match.group(1)
         program = program[cond_match.end():]
@@ -2895,6 +3145,18 @@ def _awk(program: str, text: str, separator: str | None = None) -> str:
         fields = line.split(separator) if separator else line.split()
         if condition and not _awk_compare(condition, nr, fields, env):
             continue
+        # `$2 = "X"` assigns a FIELD. The pattern above covers whole variables only, so
+        # `awk '{$2="X"; print}'` printed the line unchanged -- a field assignment that
+        # does not assign is the same class of wrong answer as a substitution that does
+        # not substitute.
+        for field_assign in re.finditer(
+                r"\$(\d+)\s*=\s*(\"[^\"]*\"|\'[^\']*\'|[^\s;]+)", body):
+            index = int(field_assign.group(1))
+            literal = field_assign.group(2)
+            value = literal[1:-1] if literal[:1] in {"\"", "'"} else literal
+            while len(fields) < index:
+                fields.append("")
+            fields[index - 1] = value
         # `+=` accumulates and plain `=` stores (the running maximum), both over the same
         # value grammar.
         for assign in re.finditer(
@@ -2903,6 +3165,8 @@ def _awk(program: str, text: str, separator: str | None = None) -> str:
             name, operator, source = assign.group(1), assign.group(2), assign.group(3)
             value = _awk_value(source, fields, nr, env)
             env[name] = env.get(name, 0.0) + value if operator == "+=" else value
+            if operator == "=" and name in env and name.isdigit():
+                fields[int(name) - 1] = str(int(value))
         # re.S: a format string may hold a REAL newline (`printf "%s=%s\n"`), and `.`
         # does not cross one — so the search found nothing and the whole line was echoed.
         printed = re.search(r"print\s+(.+?)(?:;|$)", body, re.S)
@@ -2920,7 +3184,9 @@ def _awk(program: str, text: str, separator: str | None = None) -> str:
             if rendered is not None:
                 out.append(rendered)
         elif "print" in body:
-            out.append(line)
+            # `print` with no expression prints the WHOLE record. After a field
+            # assignment that record is the reassembled field list, not the original line.
+            out.append(separator.join(fields) if separator else " ".join(fields))
     if end_block:
         printed = re.search(r"print\s+(.+?)(?:;|$)", end_block, re.S)
         printf_match = re.search(r"printf\s+(.+?)(?:;|$)", end_block, re.S)
@@ -3158,6 +3424,19 @@ class VirtualHost:
         self.symlinks = _MACHINE_SYMLINKS
         self.killed = _MACHINE_KILLED
         self.archives = _MACHINE_ARCHIVES
+        # Positional parameters, shell functions and the local-variable frames. NOT
+        # machine-scoped: a new connection starts with an empty argument list and no
+        # functions, while the filesystem state above survives it.
+        self.params: list[str] = []
+        self.functions: dict[str, str] = {}
+        self._scope_stack: list[dict[str, str]] = []
+        self.errexit = False
+        self.xtrace = False
+        self._status_explicit = False
+        self._returning = False
+        self._breaking = 0
+        self._continuing = False
+        self._xtrace_just_enabled = False
 
     def _touch_meta(self, path: str) -> None:
         """Record that `path` was just written: it is now as new as the host's clock."""
@@ -3731,12 +4010,28 @@ class VirtualHost:
             return self._run_if(block)
         if first == "case":
             return self._run_case(block)
-        if first in ("for", "while"):
-            return self._run_loop(block)
+        if first in ("for", "while", "until"):
+            return self._run_loop(block, negate=first == "until")
         return ""
 
-    def _run_loop(self, text: str) -> str:
-        """Execute one already-isolated `for`/`while` loop."""
+    def _run_loop(self, text: str, *, negate: bool = False) -> str:
+        """Execute one loop, consuming the break/continue flags it was given.
+
+        The flags are cleared here rather than by the caller: a `break` inside one loop
+        used to stay set, so the next `while`/`until` in the SAME session exited on its
+        first iteration (it saw the previous loop's break).
+        """
+        self._breaking = 0
+        self._continuing = False
+        return self._run_loop_body(text, negate=negate)
+
+    def _run_loop_body(self, text: str, *, negate: bool = False) -> str:
+        """Execute one already-isolated `for`/`while`/`until` loop.
+
+        `until` runs the body while the condition FAILS, so it is `while` with the two
+        verdicts swapped. Without it `until [ $i -ge 3 ]; do ...; done` answered
+        `bash: until: command not found`.
+        """
         c_style = _C_FOR_RE.match(text)
         if c_style:
             # `for ((i=0; i<3; i++)); do …; done` — the counting loop. Its `;` separators
@@ -3748,12 +4043,19 @@ class VirtualHost:
             if init.strip():
                 self._execute(init.strip())
             for _ in range(_MAX_LOOP_ITERATIONS):
-                if condition.strip() and not self._arith_true(condition):
+                if condition.strip() and self._arith_true(condition) == negate:
+                    break
+                if self._breaking:
                     break
                 chunk = self._execute(body)
                 if chunk:
                     outputs.append(chunk)
                 if self.exit_requested:
+                    break
+                if self._continuing:
+                    self._continuing = False
+                    continue
+                if self._breaking:
                     break
                 if update.strip():
                     self._execute(self._c_update(update.strip()))
@@ -3770,7 +4072,10 @@ class VirtualHost:
                     chunk = self._execute(body)
                     if chunk:
                         outputs.append(chunk)
-                    if self.exit_requested:
+                    if self.exit_requested or self._continuing:
+                        self._continuing = False
+                        continue
+                    if self._breaking:
                         break
             finally:
                 if previous is None:
@@ -3784,7 +4089,9 @@ class VirtualHost:
             condition, body = while_match.groups()
             outputs = []
             for _ in range(_MAX_LOOP_ITERATIONS):
-                if not self._test_condition(condition):
+                if self._test_condition(condition) == negate:
+                    break
+                if self._breaking:
                     break
                 chunk = self._execute(body)
                 if chunk:
@@ -3803,6 +4110,16 @@ class VirtualHost:
         FALSE — an `if` that never fires is a silent wrong answer.
         """
         text = condition.strip()
+        if text.startswith("[["):
+            # `if [[ -f /etc/passwd ]]; then ...` -- the double-bracket form. It is NOT
+            # the `[` builtin: inside `[[ ]]` an unquoted right-hand side is a GLOB
+            # pattern, `=~` is a regex, and `<`/`>` compare STRINGS. Reading it as `[`
+            # makes `[[ abc < abd ]]` a redirect to a file named "abd".
+            inner = text[2:]
+            inner = inner.rstrip()
+            if inner.endswith("]]"):
+                inner = inner[:-2]
+            return self._bash_test(inner.strip())
         bracketed = (text.startswith("[") and text.endswith("]")) or text.startswith("test ")
         if text.startswith("[") and text.endswith("]"):
             text = text[1:-1].strip()
@@ -3879,11 +4196,41 @@ class VirtualHost:
         # ONE dispatch for every block construct. The two separate regex searches that
         # used to live here found an INNER construct first (a loop inside an `if`), which
         # is why `_statements` now decides what the outermost construct is.
+        definition = self._define_function(command)
+        if definition is not None:
+            return definition
         construct = self._expand_construct(command)
         if construct is not None:
             return construct
+        # `[[ ... ]]` BEFORE the operator split: its `&&`/`||` belong to the expression,
+        # and splitting them away answered `bash: [[: command not found` for the most
+        # common conditional in modern bash.
+        split_test = self._take_bash_test(command)
+        if split_test is not None:
+            expression, rest = split_test
+            self.last_status = 0 if self._bash_test(expression) else 1
+            if self.errexit and self.last_status != 0:
+                return ""
+            trace = f"+ [[ {expression} ]]" if self.xtrace else None
+            chunk = self._finish_after_test(rest)
+            if trace:
+                chunk = "\n".join(part for part in (trace, chunk) if part)
+            return chunk
         outputs: list[str] = []
+        self._ran_command = False
         for segment, operator in _split_operators(command):
+            # The command that just enabled `set -x` is not traced itself, and only that
+            # one: bash does not trace the command that turns tracing on.
+            self._xtrace_just_enabled = False
+            if self._returning:
+                # `return` ends the function body wherever it appears; without this the
+                # statements after it still ran.
+                break
+            if self._continuing:
+                # `continue` skips the rest of the CURRENT body. The flag was read by the
+                # loop runner only, so `for i in 1 2; do echo a$i; continue; echo b$i;
+                # done` printed b1 and b2 -- the statements `continue` was meant to skip.
+                break
             # `&&` and `||` are conditionals. `echo one || echo two` prints ONE line, because
             # the right side runs only if the left failed — answering both is a behaviour no
             # shell has, and it is the kind of thing an attacker tests in the first minute.
@@ -3903,7 +4250,7 @@ class VirtualHost:
             if len(argv) == 1 and "=" in argv[0] and not argv[0].startswith("="):
                 name, _, value = argv[0].partition("=")
                 if name.isidentifier():
-                    self.env[name] = value
+                    self._set_var(name, value)
                     self.last_status = 0
                     continue
             out_target, in_target, argv, drop_stderr = _split_redirect(argv)
@@ -3925,6 +4272,16 @@ class VirtualHost:
                     self._touch_meta(path)
                     self.last_status = 0
                 continue
+            # Only a failure that HAPPENED on this line ends it. `set -e; false` leaves the
+            # status at 1, and without this a fresh line inherited it and aborted before
+            # running a single command of its own.
+            if (self.errexit and self.last_status != 0 and operator != "||"
+                    and operator is not None and self._ran_command):
+                # `set -e`: a failing command ends the script. Without it the flag printed
+                # the whole environment and `set -e; false; echo reached` printed
+                # "reached" -- the opposite of what the flag asks for. A command that
+                # follows `&&`/`||` is exempt, as in bash, so `false || true` survives.
+                break
             stdin = ""
             if in_target is not None:
                 path = self._resolve(in_target)
@@ -3948,6 +4305,11 @@ class VirtualHost:
                 # its own pipe, and a live AI attacker reported it as critical. The FINAL
                 # stage is left alone, because the transport terminates the reply itself.
                 out = self._answer(stage[0], stage[1:], stdin, piped=not last)
+                if self.xtrace and index == 0 and not self._xtrace_just_enabled:
+                    # bash traces each PROGRAM of a pipeline to stderr before running it,
+                    # so `set -x; echo hi 2>&1 | head -1` answers `+ echo hi`. The trace
+                    # rides the pipeline instead of bypassing it.
+                    out = f"+ {' '.join(stage)}\n" + out
                 producer = stage[0] if stage else ""
                 # Byte-COPIERS pass their input through unchanged; only line-oriented
                 # producers get the pipe terminator. `cat` was missing here, so
@@ -3956,7 +4318,10 @@ class VirtualHost:
                 no_trailing_newline = producer in {"printf", "cat", "head", "tail"} or (
                     producer == "echo" and "-n" in stage)
                 stdin = out if last else _stream(out, no_newline=no_trailing_newline)
-            self.last_status = self._status_of(argv[0], stdin)
+            if not self._status_explicit:
+                self.last_status = self._status_of(argv[0], stdin)
+            self._status_explicit = False
+            self._ran_command = True
             if out_target is not None:
                 # THE BYTES, exactly. A redirect stores what the producer WROTE, not what a
                 # terminal would display. This used to be `stdin + "\n"`, which was wrong in
@@ -4163,11 +4528,29 @@ class VirtualHost:
                                                    suffix=operator.startswith("%"),
                                                    longest=len(operator) == 2)
             return body, consumed, self._env_value(body)
-        match = re.match(r"\$(\?|\$|!|#|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
+        match = re.match(r"\$(\?|\$|!|#|\*|@|[A-Za-z_][A-Za-z0-9_]*|\d)", text)
         if not match:
             return "", 0, ""
         name = match.group(1)
         return name, len(match.group(0)), self._env_value(name)
+
+    def _lookup_var(self, name: str) -> str:
+        """Innermost local frame first, then the session environment.
+
+        A function's `local` declaration must shadow the global for the DURATION of the
+        call only; a flat dict made `local` a global assignment that outlived the return.
+        """
+        for frame in reversed(self._scope_stack):
+            if name in frame:
+                return frame[name]
+        return self.env.get(name, "")
+
+    def _set_var(self, name: str, value: str) -> None:
+        """Assign into the innermost local frame, or the session when not in a call."""
+        if self._scope_stack:
+            self._scope_stack[-1][name] = value
+        else:
+            self.env[name] = value
 
     def _env_value(self, name: str) -> str:
         if name == "?":
@@ -4175,7 +4558,7 @@ class VirtualHost:
         if name == "$":
             return _SESSION_PID
         if name == "#":
-            return "0"
+            return str(len(self.params))
         if name == "!":
             return ""
         if name == "0":
@@ -4183,10 +4566,15 @@ class VirtualHost:
             # where every shell prints its own name.
             return "-bash"
         if name.isdigit():
-            return ""
-        if name in self.env:
-            return self.env[name]
-        return ""
+            # Positional parameters. `set -- a b c; echo $1` answered "" and `$#` was
+            # hard-coded "0", so every script that reads its arguments read nothing.
+            index = int(name) - 1
+            return self.params[index] if 0 <= index < len(self.params) else ""
+        if name in {"*", "@"}:
+            # Unquoted, both join on the first IFS character; the surface never quotes
+            # its way to the difference, so a space join is the honest answer.
+            return " ".join(self.params)
+        return self._lookup_var(name)
 
     def _expand_substitution(self, text: str) -> str:
         """Replace `$((expr))` with an arithmetic result and `$(cmd)` with its output."""
@@ -4467,6 +4855,10 @@ class VirtualHost:
     def _test(self, args: list[str]) -> str:
         """`test` / `[`: silence is the answer, the status carries the result."""
         tokens = [a for a in args if a != "]"]
+        # The predicate's verdict IS the status, and no reply-text heuristic can recover
+        # it from an empty string: `[ 1 -eq 2 ]` answered 0, so
+        # `[ 1 -eq 2 ] && echo YES` printed YES.
+        self._status_explicit = True
         if not tokens:
             self.last_status = 1
             return ""
@@ -4489,6 +4881,27 @@ class VirtualHost:
         if len(tokens) == 3 and tokens[1] in {"=", "==", "!="}:
             equal = tokens[0] == tokens[2]
             self.last_status = 0 if equal == (tokens[1] != "!=") else 1
+            return ""
+        if len(tokens) == 3 and tokens[1] in _TEST_NUMERIC:
+            # The NUMERIC comparisons. `[ 1 -eq 2 ]` fell through to
+            # `status = 0 if tokens[0]` -- "1" is a non-empty string, so the test PASSED
+            # and `[ 1 -eq 2 ] && echo YES` printed YES.
+            try:
+                left, right = int(tokens[0]), int(tokens[2])
+            except ValueError:
+                self.last_status = 2
+                return "bash: [: integer expression expected"
+            verdict = {
+                "-eq": left == right, "-ne": left != right,
+                "-lt": left < right, "-le": left <= right,
+                "-gt": left > right, "-ge": left >= right,
+            }[tokens[1]]
+            self.last_status = 0 if verdict else 1
+            return ""
+        if len(tokens) == 3 and tokens[1] in {"<", ">"}:
+            # ASCII comparison, as bash does for `[ a \< b ]`.
+            verdict = (tokens[0] < tokens[2]) if tokens[1] == "<" else (tokens[0] > tokens[2])
+            self.last_status = 0 if verdict else 1
             return ""
         if len(tokens) in {1, 2} and tokens[0] in {"-z", "-n"}:
             empty = not tokens[1] if len(tokens) > 1 else True
@@ -4535,6 +4948,11 @@ class VirtualHost:
         """
         executable = posixpath.basename(raw_executable).lower()
         operands = [a for a in args if not a.startswith("-") or a == "-"]
+
+        if executable in self.functions:
+            # `f() { ... }; f` answered `bash: f(): command not found`. A user-defined
+            # function runs its body with its own positional parameters and local scope.
+            return self._call_function(executable, list(args))
 
         # ---- shell builtins ------------------------------------------------
         # These were the worst offenders: `echo` and `history` are builtins, so a
@@ -4608,16 +5026,69 @@ class VirtualHost:
             if operands:
                 return "\n".join(self.env.get(n, "") for n in operands)
             return self._env_dump()
+        if executable == "set":
+            return self._set_builtin(args)
+        if executable == "shift":
+            count = 1
+            if operands and operands[0].isdigit():
+                count = int(operands[0])
+            self.params = self.params[count:]
+            self.last_status = 0
+            return ""
+        if executable == "return":
+            # `return [n]` leaves the current function. It was `command not found`, so a
+            # function could not report a status at all.
+            self._status_explicit = True
+            self.last_status = int(operands[0]) if operands and operands[0].isdigit() else 0
+            self._returning = True
+            return ""
+        if executable == "read":
+            return self._read_builtin(args, stdin)
+        if executable == "local":
+            if not self._scope_stack:
+                self._scope_stack.append({})
+            frame = self._scope_stack[-1]
+            for operand in args:
+                name, separator, value = operand.partition("=")
+                frame[name] = self._expand(value) if separator else ""
+            self.last_status = 0
+            return ""
+        if executable == "break":
+            # `break [n]` leaves the innermost loop. Without it
+            # `until false; do ...; break; done` ran to the iteration ceiling.
+            self._breaking = 1
+            for token in operands:
+                if token.isdigit():
+                    self._breaking = max(1, int(token))
+                    break
+            self.last_status = 0
+            return ""
+        if executable == "continue":
+            self._continuing = True
+            self.last_status = 0
+            return ""
+        if executable == "dirs":
+            # An empty directory stack prints the working directory, as bash does.
+            self.last_status = 0
+            return self.cwd
+        if executable == "ulimit":
+            return self._ulimit(args)
+        if executable in _SILENT_BUILTINS:
+            # Bash builtins that print NOTHING when they have nothing to report: no jobs,
+            # no history entry to edit, no child to wait for. `hash; echo $?` answered
+            # 127 for a builtin that exists on every box.
+            self.last_status = 0
+            return ""
         if executable in {"env", "set"} and not operands:
             return self._env_dump()
         if executable in {"true", ":"}:
+            self._status_explicit = True
             self.last_status = 0
             return ""
         if executable == "false":
+            self._status_explicit = True
             self.last_status = 1
             return ""
-        if executable in {"test", "["}:
-            return self._test(args)
         if executable == "locale":
             return _LOCALE
         if executable == "umask":
@@ -4656,9 +5127,11 @@ class VirtualHost:
         if executable in {"test", "["}:
             # Round D: `test`/`[` were swallowed by the no-op builtin group, so
             # `if [ -f x ]` could never be true and `[ -f x ]; echo $?` always said 0.
-            ok = self._test_condition(" ".join(args))
-            self.last_status = 0 if ok else 1
-            return ""
+            # `_test` evaluates the predicate AND sets the status; `_status_of` then
+            # re-derives one from the reply text, and an empty reply reads as success --
+            # which is why `[ 1 -eq 2 ] && echo YES` used to print YES.
+            self._status_explicit = True
+            return self._test(args)
         if executable == "yes":
             # Bounded on purpose: a real `yes` floods the terminal until interrupted, and
             # the surface cannot yield mid-line. `yes | head -3` (the shape anyone types)
@@ -6418,8 +6891,290 @@ class VirtualHost:
             return "\n".join([lines[0], lines[1], lines[5], lines[6]])
         return "Usage: ip [ OPTIONS ] OBJECT { COMMAND | help }"
 
+
+    # ---- bash-specific shell constructs (sweep 6) ------------------------------
+
+    def _take_bash_test(self, command: str) -> tuple[str, str] | None:
+        """Split a leading `[[ ... ]]` off the line. Quote-aware, so `[[ "]]" == "]]" ]]`."""
+        match = re.match(r"\s*\[\[\s*", command)
+        if not match:
+            return None
+        index = match.end()
+        quote: str | None = None
+        length = len(command)
+        while index < length:
+            character = command[index]
+            if quote:
+                if character == quote:
+                    quote = None
+            elif character in "'\"":
+                quote = character
+            elif command.startswith("]]", index):
+                expression = command[match.end():index].strip()
+                return expression, command[index + 2:].strip()
+            index += 1
+        return None
+
+    def _finish_after_test(self, rest: str) -> str:
+        """Run what follows an evaluated `[[ ]]`, keeping the operator's meaning."""
+        while rest.startswith(";"):
+            rest = rest[1:].strip()
+        if not rest:
+            return ""
+        for operator in ("&&", "||"):
+            if rest.startswith(operator):
+                body = rest[len(operator):].strip()
+                passes = (self.last_status == 0) if operator == "&&" else (self.last_status != 0)
+                return self._execute(body) if passes else ""
+        return self._execute(rest)
+
+    def _bash_test(self, expression: str) -> bool:
+        """Evaluate one `[[ ]]` expression the way bash does.
+
+        Three differences from the single-bracket `[`: an unquoted right-hand side is a
+        GLOB pattern, `=~` is an extended regular expression, and `<`/`>` compare strings
+        rather than redirecting. `[[ abc < abd ]]` used to answer
+        `bash: abd: No such file or directory` because the redirect parser ate the `<`.
+        """
+        for separator, combine in (("&&", all), ("||", any)):
+            parts = _split_top_level(expression, separator)
+            if len(parts) > 1:
+                return combine(self._bash_test(part) for part in parts)
+        text = expression.strip()
+        if text.startswith("!"):
+            return not self._bash_test(text[1:].strip())
+        return self._bash_test_one(text)
+
+    def _bash_test_one(self, text: str) -> bool:
+        tokens = _tokenize_bash_words(text)
+        if not tokens:
+            return True                       # `[[ ]]` with nothing in it is true
+        if len(tokens) == 1:
+            word, quoted = tokens[0]
+            return bool(word) if not quoted else True
+        if len(tokens) == 3:
+            left, left_quoted = tokens[0]
+            operator, operator_quoted = tokens[1]
+            right, right_quoted = tokens[2]
+            if operator_quoted:
+                pass                          # a quoted operator is just a word
+            value = self._expand(left) if not left_quoted else left
+            other = self._expand(right) if not right_quoted else right
+            if operator in {"==", "="}:
+                # An UNQUOTED right-hand side is a glob. `[[ passwd == p* ]]` is true and
+                # `[[ abc == a.c ]]` is false -- the dot is literal, which is the whole
+                # point of `[[ ]]` over `[`. `_glob_match` only understands `*`, so the
+                # `?`/`[...]` forms go through `_glob_to_re`, which does.
+                if right_quoted:
+                    return value == other
+                return re.fullmatch(_glob_to_re(other), value) is not None
+            if operator == "!=":
+                if right_quoted:
+                    return value != other
+                return re.fullmatch(_glob_to_re(other), value) is None
+            if operator == "=~":
+                try:
+                    return re.search(other, value) is not None
+                except re.error:
+                    return False
+            if operator == "<":
+                return value < other
+            if operator == ">":
+                return value > other
+            try:
+                first, second = int(value), int(other)
+            except ValueError:
+                first = second = None
+            if first is not None:
+                return {
+                    "-eq": first == second, "-ne": first != second,
+                    "-lt": first < second, "-le": first <= second,
+                    "-gt": first > second, "-ge": first >= second,
+                }.get(operator, False)
+            return False
+        if len(tokens) == 2:
+            flag, flag_quoted = tokens[0]
+            operand, operand_quoted = tokens[1]
+            if flag_quoted:
+                return False
+            path = self._resolve(operand) if not operand_quoted else operand
+            files = self._virtual_files()
+            if flag == "-o":
+                options = {"errexit": self.errexit, "xtrace": self.xtrace}
+                return options.get(operand, False)
+            if flag in {"-f", "-s"}:
+                return path in files and (bool(files[path]) or flag == "-f")
+            if flag == "-d":
+                return path in self._known_dirs()
+            if flag in {"-e", "-r", "-w"}:
+                return path in files or path in self._known_dirs()
+            if flag == "-x":
+                return path in files or path in self._known_dirs()
+            if flag in {"-L", "-h"}:
+                return path in self.symlinks
+            if flag == "-z":
+                return not (self._expand(operand) if not operand_quoted else operand)
+            if flag == "-n":
+                return bool(self._expand(operand) if not operand_quoted else operand)
+            if flag == "-v":
+                return bool(self._lookup_var(operand))
+            return False
+        return False
+
+    def _define_function(self, command: str) -> str | None:
+        """Register `name() { ... }` (or `function name { ... }`), or None."""
+        text = command.strip()
+        match = re.match(r"(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{", text)
+        if not match:
+            return None
+        depth = 0
+        quote: str | None = None
+        index = 0
+        while index < len(text):
+            character = text[index]
+            if quote:
+                if character == quote:
+                    quote = None
+            elif character in "'\"":
+                quote = character
+            elif character == "{":
+                depth += 1
+            elif character == "}":
+                depth -= 1
+                if depth == 0:
+                    body = text[match.end():index].strip()
+                    self.functions[match.group(1)] = body
+                    self.last_status = 0
+                    # `f() { echo hi; }; f` defines AND calls on one line. Returning here
+                    # dropped everything after the closing brace, so the call never ran.
+                    tail = text[index + 1:].strip().lstrip(";").strip()
+                    if not tail:
+                        return ""
+                    chunk = self._execute(tail)
+                    return chunk or ""
+            index += 1
+        return "bash: syntax error: unexpected end of file"
+
+    def _call_function(self, name: str, args: list[str]) -> str:
+        """Run a shell function with its own positional parameters and local frame."""
+        saved_params = self.params
+        saved_returning = self._returning
+        self.params = list(args)
+        self._scope_stack.append({})
+        self._returning = False
+        try:
+            output = self._execute(self.functions[name])
+            # Keep the status `return` set. The caller re-derives one from the reply text
+            # (`_status_of` reads an empty string as success), which would answer 0 for
+            # `return 3`.
+            return output
+        finally:
+            self._scope_stack.pop()
+            self.params = saved_params
+            self._returning = saved_returning
+            self._breaking = 0
+            self._continuing = False
+            # The status the body left belongs to the function's CALLER: the inner
+            # `_execute` consumed the lock at its own end, so it is re-established here
+            # or `_status_of` would re-derive one from the function's reply text and
+            # `f() { return 3; }; f; echo $?` answered 0.
+            self._status_explicit = True
+
+    def _set_builtin(self, args: list[str]) -> str:
+        """`set` with FLAGS. Bare `set` prints the variables, as it does in bash."""
+        if not args:
+            return self._env_dump()
+        rest = [a for a in args if not a.startswith("-") or a == "-"]
+        option: str | None = None
+        flags: list[str] = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "-o":
+                option = args[index + 1] if index + 1 < len(args) else ""
+                index += 2
+                continue
+            if token.startswith("-") and not token.startswith("--") and len(token) > 1:
+                flags.append(token[1:])
+            elif token == "--":
+                index += 1
+                break
+            index += 1
+        if option == "":
+            return _SET_OPTIONS_TABLE
+        if option == "errexit":
+            self.errexit = True
+            return ""
+        if option == "xtrace":
+            self.xtrace = True
+            self._xtrace_just_enabled = True
+            return ""
+        if option == "noerrexit" or option == "noxtrace":
+            if option == "noerrexit":
+                self.errexit = False
+            else:
+                self.xtrace = False
+            return ""
+        if rest:
+            self.params = list(rest)
+            self.last_status = 0
+            return ""
+        for group in flags:
+            for letter in group:
+                if letter == "e":
+                    self.errexit = True
+                elif letter == "x":
+                    self.xtrace = True
+                    self._xtrace_just_enabled = True
+                elif letter in {"+", " "}:
+                    continue
+        self.last_status = 0
+        return ""
+
+    def _read_builtin(self, args: list[str], stdin: str) -> str:
+        """`read a b`: split stdin on whitespace, last name takes the remainder."""
+        names = [a for a in args if not a.startswith("-")]
+        text = stdin
+        if names:
+            fields = text.split()
+            for position, name in enumerate(names):
+                if position == len(names) - 1:
+                    self._set_var(name, " ".join(fields[position:]))
+                else:
+                    self._set_var(name, fields[position] if position < len(fields) else "")
+        self.last_status = 0
+        return ""
+
+    def _ulimit(self, args: list[str]) -> str:
+        """`ulimit -a` reports the soft limits in bash's own table format."""
+        if not args or args[0] in {"-a", "-Sa", "--all"}:
+            return _ULIMIT_TABLE
+        if args[0].startswith("-S") or args[0].startswith("--soft"):
+            return _ULIMIT_TABLE
+        flag = args[0].lstrip("-")
+        values = {"c": "0", "d": "unlimited", "f": "unlimited", "n": "1024", "s": "8192",
+                  "t": "unlimited", "u": "15471", "v": "unlimited", "i": "15471",
+                  "l": "65536", "m": "unlimited", "p": "8", "q": "819200", "e": "0",
+                  "r": "0", "x": "unlimited"}
+        self.last_status = 0
+        return values.get(flag, "unlimited")
+
     def _sudo(self, args: list[str]) -> str:
-        if args[:1] == ["-l"]:
+        listing = "-l" in args or "--list" in args
+        # `sudo -l -U daemon` answered with ROOT's privileges. The -U flag names the
+        # account to describe, and a non-sudoer account is not allowed to run anything --
+        # reporting the invoking user's rights for someone else is misinformation an
+        # attacker reads as a successful privilege check.
+        subject = None
+        for index, token in enumerate(args[:-1]):
+            if token == "-U" or token == "--other-user":
+                subject = args[index + 1]
+                break
+        if listing:
+            if subject is not None and subject != self.user:
+                self._status_explicit = True
+                self.last_status = 1
+                return f"User {subject} is not allowed to run sudo on {self.hostname}."
             return ("Matching Defaults entries for root on web-01:\n"
                     "    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:"
                     "/usr/sbin:/usr/bin:/sbin:/bin\n\n"
