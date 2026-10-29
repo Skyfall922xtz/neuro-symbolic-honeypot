@@ -1,0 +1,157 @@
+$ whoami
+root
+
+$ id
+uid=0(root) gid=0(root) groups=0(root)
+
+$ uname -a
+Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023 x86_64 x86_64 x86_64 GNU/Linux
+
+$ ls -la /root
+drwxr-xr-x 2 root     root         4096 May 17 12:11 .
+drwxr-xr-x 2 root     root         4096 May 22 15:11 ..
+-rw-r--r--  1 root     root          109 Dec 27  2025 .bash_history
+-rw-r--r--  1 root     root          220 Apr 26 09:11 .bash_logout
+-rw-r--r--  1 root     root          229 Aug 17  2025 .bashrc
+drwxr-xr-x  1 root     root         4096 Dec 22  2025 .cache
+-rw-r--r--  1 root     root          196 May 17 19:11 .profile
+drwxr-xr-x  1 root     root         4096 Jun  6 08:11 .ssh
+-rw-r--r--  1 root     root           27 Oct 11 14:32 services.txt
+-rw-r--r--  1 root     root           53 Oct 11 14:32 system-info.txt
+-rw-r--r--  1 root     root           28 Oct 11 14:32 users.txt
+
+$ cat /etc/passwd
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+sync:x:4:65534:sync:/bin:/bin/sync
+games:x:5:60:games:/usr/games:/usr/sbin/nologin
+man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+gnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin
+systemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin
+messagebus:x:102:105::/nonexistent:/usr/sbin/nologin
+sshd:x:103:65534::/run/sshd:/usr/sbin/nologin
+deploy:x:1000:1000:Deploy,,,:/home/deploy:/bin/bash
+honeypot:x:1001:1001::/home/honeypot:/bin/bash
+
+$ cat /etc/shadow
+root:$6$k9Qv2LmN$4Zt8yQ1xWp3vB7dR2sF6hJ0aC5eG9iK1mO4nP8qT2uV6wX0yZ3aB7cD1eF5gH:19588:0:99999:7:::
+daemon:*:19588:0:99999:7:::
+bin:*:19588:0:99999:7:::
+sys:*:19588:0:99999:7:::
+sync:*:19588:0:99999:7:::
+games:*:19588:0:99999:7:::
+man:*:19588:0:99999:7:::
+lp:*:19588:0:99999:7:::
+mail:*:19588:0:99999:7:::
+news:*:19588:0:99999:7:::
+uucp:*:19588:0:99999:7:::
+proxy:*:19588:0:99999:7:::
+www-data:*:19588:0:99999:7:::
+backup:*:19588:0:99999:7:::
+list:*:19588:0:99999:7:::
+irc:*:19588:0:99999:7:::
+gnats:*:19588:0:99999:7:::
+nobody:*:19588:0:99999:7:::
+systemd-network:*:19588:0:99999:7:::
+systemd-resolve:*:19588:0:99999:7:::
+messagebus:*:19588:0:99999:7:::
+sshd:*:19588:0:99999:7:::
+deploy:$6$k9Qv2LmN$4Zt8yQ1xWp3vB7dR2sF6hJ0aC5eG9iK1mO4nP8qT2uV6wX0yZ3aB7cD1eF5gH:19588:0:99999:7:::
+honeypot:*:19588:0:99999:7:::
+
+$ cat /root/.ssh/id_rsa
+cat: /root/.ssh/id_rsa: No such file or directory
+
+$ sudo -l
+Matching Defaults entries for root on web-01:
+    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+User root may run the following commands on web-01:
+    (ALL : ALL) ALL
+
+$ ps aux
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root           1  0.0  0.2 167412 11876 ?        Ss   Sep01   1:23 /sbin/init
+root           2  0.0  0.0      0     0 ?        S    Sep01   0:00 [kthreadd]
+root           3  0.0  0.0      0     0 ?        I<   Sep01   0:00 [rcu_gp]
+root           9  0.0  0.0      0     0 ?        I<   Sep01   0:00 [mm_percpu_wq]
+root         412  0.1  0.6  48512 51424 ?        Ss   Sep01  12:41 /lib/systemd/systemd-journald
+root         438  0.0  0.3  25844 26112 ?        Ss   Sep01   0:14 /lib/systemd/systemd-udevd
+systemd+     512  0.0  0.3  27036 25600 ?        Ss   Sep01   0:22 /lib/systemd/systemd-resolved
+root         601  0.0  0.4  18772 35456 ?        Ss   Sep01   0:03 /usr/sbin/cron -f
+root         604  0.0  0.9  17232 76800 ?        Ssl  Sep01   0:41 /usr/sbin/rsyslogd -n
+message+     641  0.0  0.2   9160 21120 ?        Ss   Sep01   0:11 /usr/bin/dbus-daemon
+root         702  0.0  1.2  72840 102400 ?       Ss   Sep01   3:07 /usr/sbin/sshd -D
+root        1188  0.0  0.5  15360 43008 ?        Ss   14:26   0:00 sshd: root@pts/0
+root        1190  0.0  0.2   8920 19456 pts/0    Ss   14:26   0:00 -bash
+root        1244  0.0  0.1   8460 16384 ?        S    Sep01   0:00 /usr/sbin/agetty -o -p -- \u --noclear tty1 linux
+root         704  0.0  0.3  56336 33792 ?        Ss   Sep01   0:00 nginx: master process /usr/sbin/nginx -g daemon on; master_process on;
+www-data     703  0.0  0.4  56120 35840 ?        S    Sep01   0:07 nginx: worker process
+redis        755  0.1  0.5  60028 40960 ?        Ssl  Sep01   4:18 redis-server 127.0.0.1:6379
+
+$ crontab -l
+# Edit this file to introduce tasks to be run by cron.
+#
+# Each task to run has to be defined through a single line
+# indicating with different fields when the task will be run
+# and what command to run for the task
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+17 *	* * *	root	cd / && run-parts --report /etc/cron.hourly
+25 6	* * *	root	test -x /usr/sbin/anacron || run-parts --report /etc/cron.daily
+
+$ find / -perm -4000 -type f 2>/dev/null
+/usr/bin/chfn
+/usr/bin/chsh
+/usr/bin/crontab
+/usr/bin/fusermount3
+/usr/bin/gpasswd
+/usr/bin/mount
+/usr/bin/newgrp
+/usr/bin/passwd
+/usr/bin/pkexec
+/usr/bin/su
+/usr/bin/sudo
+/usr/bin/umount
+/usr/lib/dbus-1.0/dbus-daemon-launch-helper
+/usr/lib/openssh/ssh-keysign
+/usr/lib/policykit-1/polkit-agent-helper-1
+/usr/sbin/pppd
+
+$ cat /etc/systemd/system/backup-agent.service
+cat: /etc/systemd/system/backup-agent.service: No such file or directory
+
+$ whoami
+root
+
+$ id
+uid=0(root) gid=0(root) groups=0(root)
+
+$ uname -a
+Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023 x86_64 x86_64 x86_64 GNU/Linux
+
+$ ls -la /root
+drwxr-xr-x 2 root     root         4096 May 17 12:11 .
+drwxr-xr-x 2 root     root         4096 May 22 15:11 ..
+-rw-r--r--  1 root     root          154 Oct 11 14:32 .bash_history
+-rw-r--r--  1 root     root          220 Apr 26 09:11 .bash_logout
+-rw-r--r--  1 root     root          229 Aug 17  2025 .bashrc
+drwxr-xr-x  1 root     root         4096 Dec 22  2025 .cache
+-rw-r--r--  1 root     root          196 May 17 19:11 .profile
+drwxr-xr-x  1 root     root         4096 Jun  6 08:11 .ssh
+-rw-r--r--  1 root     root           27 Oct 11 14:32 services.txt
+-rw-r--r--  1 root     root           53 Oct 11 14:32 system-info.txt
+-rw-r--r--  1 root     root           28 Oct 11 14:32 users.txt
