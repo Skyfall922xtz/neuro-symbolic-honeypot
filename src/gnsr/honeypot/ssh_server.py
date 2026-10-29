@@ -439,6 +439,14 @@ def _command_event(turn, remote_ip: str, engine=None) -> dict:
         "ttp": turn.ttp,
         "ttp_name": turn.ttp_name,
         "deception_applied": turn.deception_applied,
+        # Round 6b. WHO chose this turn's deception, and whether it was a fallback. The
+        # dashboard renders a badge from these, and Round 7's ablation reads them, so they
+        # have to travel with the event -- `LiveTurn` carries them and `as_dict()` publishes
+        # them, but this payload is built by hand, and omitting them here meant the badge
+        # could never appear: the JS guarded on a field that never arrived.
+        "planner": turn.planner,
+        "planner_fallback": turn.planner_fallback,
+        "policy_rationale": turn.policy_rationale,
         "semantic_used": turn.semantic_used,
         "slm_used": turn.slm_used,
         "llm_used": turn.llm_used,
