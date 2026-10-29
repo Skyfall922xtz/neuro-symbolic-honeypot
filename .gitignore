@@ -34,3 +34,12 @@ Thumbs.db
 
 # --- Agent tooling state (not part of the deliverable) ---
 .workbuddy-ai/
+AGENTS.md
+
+# --- Local scratch / unreproducible artifacts ---
+# Cache snapshots taken before a re-run. The cache itself is committed evidence; a
+# dated .bak of it is not, and the two here are 5 MB of superseded replies.
+*.bak*
+# Charts rendered by hand for a deck. No generator script exists, so they cannot be
+# reproduced from the committed artifacts — the deck build regenerates them instead.
+charts/

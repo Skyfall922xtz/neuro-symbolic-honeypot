@@ -62,7 +62,12 @@ ALLOWED_CLASSES = {"AttackerError", "AttackerModel", "ScriptedAttacker", "StdioA
 
 # The complete import surface this module is allowed. Anything beyond it is a dependency that
 # belongs on the far side of the wire.
-ALLOWED_IMPORTS = {"json", "subprocess", "dataclasses", "typing", "__future__"}
+ALLOWED_IMPORTS = {"json", "subprocess", "dataclasses", "typing", "__future__",
+                   # `collections.Counter` counts the transport's replies. It is pure
+                   # stdlib with no I/O, and the allow-list exists to catch a HEAVY or
+                   # NETWORK dependency (requests, asyncssh, a model client) reaching the
+                   # attacker's wire code -- not to freeze the list of cheap utilities.
+                   "collections"}
 ALLOWED_RELATIVE = {"reasoning.log_parser"}
 
 checks: list[tuple[bool, str, str]] = []

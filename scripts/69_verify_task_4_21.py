@@ -59,8 +59,14 @@ def main() -> int:
         host.run("chmod 999 /etc/passwd")[:60])
     add(host.run("chmod 999 /etc/passwd; echo $?").strip().endswith("1"),
         "and the failure carries a non-zero status")
-    add(host.run("chown 999 /etc/passwd").startswith("chown: invalid user"),
-        "chown validates the owner the same way")
+    # `chown 999` must SUCCEED. coreutils accepts a numeric owner without looking it up, so
+    # the old assertion here ("invalid user: '999'") was pinning a reply no host produces --
+    # and the Task 4.20 owner/group work, which made numeric ids resolve, is what exposed it.
+    add(host.run("chown 999 /etc/passwd") == "",
+        "chown accepts a numeric owner without looking it up",
+        host.run("chown 999 /etc/passwd")[:60])
+    add(host.run("chown nosuchuser /etc/passwd").startswith("chown: invalid user"),
+        "and still rejects an unknown NAME", host.run("chown nosuchuser /etc/passwd")[:60])
     add("cannot access" in host.run("chmod 755 /nonexistent"),
         "a missing target is named, as GNU names it")
 

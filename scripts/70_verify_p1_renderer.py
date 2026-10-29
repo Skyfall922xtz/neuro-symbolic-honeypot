@@ -121,7 +121,11 @@ def main() -> int:
     eng_fb = LiveSessionEngine.from_artifacts(
         PROCESSED_DIR, semantic=False, session_id="fb", renderer=closed)
     t = eng_fb.process("cat /etc/hostname")
-    add(t.llm_used is False and t.response == "web-01",
+    # The canned reply ends in a newline because the FILE does -- every text file on a real
+    # filesystem does, and the surface was normalised to say so. The check's subject is
+    # "no model was used", not the trailing byte, so it strips the terminator rather than
+    # pinning the pre-normalisation string.
+    add(t.llm_used is False and t.response.rstrip("\n") == "web-01",
         "engine falls back to the canned reply with no model",
         f"response={t.response!r}")
 

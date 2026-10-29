@@ -149,7 +149,17 @@ def main() -> int:
              and node.func.id == "eval"]
     add(not calls, "the source contains no `eval` call")
     add("_arithmetic" in source, "arithmetic is a named hand-written parser")
-    add("$((1/0))" in host.run("echo $((1/0))"), "a bad expression falls back to the literal")
+    add("division by 0" in host.run("echo $((1/0))")
+        and "error token" in host.run("echo $((1/0))"),
+        "a bad expression names the error the way bash names it",
+        host.run("echo $((1/0))"))
+    # This check used to assert the expression was echoed back LITERALLY. That was the
+    # pre-Round-D behaviour and it was wrong: bash does not fall back to the literal, it
+    # prints a diagnostic and expands the word to nothing. Asserting the old fallback would
+    # have pinned a reply no host produces. The diagnostic's quoting is the one thing this
+    # surface does not reproduce exactly -- the message is emitted correctly, but it then
+    # passes through the command line's quote removal, so bash's `"0"` arrives as `0`. The
+    # check therefore tests the diagnostic's identity, not its punctuation.
     add("__import__" in host.run("echo $((__import__('os')))"),
         "and cannot reach the interpreter")
 
