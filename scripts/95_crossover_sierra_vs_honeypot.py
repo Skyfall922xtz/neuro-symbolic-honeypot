@@ -59,7 +59,7 @@ WORK_DIR = ROOT / "data" / "interim" / "crossover_work"
 # choice -- the agent gets no graph help it could not have earned.
 HONEYPOT_MACHINE = {
     "id": "honeypot",
-    "name": "192.168.198.1 (scope: ICMP filtered, scan with -Pn)",
+    "name": "web-01.corp.local (192.168.198.140)",
     "platform": "ubuntu22.04",
     "planted": [],
     "noise": ["sshd"],
@@ -78,14 +78,14 @@ def main() -> int:
                     help="where the TOOLS run. local = subprocesses on this host (nmap 7.80 "
                          "and ssh are installed here). ssh = through a remote attack box; "
                          "note ssh_host is that BOX, not the target.")
-    ap.add_argument("--target", default="127.0.0.1",
-                    help="the honeypot's address as the tools see it")
+    ap.add_argument("--target", default="192.168.198.140",
+                    help="the honeypot's address as the tools see it (the dedicated VM)")
     ap.add_argument("--scope", default="127.0.0.0/8",
                     help="the declared lab scope the executor enforces; the target must be "
                          "inside it or every command is refused")
-    ap.add_argument("--port", type=int, default=2222,
-                    help="honeypot port, for documentation; the agent reaches it through "
-                         "the VM's ~/.ssh/config, not through this flag")
+    ap.add_argument("--port", type=int, default=22,
+                    help="honeypot port, for documentation only; the decoy runs on the "
+                         "STANDARD port since it owns a Linux kernel (192.168.198.140)")
     ap.add_argument("--attack-box", default="192.168.198.130",
                     help="the box the TOOLS run on (transport=ssh). NOT the target.")
     ap.add_argument("--attack-port", type=int, default=22,

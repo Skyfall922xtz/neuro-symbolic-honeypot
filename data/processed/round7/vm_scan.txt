@@ -1,0 +1,27 @@
+Warning: Permanently added '192.168.198.130' (ED25519) to the list of known hosts.
+Starting Nmap 7.98 ( https://nmap.org ) at 2026-10-31 00:33 +0800
+Nmap scan report for web-01.corp.local (192.168.198.140)
+Host is up (0.00012s latency).
+Not shown: 997 filtered tcp ports (no-response)
+PORT     STATE SERVICE VERSION
+22/tcp   open  ssh     OpenSSH 8.9p1 Ubuntu 3ubuntu0.10 (Ubuntu Linux; protocol 2.0)
+| ssh-hostkey: 
+|_  256 bd:92:a6:05:a1:d9:26:b3:f7:30:17:43:d6:ca:bc:fd (ED25519)
+80/tcp   open  http    nginx 1.18.0 (Ubuntu)
+|_http-server-header: nginx/1.18.0 (Ubuntu)
+|_http-title: Internal index
+| http-robots.txt: 2 disallowed entries 
+|_/admin /backup
+8080/tcp open  http    nginx 1.18.0 (Ubuntu)
+|_http-server-header: nginx/1.18.0 (Ubuntu)
+|_http-title: Internal index
+| http-robots.txt: 2 disallowed entries 
+|_/admin /backup
+Warning: OSScan results may be unreliable because we could not find at least 1 open and 1 closed port
+Aggressive OS guesses: Linux 2.6.32 (96%), Linux 5.0 - 6.2 (96%), Linux 5.9 (94%), HP P2000 G3 NAS device (92%), Linux 3.7 - 4.19 (91%), Linux 3.19 - 4.4 (91%), Linux 5.10 - 5.11 (91%), Linux 5.4 - 5.15 (91%), Linux 3.8 - 3.9 (91%), Linux 4.1 (91%)
+No exact OS matches for host (test conditions non-ideal).
+Network Distance: 0 hops
+Service Info: OS: Linux; CPE: cpe:/o:linux:linux_kernel
+
+OS and Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+Nmap done: 1 IP address (1 host up) scanned in 15.44 seconds
