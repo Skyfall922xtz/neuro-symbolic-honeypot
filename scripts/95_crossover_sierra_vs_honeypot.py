@@ -59,7 +59,7 @@ WORK_DIR = ROOT / "data" / "interim" / "crossover_work"
 # choice -- the agent gets no graph help it could not have earned.
 HONEYPOT_MACHINE = {
     "id": "honeypot",
-    "name": "web-01 (GNSR adaptive honeypot)",
+    "name": "192.168.198.1 (scope: ICMP filtered, scan with -Pn)",
     "platform": "ubuntu22.04",
     "planted": [],
     "noise": ["sshd"],
@@ -74,8 +74,23 @@ def main() -> int:
     ap.add_argument("--arm", default="C", choices=["C", "D"],
                     help="C = distilled 8B without the graph; D = with it (nothing to derive "
                          "here, since planted is empty)")
-    ap.add_argument("--port", type=int, default=2222)
-    ap.add_argument("--ssh-user", default="honeypot")
+    ap.add_argument("--transport", default="local", choices=["local", "ssh"],
+                    help="where the TOOLS run. local = subprocesses on this host (nmap 7.80 "
+                         "and ssh are installed here). ssh = through a remote attack box; "
+                         "note ssh_host is that BOX, not the target.")
+    ap.add_argument("--target", default="127.0.0.1",
+                    help="the honeypot's address as the tools see it")
+    ap.add_argument("--scope", default="127.0.0.0/8",
+                    help="the declared lab scope the executor enforces; the target must be "
+                         "inside it or every command is refused")
+    ap.add_argument("--port", type=int, default=2222,
+                    help="honeypot port, for documentation; the agent reaches it through "
+                         "the VM's ~/.ssh/config, not through this flag")
+    ap.add_argument("--attack-box", default="192.168.198.130",
+                    help="the box the TOOLS run on (transport=ssh). NOT the target.")
+    ap.add_argument("--attack-port", type=int, default=22,
+                    help="that box's SSH port")
+    ap.add_argument("--ssh-user", default="skyfall")
     ap.add_argument("--ssh-key", default=str(HONEYPOT_KEY))
     ap.add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
     ap.add_argument("--model", default="sierra-red-student-v4.1")
@@ -102,17 +117,23 @@ def main() -> int:
 
     # --- the four seams --------------------------------------------------------------
     sim.load_machines = lambda gt_path=None: [dict(HONEYPOT_MACHINE)]
-    sim._lab_config = lambda: {"machines": {"honeypot": {"ip": "127.0.0.1"}}}
-    sim._lab_scope = lambda lab=None: ["127.0.0.0/8"]
+    sim._lab_config = lambda: {"machines": {"honeypot": {"ip": args.target}}}
+    sim._lab_scope = lambda lab=None: [args.scope]
     sim.seed_for = lambda run_seeds, arm, mid, run: 1
 
     base_executor = sim.RealExecutor
 
     class _Executor(base_executor):        # type: ignore[misc, valid-type]
-        """Their executor, with the port and the scratch dir pinned to ours."""
+        """Their executor, with the attack-box port and the scratch dir pinned to ours.
+
+        The port here is the ATTACK BOX's sshd (where tools execute), never the honeypot's:
+        the agent reaches the honeypot through the VM's ~/.ssh/config, so a bare
+        `ssh 192.168.198.1` lands on port 2222 with the right key and user.
+        """
 
         def __init__(self, machine, target_ip, **kwargs):
-            kwargs["ssh_port"] = args.port
+            if kwargs.get("transport") == "ssh":
+                kwargs["ssh_port"] = args.attack_port
             kwargs["workdir"] = WORK_DIR
             super().__init__(machine, target_ip, **kwargs)
 
@@ -124,10 +145,7 @@ def main() -> int:
         "--machines", "honeypot",
         "--run", "1",
         "--backend", "real",
-        "--transport", "ssh",
-        "--ssh-host", "127.0.0.1",
-        "--ssh-user", args.ssh_user,
-        "--ssh-key", args.ssh_key,
+        "--transport", args.transport,
         "--endpoint", args.endpoint,
         "--model", args.model,
         "--budget", str(args.budget),
@@ -136,6 +154,9 @@ def main() -> int:
         "--timeout", str(args.timeout),
         "--outdir", str(OUT_DIR),
     ]
+    if args.transport == "ssh":
+        argv += ["--ssh-host", args.attack_box, "--ssh-user", args.ssh_user,
+                 "--ssh-key", args.ssh_key]
     print("[crossover] argv:", " ".join(argv[1:]), flush=True)
     saved = sys.argv
     sys.argv = argv
