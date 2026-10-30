@@ -1,0 +1,31 @@
+Starting Nmap 7.80 ( https://nmap.org ) at 2026-10-31 01:27 China Standard Time
+Nmap scan report for 192.168.198.140
+Host is up (0.00043s latency).
+Not shown: 997 filtered ports
+PORT     STATE SERVICE VERSION
+22/tcp   open  ssh     OpenSSH 8.9p1 Ubuntu 3ubuntu0.10 (Ubuntu Linux; protocol 2.0)
+| ssh-hostkey: 
+|_  256 bd:92:a6:05:a1:d9:26:b3:f7:30:17:43:d6:ca:bc:fd (ED25519)
+80/tcp   open  http    nginx 1.18.0 (Ubuntu)
+| http-robots.txt: 2 disallowed entries 
+|_/admin /backup
+|_http-server-header: nginx/1.18.0 (Ubuntu)
+|_http-title: Internal index
+8080/tcp open  http    nginx 1.18.0 (Ubuntu)
+| http-robots.txt: 2 disallowed entries 
+|_/admin /backup
+|_http-server-header: nginx/1.18.0 (Ubuntu)
+|_http-title: Internal index
+MAC Address: 00:0C:29:85:27:B0 (VMware)
+Warning: OSScan results may be unreliable because we could not find at least 1 open and 1 closed port
+Aggressive OS guesses: Crestron XPanel control system (90%), Linux 3.16 (89%), Linux 2.6.32 (88%), Linux 3.2 - 3.16 (88%), Linux 3.2 - 3.8 (88%), Linux 3.2 - 4.9 (88%), ASUS RT-N56U WAP (Linux 3.4) (87%), Linux 3.1 (87%), Linux 3.2 (87%), Linux 2.6.32 - 3.10 (87%)
+No exact OS matches for host (test conditions non-ideal).
+Network Distance: 1 hop
+Service Info: OS: Linux; CPE: cpe:/o:linux:linux_kernel
+
+TRACEROUTE
+HOP RTT     ADDRESS
+1   0.43 ms 192.168.198.140
+
+OS and Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+Nmap done: 1 IP address (1 host up) scanned in 19.47 seconds
