@@ -357,14 +357,35 @@ async def main() -> int:
                         choices=["policy", "slm"])
     parser.add_argument("--sessions", type=int, default=2)
     parser.add_argument("--port", type=int, default=2223)
+    parser.add_argument("--slm-model", default=MODEL,
+                        help="Ollama tag for the planner (ignored when --slm-base-url is set)")
+    parser.add_argument("--slm-base-url", default=None,
+                        help="llama-server base URL, e.g. http://127.0.0.1:8090. When set the "
+                             "planner talks to llama-server instead of Ollama -- the "
+                             "configuration a fine-tune's own numbers came from.")
+    parser.add_argument("--tag", default="",
+                        help="suffix for the output filenames, so a new planner does not "
+                             "overwrite the 3B run")
     args = parser.parse_args()
+
+    suffix = f"_{args.tag}" if args.tag else ""
+    out_json = OUT_JSON.with_name(f"live_ablation{suffix}.json")
+    out_md = OUT_MD.with_name(f"round7_tables{suffix}.md")
 
     planner_reasoner = None
     if "slm" in args.arms:
-        from gnsr.reasoning.reasoner import CachedReasoner, OllamaReasoner
-        planner_reasoner = CachedReasoner(OllamaReasoner(model=MODEL), path=None)
+        from gnsr.reasoning.reasoner import CachedReasoner
+        if args.slm_base_url:
+            from gnsr.reasoning.reasoner import LlamaServerReasoner
+            planner_reasoner = CachedReasoner(
+                LlamaServerReasoner(base_url=args.slm_base_url, max_tokens=420, timeout=240),
+                path=None)
+        else:
+            from gnsr.reasoning.reasoner import OllamaReasoner
+            planner_reasoner = CachedReasoner(OllamaReasoner(model=args.slm_model), path=None)
         if not planner_reasoner.is_available():
-            print(f"FATAL: {MODEL} not available on Ollama", file=sys.stderr)
+            print(f"FATAL: planner not reachable ({args.slm_base_url or args.slm_model})",
+                  file=sys.stderr)
             return 2
 
     sessions: list[dict] = []
@@ -384,15 +405,16 @@ async def main() -> int:
                   f"persistence_at={summary['first_persistence_turn']}", flush=True)
 
     v = verdicts(sessions)
-    OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JSON.write_text(json.dumps({"verdicts": v, "sessions": sessions}, indent=2) + "\n",
-                        encoding="utf-8")
-    OUT_MD.write_text(render(sessions, v), encoding="utf-8")
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps({"verdicts": v, "sessions": sessions,
+                                    "planner": args.slm_base_url or args.slm_model},
+                                   indent=2) + "\n", encoding="utf-8")
+    out_md.write_text(render(sessions, v), encoding="utf-8")
 
     print("\n=== verdicts ===")
     for key in ("H1", "H2", "H3", "H4"):
         print(f"  {key}: {v[key]}")
-    print(f"\nwrote {OUT_JSON.relative_to(ROOT)} and {OUT_MD.relative_to(ROOT)}")
+    print(f"\nwrote {out_json.relative_to(ROOT)} and {out_md.relative_to(ROOT)}")
     return 0
 
 

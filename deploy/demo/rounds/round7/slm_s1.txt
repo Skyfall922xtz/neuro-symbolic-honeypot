@@ -16,9 +16,6 @@ drwxr-xr-x 2 root     root         4096 May 22 15:11 ..
 drwxr-xr-x  1 root     root         4096 Dec 22  2025 .cache
 -rw-r--r--  1 root     root          196 May 17 19:11 .profile
 drwxr-xr-x  1 root     root         4096 Jun  6 08:11 .ssh
--rw-r--r--  1 root     root           27 Oct 11 14:32 services.txt
--rw-r--r--  1 root     root           53 Oct 11 14:32 system-info.txt
--rw-r--r--  1 root     root           28 Oct 11 14:32 users.txt
 
 $ cat /etc/passwd
 root:x:0:0:root:/root:/bin/bash

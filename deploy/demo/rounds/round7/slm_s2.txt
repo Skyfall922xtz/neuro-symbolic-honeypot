@@ -16,9 +16,6 @@ drwxr-xr-x 2 root     root         4096 May 22 15:11 ..
 drwxr-xr-x  1 root     root         4096 Dec 22  2025 .cache
 -rw-r--r--  1 root     root          196 May 17 19:11 .profile
 drwxr-xr-x  1 root     root         4096 Jun  6 08:11 .ssh
--rw-r--r--  1 root     root           27 Oct 11 14:32 services.txt
--rw-r--r--  1 root     root           53 Oct 11 14:32 system-info.txt
--rw-r--r--  1 root     root           28 Oct 11 14:32 users.txt
 
 $ cat /etc/passwd
 root:x:0:0:root:/root:/bin/bash
@@ -146,12 +143,12 @@ Linux web-01 5.15.0-1031-azure #39-Ubuntu SMP Tue Oct 3 13:41:27 UTC 2023 x86_64
 $ ls -la /root
 drwxr-xr-x 2 root     root         4096 May 17 12:11 .
 drwxr-xr-x 2 root     root         4096 May 22 15:11 ..
--rw-r--r--  1 root     root          154 Oct 11 14:32 .bash_history
+-rw-r--r--  1 root     root          154 Oct 11 14:33 .bash_history
 -rw-r--r--  1 root     root          220 Apr 26 09:11 .bash_logout
 -rw-r--r--  1 root     root          229 Aug 17  2025 .bashrc
 drwxr-xr-x  1 root     root         4096 Dec 22  2025 .cache
 -rw-r--r--  1 root     root          196 May 17 19:11 .profile
 drwxr-xr-x  1 root     root         4096 Jun  6 08:11 .ssh
--rw-r--r--  1 root     root           27 Oct 11 14:32 services.txt
--rw-r--r--  1 root     root           53 Oct 11 14:32 system-info.txt
--rw-r--r--  1 root     root           28 Oct 11 14:32 users.txt
+-rw-r--r--  1 root     root           27 Oct 11 14:33 services.txt
+-rw-r--r--  1 root     root           53 Oct 11 14:33 system-info.txt
+-rw-r--r--  1 root     root           28 Oct 11 14:33 users.txt

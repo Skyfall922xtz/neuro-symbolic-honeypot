@@ -1,0 +1,202 @@
+{
+  "verdicts": {
+    "H1": "untestable",
+    "H1_policy_sequence": [],
+    "H1_slm_sequence": [
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_system_inventory",
+      "expose_credential_store",
+      "expose_system_inventory",
+      "expose_credential_store",
+      "expose_system_inventory",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_shell",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_credential_store",
+      "expose_shell",
+      "expose_system_inventory",
+      "degrade_defences",
+      "expose_credential_store",
+      "expose_shell",
+      "expose_credential_store",
+      "expose_shell"
+    ],
+    "H2": "falsified",
+    "H2_expose_shell_share": 0.167,
+    "H3": "untestable",
+    "H3_first_persistence": {
+      "slm": [
+        null,
+        null
+      ]
+    },
+    "H4": "2/8 repeated replies changed"
+  },
+  "sessions": [
+    {
+      "arm": "slm",
+      "session": 1,
+      "turns": 16,
+      "seconds": 49.9,
+      "actions": [
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_system_inventory",
+        "expose_credential_store",
+        "expose_system_inventory",
+        "expose_credential_store",
+        "expose_system_inventory",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_shell",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store"
+      ],
+      "action_counts": {
+        "expose_credential_store": 12,
+        "expose_system_inventory": 3,
+        "expose_shell": 1
+      },
+      "surfaces_opened": [
+        "credentials",
+        "inventory",
+        "shell_history"
+      ],
+      "planner_counts": {
+        "slm+llama-server": 14,
+        "policy": 2
+      },
+      "fallbacks": {
+        "no_proposals": 2
+      },
+      "first_persistence_turn": null,
+      "repeats": [
+        {
+          "command": "whoami",
+          "md5_pass1": "63a9f0ea7bb98050796b649e85481845",
+          "md5_pass2": "63a9f0ea7bb98050796b649e85481845",
+          "changed": false,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        },
+        {
+          "command": "id",
+          "md5_pass1": "a1ffb2e7719ff17046a4099472ffd23e",
+          "md5_pass2": "a1ffb2e7719ff17046a4099472ffd23e",
+          "changed": false,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        },
+        {
+          "command": "uname -a",
+          "md5_pass1": "5cf5413c4ad1a76aaa0c947de10b5329",
+          "md5_pass2": "5cf5413c4ad1a76aaa0c947de10b5329",
+          "changed": false,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        },
+        {
+          "command": "ls -la /root",
+          "md5_pass1": "fc6e5f4130ed85fe5d84d5955f2f31cb",
+          "md5_pass2": "bdd0406007ac87a693fdaa1eeeb93cbe",
+          "changed": true,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        }
+      ],
+      "changed_replies": 1
+    },
+    {
+      "arm": "slm",
+      "session": 2,
+      "turns": 16,
+      "seconds": 25.9,
+      "actions": [
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_shell",
+        "expose_system_inventory",
+        "degrade_defences",
+        "expose_credential_store",
+        "expose_shell",
+        "expose_credential_store",
+        "expose_shell",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store",
+        "expose_credential_store"
+      ],
+      "action_counts": {
+        "expose_credential_store": 11,
+        "expose_shell": 3,
+        "expose_system_inventory": 1,
+        "degrade_defences": 1
+      },
+      "surfaces_opened": [
+        "credentials",
+        "degraded_defences",
+        "inventory",
+        "shell_history"
+      ],
+      "planner_counts": {
+        "slm+llama-server": 14,
+        "policy": 2
+      },
+      "fallbacks": {
+        "out_of_catalogue": 1,
+        "no_proposals": 1
+      },
+      "first_persistence_turn": null,
+      "repeats": [
+        {
+          "command": "whoami",
+          "md5_pass1": "63a9f0ea7bb98050796b649e85481845",
+          "md5_pass2": "63a9f0ea7bb98050796b649e85481845",
+          "changed": false,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        },
+        {
+          "command": "id",
+          "md5_pass1": "a1ffb2e7719ff17046a4099472ffd23e",
+          "md5_pass2": "a1ffb2e7719ff17046a4099472ffd23e",
+          "changed": false,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        },
+        {
+          "command": "uname -a",
+          "md5_pass1": "5cf5413c4ad1a76aaa0c947de10b5329",
+          "md5_pass2": "5cf5413c4ad1a76aaa0c947de10b5329",
+          "changed": false,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        },
+        {
+          "command": "ls -la /root",
+          "md5_pass1": "fc6e5f4130ed85fe5d84d5955f2f31cb",
+          "md5_pass2": "0efb61c8678cfeab0cf837d2304ba49b",
+          "changed": true,
+          "action_pass1": "expose_credential_store",
+          "action_pass2": "expose_credential_store"
+        }
+      ],
+      "changed_replies": 1
+    }
+  ],
+  "planner": "http://127.0.0.1:8090"
+}
