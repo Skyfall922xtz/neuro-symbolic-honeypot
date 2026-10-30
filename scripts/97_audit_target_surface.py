@@ -60,6 +60,10 @@ def main() -> int:
             print(f"{row['port']:>6}  {row['bind']:<16} {row['process'][:22]:<22} "
                   f"{flag} {row['contradicts'] or 'neutral'}")
     print()
+    if args.probe:
+        print("NOTE: a local probe cannot see a remote-scoped firewall rule — Windows does not")
+        print("      filter a host's traffic to its own address. The authoritative check is a")
+        print("      scan from the attack box; this audit answers 'is the address dedicated'.")
     print(f"VERDICT: {result['verdict']}")
 
     out = Path(args.json)

@@ -153,13 +153,28 @@ def audit(host: str, allow: set[int], probe: bool = False) -> dict:
 
     exposed.sort(key=lambda row: row["port"])
     contradictions = [row for row in exposed if row["contradicts"]]
+    live = [row for row in contradictions if row["reachable"] is not False]
+    filtered = [row for row in contradictions if row["reachable"] is False]
+    # The verdict is about BINDING, deliberately. A LOCAL probe cannot see a remote-scoped
+    # firewall rule — Windows does not apply inbound rules to traffic a host sends to its own
+    # address, so connecting from here to 192.168.198.1:135 succeeds even while the same port
+    # is blocked from the lab subnet. A probe-based pass would therefore be a lie on exactly
+    # the deployment it is meant to certify. Binding is the potential exposure, and that is
+    # what decides whether this address is DEDICATED to the persona; the authoritative
+    # reachability check remains a scan from the attack box.
+    if contradictions:
+        verdict = (f"{len(contradictions)} port(s) on this address answer as another host; "
+                   f"a firewall may filter them, but the address is not dedicated")
+    else:
+        verdict = "address is consistent with the persona"
     return {
         "host": host,
         "persona_ports": sorted(allow),
         "listeners_total": len({p for _, p, _ in listeners}),
         "exposed_non_persona": exposed,
         "contradictions": contradictions,
+        "reachable_contradictions": live,
+        "filtered_contradictions": filtered,
         "consistent": not contradictions,
-        "verdict": ("address is consistent with the persona" if not contradictions else
-                    f"{len(contradictions)} exposed port(s) contradict the persona"),
+        "verdict": verdict,
     }
