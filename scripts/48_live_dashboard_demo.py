@@ -56,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--slm-model", default=DEFAULT_OLLAMA_MODEL,
                         help=f"Ollama chat model for --slm (default: {DEFAULT_OLLAMA_MODEL})")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--strict-address", action="store_true",
+                        help="refuse to start when the bind address also answers as another "
+                             "host (see scripts/97_audit_target_surface.py); default is to "
+                             "warn loudly")
     return parser
 
 
@@ -143,6 +147,39 @@ async def serve(args: argparse.Namespace) -> None:
         await dashboard.close()
 
 
+def preflight_address(host: str, persona: set[int], *, strict: bool) -> None:
+    """Warn — or refuse — when the bind address answers as a different host.
+
+    Round 7c's scan of the honeypot's address returned twelve open ports, of which two were
+    the deception, plus `NetBIOS name: SKYFALL` from the real Windows host on the same
+    address. The agent then investigated the real machine and never reached a lure. A decoy
+    that shares an address with the operator's services is detected at the NETWORK layer,
+    before any file is read, so the check runs BEFORE the listener is created.
+
+    Only ports that actively contradict the persona fail the check; a neutral port (the web
+    lure on 80/8080, say) is reported by the audit but does not block a start.
+    """
+    from gnsr.honeypot.surface import audit
+
+    result = audit(host, persona)
+    if result["consistent"]:
+        return
+    detail = "\n".join(f"  {row['port']:>6}  {row['process'][:20]:<20} {row['contradicts']}"
+                       for row in result["contradictions"])
+    message = (
+        f"\n{'=' * 74}\n"
+        f"ADDRESS CONTRADICTS THE PERSONA — {result['verdict']}\n"
+        f"{result['host']} also answers as:\n{detail}\n\n"
+        f"An attacker sees this in one scan and the decoy loses before any file is read.\n"
+        f"Fix it with scripts/98_scope_target_surface.ps1, or bind the honeypot to an\n"
+        f"address nothing else uses.\n"
+        f"{'=' * 74}\n"
+    )
+    if strict:
+        raise ValueError(message)
+    print(message, file=sys.stderr)
+
+
 def main() -> int:
     args = build_parser().parse_args()
     logging.basicConfig(
@@ -150,6 +187,7 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(message)s",
     )
     try:
+        preflight_address(args.ssh_host, {args.ssh_port}, strict=args.strict_address)
         asyncio.run(serve(args))
     except KeyboardInterrupt:
         print("\nLive dashboard and SSH demo stopped.")

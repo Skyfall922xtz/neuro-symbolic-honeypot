@@ -493,3 +493,42 @@ def test_model_error_is_named_and_the_turn_still_answers() -> None:
     assert turn.planner == "policy"
     assert turn.planner_fallback == "error:RuntimeError"
     assert turn.action and turn.response
+
+
+# ---------------------------------------------------------------------------
+# Round 7c: "the semantic arm contributed nothing" has four causes and they
+# all used to report the same bare `semantic_used=False`.
+# ---------------------------------------------------------------------------
+def test_semantic_status_names_why_the_arm_was_absent() -> None:
+    local = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="sem-disabled", semantic=False)
+    turn = local.process("whoami")
+    assert turn.semantic_used is False
+    assert turn.semantic_status == "disabled", "not configured must say so"
+
+    class _Dead:
+        available = True
+        last_error = "ConnectionError"
+
+        def scores(self, query: str, top_k: int = 5) -> dict:
+            return {}
+
+    dead = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="sem-dead", semantic=False)
+    dead.semantic = _Dead()
+    dead_turn = dead.process("whoami")
+    assert dead_turn.semantic_used is False
+    assert dead_turn.semantic_status == "failed:ConnectionError"
+    assert dead_turn.as_dict()["semantic_status"] == "failed:ConnectionError"
+
+    class _NoIndex:
+        available = False
+        last_error = None
+
+        def scores(self, query: str, top_k: int = 5) -> dict:
+            return {}
+
+    empty = LiveSessionEngine.from_artifacts(
+        PROCESSED_DIR, session_id="sem-none", semantic=False)
+    empty.semantic = _NoIndex()
+    assert empty.process("whoami").semantic_status == "unavailable"

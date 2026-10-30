@@ -52,6 +52,10 @@ class SemanticArm:
     model: str = "bge-m3"
     _cache: dict[str, dict[str, float]] = field(default_factory=dict, repr=False)
     _failures: int = field(default=0, repr=False)
+    # The exception TYPE of the most recent failure, cleared on the next success. Carried so
+    # a turn can say WHY the arm did not contribute, instead of reporting the same
+    # `semantic_used=False` a deliberately disabled arm reports.
+    last_error: str | None = field(default=None, repr=False)
 
     @classmethod
     def load(cls, processed_dir: Path, *, model: str | None = None) -> "SemanticArm":
@@ -92,7 +96,15 @@ class SemanticArm:
 
     @property
     def healthy(self) -> bool:
-        """False once a query has failed — the caller can stop asking."""
+        """False once a query has failed — the caller can stop asking.
+
+        Kept for callers that want a cheap pre-check, but it must NOT be the gate on the
+        only path that can clear the failure: `healthy` is False exactly when `scores`
+        would be the thing to reset it, so a session that gated on this was granular-only
+        permanently after ONE transient embedding error, with nothing recorded to say so.
+        That is the defect this pair of properties now avoids: `available` gates the call,
+        `_failures` records the history.
+        """
         return self.available and self._failures == 0
 
     def scores(self, query: str, top_k: int = DEFAULT_TOP_K) -> dict[str, float]:
@@ -108,11 +120,19 @@ class SemanticArm:
             ranked = dict(ss.rank_from_scores(best)[:top_k])
         except Exception as exc:  # Ollama down, model missing, dim mismatch
             self._failures += 1
+            self.last_error = type(exc).__name__
             LOG.warning(
-                "semantic query failed (%s); degrading to granular-only for this session",
+                "semantic query failed (%s); degrading to granular-only for this command",
                 type(exc).__name__,
             )
             return {}
+        # A success CLEARS the failure history. Without this, the first transient error was
+        # permanent: `healthy` went False, `_fuse` stopped calling, and nothing could ever
+        # set it back. The arm was inert for the rest of the session and every turn reported
+        # a bare `semantic_used=False`, which is exactly what a deliberately disabled arm
+        # reports — a broken instrument indistinguishable from a working one.
+        self._failures = 0
+        self.last_error = None
         if len(self._cache) < MAX_CACHE:
             self._cache[query] = ranked
         return ranked

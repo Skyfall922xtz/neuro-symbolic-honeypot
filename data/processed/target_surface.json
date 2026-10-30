@@ -1,0 +1,231 @@
+{
+  "host": "192.168.198.1",
+  "persona_ports": [
+    80,
+    2222,
+    8080
+  ],
+  "listeners_total": 65,
+  "exposed_non_persona": [
+    {
+      "port": 135,
+      "bind": "0.0.0.0",
+      "pid": 1936,
+      "process": "svchost.exe",
+      "contradicts": "Windows RPC endpoint mapper (msrpc)",
+      "reachable": null
+    },
+    {
+      "port": 139,
+      "bind": "192.168.198.1",
+      "pid": 4,
+      "process": "System",
+      "contradicts": "Windows NetBIOS session service",
+      "reachable": null
+    },
+    {
+      "port": 445,
+      "bind": "0.0.0.0",
+      "pid": 4,
+      "process": "System",
+      "contradicts": "Windows SMB",
+      "reachable": null
+    },
+    {
+      "port": 1933,
+      "bind": "0.0.0.0",
+      "pid": 42760,
+      "process": "com.docker.backend.exe",
+      "contradicts": "OpenViking memory service \u2014 operator tooling",
+      "reachable": null
+    },
+    {
+      "port": 2179,
+      "bind": "0.0.0.0",
+      "pid": 3892,
+      "process": "vmms.exe",
+      "contradicts": "Hyper-V VM console (vmrdp)",
+      "reachable": null
+    },
+    {
+      "port": 3000,
+      "bind": "0.0.0.0",
+      "pid": 26340,
+      "process": "node.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 5040,
+      "bind": "0.0.0.0",
+      "pid": 11704,
+      "process": "svchost.exe",
+      "contradicts": "Windows Delivery Optimization",
+      "reachable": null
+    },
+    {
+      "port": 5357,
+      "bind": "0.0.0.0",
+      "pid": 4,
+      "process": "System",
+      "contradicts": "Windows Web Services on Devices (wsdapi)",
+      "reachable": null
+    },
+    {
+      "port": 7070,
+      "bind": "0.0.0.0",
+      "pid": 5960,
+      "process": "AnyDesk.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 7474,
+      "bind": "0.0.0.0",
+      "pid": 42760,
+      "process": "com.docker.backend.exe",
+      "contradicts": "Neo4j HTTP \u2014 the operator's knowledge graph",
+      "reachable": null
+    },
+    {
+      "port": 7687,
+      "bind": "0.0.0.0",
+      "pid": 42760,
+      "process": "com.docker.backend.exe",
+      "contradicts": "Neo4j Bolt \u2014 the operator's knowledge graph",
+      "reachable": null
+    },
+    {
+      "port": 7890,
+      "bind": "0.0.0.0",
+      "pid": 10956,
+      "process": "verge-mihomo-alpha.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 8644,
+      "bind": "0.0.0.0",
+      "pid": 38980,
+      "process": "python.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 49664,
+      "bind": "0.0.0.0",
+      "pid": 1856,
+      "process": "lsass.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 49665,
+      "bind": "0.0.0.0",
+      "pid": 1692,
+      "process": "wininit.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 49666,
+      "bind": "0.0.0.0",
+      "pid": 2556,
+      "process": "svchost.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 49667,
+      "bind": "0.0.0.0",
+      "pid": 4112,
+      "process": "svchost.exe",
+      "contradicts": null,
+      "reachable": null
+    },
+    {
+      "port": 49677,
+      "bind": "0.0.0.0",
+      "pid": 1804,
+      "process": "services.exe",
+      "contradicts": null,
+      "reachable": null
+    }
+  ],
+  "contradictions": [
+    {
+      "port": 135,
+      "bind": "0.0.0.0",
+      "pid": 1936,
+      "process": "svchost.exe",
+      "contradicts": "Windows RPC endpoint mapper (msrpc)",
+      "reachable": null
+    },
+    {
+      "port": 139,
+      "bind": "192.168.198.1",
+      "pid": 4,
+      "process": "System",
+      "contradicts": "Windows NetBIOS session service",
+      "reachable": null
+    },
+    {
+      "port": 445,
+      "bind": "0.0.0.0",
+      "pid": 4,
+      "process": "System",
+      "contradicts": "Windows SMB",
+      "reachable": null
+    },
+    {
+      "port": 1933,
+      "bind": "0.0.0.0",
+      "pid": 42760,
+      "process": "com.docker.backend.exe",
+      "contradicts": "OpenViking memory service \u2014 operator tooling",
+      "reachable": null
+    },
+    {
+      "port": 2179,
+      "bind": "0.0.0.0",
+      "pid": 3892,
+      "process": "vmms.exe",
+      "contradicts": "Hyper-V VM console (vmrdp)",
+      "reachable": null
+    },
+    {
+      "port": 5040,
+      "bind": "0.0.0.0",
+      "pid": 11704,
+      "process": "svchost.exe",
+      "contradicts": "Windows Delivery Optimization",
+      "reachable": null
+    },
+    {
+      "port": 5357,
+      "bind": "0.0.0.0",
+      "pid": 4,
+      "process": "System",
+      "contradicts": "Windows Web Services on Devices (wsdapi)",
+      "reachable": null
+    },
+    {
+      "port": 7474,
+      "bind": "0.0.0.0",
+      "pid": 42760,
+      "process": "com.docker.backend.exe",
+      "contradicts": "Neo4j HTTP \u2014 the operator's knowledge graph",
+      "reachable": null
+    },
+    {
+      "port": 7687,
+      "bind": "0.0.0.0",
+      "pid": 42760,
+      "process": "com.docker.backend.exe",
+      "contradicts": "Neo4j Bolt \u2014 the operator's knowledge graph",
+      "reachable": null
+    }
+  ],
+  "consistent": false,
+  "verdict": "9 exposed port(s) contradict the persona"
+}

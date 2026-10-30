@@ -9014,6 +9014,10 @@ class LiveTurn:
     ttp_name: str | None = None
     deception_applied: bool = False
     semantic_used: bool = False
+    # WHY the semantic arm did or did not contribute: "used" | "disabled" (not configured) |
+    # "unavailable" (no index) | "failed:<Type>" (embedding call raised) | "empty_blend".
+    # `semantic_used` alone cannot tell a design decision from a dead embedding server.
+    semantic_status: str = "disabled"
     slm_used: bool = False
     llm_used: bool = False
     # Task 5.2. Copy mode (the default) rephrases a reply the host already computed;
@@ -9063,6 +9067,7 @@ class LiveTurn:
             "ttp_name": self.ttp_name,
             "deception_applied": self.deception_applied,
             "semantic_used": self.semantic_used,
+            "semantic_status": self.semantic_status,
             "slm_used": self.slm_used,
             "closed": self.closed,
             "posture": self.posture,
@@ -9243,7 +9248,7 @@ class LiveSessionEngine:
         return observed
 
     def _fuse(self, verdict, command: str) -> tuple:
-        """Fuse the semantic arm into BOTH granular aggregations. Returns (verdict, used).
+        """Fuse the semantic arm into BOTH granular aggregations. Returns (verdict, used, why).
 
         Task 4.7 measured the two aggregations as serving different jobs: the max-product
         *possibility* ranks better (AURC 0.737 vs 0.804 for the consensus) while the
@@ -9251,16 +9256,30 @@ class LiveSessionEngine:
         (ECE 0.022 vs 0.632). So both are fused and both are carried forward — the
         possibility drives the ranking and the planner, the consensus is what gets reported
         as the confidence.
+
+        The third element exists because "the arm contributed nothing" had four different
+        causes that all reported as a bare `semantic_used=False`: not configured, index
+        missing, embedding call failed, and blend empty. Round 7 recorded `semantic_used`
+        on no turn at all, so three arms were described as "granular-only" without being
+        able to say whether that was the design or a dead embedding server. A status that
+        cannot distinguish a decision from a failure is the same defect class as an
+        under-counting stat.
+
+        The gate is `available`, NOT `healthy`: `healthy` goes False on the first failure
+        and guards the only call that can clear it, so a single transient error made the
+        arm inert for the rest of the session and nothing could ever re-enable it.
         """
-        if self.semantic is None or not self.semantic.healthy:
-            return verdict, False
+        if self.semantic is None:
+            return verdict, False, "disabled"
+        if not self.semantic.available:
+            return verdict, False, "unavailable"
         raw = self.semantic.scores(command)
         if not raw:
-            return verdict, False
+            return verdict, False, f"failed:{self.semantic.last_error or 'empty'}"
         sem = normalized(raw)
         fused = self._blend(verdict.memberships, sem)
         if not fused:
-            return verdict, False
+            return verdict, False, "empty_blend"
         fused_consensus = self._blend(verdict.consensus, sem)
         return verdict_from_memberships(
             fused,
@@ -9269,7 +9288,7 @@ class LiveSessionEngine:
             kg=self.kg,
             matched_granules=verdict.matched_granules,
             consensus=fused_consensus,
-        ), True
+        ), True, "used"
 
     def _apply_slm(self, verdict, command: str) -> tuple:
         """Blend the model's ranking into the membership. Returns (verdict, used).
@@ -9468,7 +9487,7 @@ class LiveSessionEngine:
 
         # 1+2. granular classification, then semantic fusion, then optional SLM ranking
         observed = classify(row, self.ref, self.kg)
-        observed, semantic_used = self._fuse(observed, normalized_command)
+        observed, semantic_used, semantic_status = self._fuse(observed, normalized_command)
         observed, slm_used = self._apply_slm(observed, normalized_command)
         # The PATH prior goes LAST on purpose: the semantic arm embeds the command TEXT, and
         # for `cat /etc/hostname` it scores the same credential-access reading the granular
@@ -9641,6 +9660,7 @@ class LiveSessionEngine:
             ttp_name=self.kg.name(top[0]) if (self.kg and top) else None,
             deception_applied=deception_applied,
             semantic_used=semantic_used,
+            semantic_status=semantic_status,
             slm_used=slm_used,
             llm_used=llm_used,
             llm_generated=llm_generated,
