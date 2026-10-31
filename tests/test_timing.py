@@ -150,11 +150,37 @@ def test_a_deterministic_responder_is_flagged_as_too_regular() -> None:
 
 
 def test_the_fake_surface_is_caught() -> None:
+    """The surface is caught for not paying for the I/O its commands imply.
+
+    This used to also assert `implausibly_fast_disk_command`, and that assertion was
+    asserting the runner's speed rather than the surface. The tell compares an ABSOLUTE
+    floor (0.5 ms) against the responder's own overhead, so it can only fire when the
+    machine is fast enough that a no-I/O reply lands under half a millisecond. Measured on
+    a GitHub Actions runner: `VirtualHost().run` takes **0.81 ms** with no disk involved —
+    above the floor, so the tell correctly stays silent and the test failed.
+
+    `no_disk_penalty` is the transport-independent reading of the same fact, and it fires.
+    The tell itself is still covered, deterministically, by
+    `test_an_instant_responder_is_implausibly_fast` below.
+    """
     report = measure(VirtualHost().run, name="VirtualHost", repeats=5)
     assert report.errors == []
     assert "no_disk_penalty" in report.tells
-    assert "implausibly_fast_disk_command" in report.tells
     assert report.disk_work_evident is False
+
+
+def test_an_instant_responder_is_implausibly_fast() -> None:
+    """The fast-floor tell needs a responder that is fast on ANY machine.
+
+    A no-op lambda is microseconds, orders of magnitude under the 0.5 ms floor even on a
+    loaded shared runner, so this pins the tell without depending on the hardware. It is
+    the test `test_the_fake_surface_is_caught` cannot be: `VirtualHost` does real work
+    (classification), and on a slow machine that work alone exceeds the floor.
+    """
+    report = measure(lambda command: "ok", name="instant", repeats=5)
+    assert report.errors == []
+    assert report.floor_is_implausible is True, report.floor_ms
+    assert "implausibly_fast_disk_command" in report.tells
 
 
 def test_the_penalty_is_a_difference_not_a_ratio() -> None:

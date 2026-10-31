@@ -22,7 +22,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 5 — Contribution (inference layer, rendering behind it, fidelity instrument) | W10+ | ✅ **delivered** (5.1–5.6) |
 | 6 — Live adversarial program + the model in the decision role | W10+ | 🔶 **in progress** (Rounds A–D, 5, 6, 7c run) |
 
-**Suite: 876 tests pass locally, 4 skipped.** In CI it is **846 passed / 34 skipped** — the 28
+**Suite: 877 tests pass locally, 4 skipped.** In CI it is **847 passed / 34 skipped** — the 28
 extra skips are tests that need `data/raw/`, which is gitignored, so a fresh clone cannot run
 them and they skip rather than fail. **42/42 gates green, 1303/1306 individual checks**, with one
 gate recording three weaknesses it refuses to call fatal.
@@ -457,7 +457,7 @@ See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list, d
 src/gnsr/       package, one subpackage per phase (kg, granular, reasoning, honeypot, eval)
 agents/         out-of-process adversaries on the JSON wire (reply_reader, llm_reader)
 scripts/        numbered CLI entry points (run one chunk at a time); 101 files
-tests/          pytest (40 files, 876 passing locally)
+tests/          pytest (40 files, 877 passing locally)
 data/raw/       GITIGNORED — STIX bundle, Atomic Red Team, models
 data/processed/ committed evidence artifacts (small JSON/CSV)
 reports/        per-task verification reports + the final report (55 files)
