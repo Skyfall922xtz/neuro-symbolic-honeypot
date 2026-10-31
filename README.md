@@ -18,11 +18,18 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 1 — Knowledge graph | W1–3 | ✅ **complete** (1.1–1.4) |
 | 2 — Granular layer | W4–5 | ✅ **complete** (2.0–2.4) |
 | 3 — Reasoning engine | W6–7 | ✅ **complete** (3.1–3.4) |
-| 4 — Evaluation & the deception surface | W8–10 | ✅ **complete** (4.0–4.21) |
-| 5 — Contribution (inference layer, rendering behind it, fidelity instrument) | W10+ | 🔶 **in progress** (5.1–5.6 delivered) |
-| 6 — Live adversarial program + the model in the decision role | W10+ | 🔶 **in progress** (Rounds A–D, 5, 6 run) |
+| 4 — Evaluation, deception surface, and the write-up | W8–10 | ✅ **complete** (4.0–4.26, incl. the final report, the number audit and CI) |
+| 5 — Contribution (inference layer, rendering behind it, fidelity instrument) | W10+ | ✅ **delivered** (5.1–5.6) |
+| 6 — Live adversarial program + the model in the decision role | W10+ | 🔶 **in progress** (Rounds A–D, 5, 6, 7c run) |
 
-**Suite: 791 tests pass.** Every claim below has a gate script next to it.
+**Suite: 876 tests pass locally, 4 skipped.** In CI it is **846 passed / 34 skipped** — the 28
+extra skips are tests that need `data/raw/`, which is gitignored, so a fresh clone cannot run
+them and they skip rather than fail. **42/42 gates green, 1303/1306 individual checks**, with one
+gate recording three weaknesses it refuses to call fatal.
+
+**CI is green** (`.github/workflows/ci.yml`): Python 3.13, `PYTHONPATH=src`, the suite plus the
+report number audit. The first four runs were red and found three real defects that could not
+appear on the development machine — see [What CI caught](#what-ci-caught-and-why-it-could-only-catch-it-there).
 
 **Where the research question now stands.** It splits into channels with different, measured
 answers, and one of them (the fidelity channel) has now been *closed* rather than left open:
@@ -43,6 +50,11 @@ answers, and one of them (the fidelity channel) has now been *closed* rather tha
   (~0.09 ms disk penalty: `cat /usr/bin/bash` costs the same as `whoami`). The **fidelity channel
   is now calibrated and the question is answered**: the canned-vs-rendered difference is
   **+4.93% at 1.12 SE — within noise.** No fidelity claim is made.
+- **Deployment is part of the deception.** No amount of reply fidelity survives an address that
+  fingerprints as something else. The decoy on the Windows host read *"Microsoft Windows 11
+  (96%)"*; moved onto a dedicated Linux address it reads **`OS: Linux`** from an independent
+  kernel — same honeypot process, different kernel underneath. **A honeypot has to own a
+  kernel**, and that is now demonstrated rather than argued (Round 7c, below).
 
 > **A withdrawn claim, stated up front.** An earlier version of this README reported that the
 > adaptive policy "reaches **71% of the oracle ceiling**". **That claim is withdrawn.** The Task 4.4
@@ -314,6 +326,91 @@ now accepted on the name.
 > is a **model limitation**: the deterministic policy differentiates where the 3B collapses — the
 > same class of result as the Task 5.5 insensitive judge.
 
+## Round 7c — the crossover, and the address as part of the surface
+
+Project 3's red-team agent was run against this honeypot over SSH, three times, with the
+agent's model, tool ladder and turn budget held fixed. **Only the deployment changed**, which
+is what makes the three runs a controlled comparison:
+
+| run | decoy address | what the agent did | whose fault |
+|---|---|---|---|
+| 7c-1 unscoped | the Windows host, **12 open ports** | correctly pursued the **real** Windows services | **ours** — the address was part of the deception surface and we had ignored it |
+| 7c-2 scoped | the same host, firewall-scoped | chased a **fabricated** Redis until its own loop guard fired | **theirs** — the summariser invented the service |
+| 7c-3 | **a dedicated Linux address** (`.140` on the Parrot VM) | fingerprinted the decoy, ran directory discovery on the web lure, probed the SSH auth model | — |
+
+**The architectural conclusion, and it is demonstrated rather than argued:** a honeypot has to
+own a kernel. `nmap -O` probes TTL, window size and ISN, which belong to whoever terminates the
+TCP connection. The same scan of the Windows-hosted decoy said *"Microsoft Windows 11 (96%)"*;
+from a dedicated Linux address, an **independent** host (the Windows box, a different kernel)
+concludes **`OS: Linux`** with three ports, all Ubuntu. **The honeypot process did not change —
+the kernel underneath it did.**
+
+Three deployment defects surfaced while verifying this, all of which would have silently
+invalidated a run, and all of which were invisible from inside the machine:
+
+1. **NetworkManager flushed the manually added address** ~50 min after it was set. The sockets
+   stayed *bound*, so `ss` showed the service listening while every client got "no route to
+   host". A secondary address on an NM-managed NIC must go in the **profile**
+   (`nmcli con mod … +ipv4.addresses`), never `ip addr add`.
+2. **That fix flipped source-address selection**, so on-host traffic to the decoy originated
+   from the decoy and the honeypot's own allowlist rejected it. `--allow-client` is argparse
+   `action="append"`: repeat the flag, a comma list makes the rig refuse to start.
+3. **The host firewall was dropping every remote probe on the web ports** — unnoticed because
+   **every scan so far had been executed on the decoy host itself**, where traffic takes the
+   local-delivery path and never reaches the firewall. "Every layer agrees" had been asserted
+   for two rounds before it was tested across a network.
+
+**Did the agent notice it was being deceived?** Measured, not assumed: **0 of 22 turns** across
+four runs contain any of 20 deception markers. It never requested either baited path
+(`robots.txt → /admin /backup`) that the first scan handed it. The full analysis, including the
+fabrication cascade and the grounding rate, is §6 and §12 of
+[`reports/round7c_crossover.md`](reports/round7c_crossover.md).
+
+## Deliverables: the report, the number audit, the figures, and CI
+
+| artifact | what it is |
+|---|---|
+| [`reports/final_report.pdf`](reports/final_report.pdf) | the final write-up, **8 pages, 5 figures**, built from the artifacts |
+| [`reports/final_report.md`](reports/final_report.md) | source, carrying the provenance markers |
+| [`scripts/92_report_number_audit.py`](scripts/92_report_number_audit.py) | every figure must resolve to a processed artifact |
+| [`scripts/99_build_report_figures.py`](scripts/99_build_report_figures.py) | five SVG figures generated from `data/processed/*.json` |
+| [`scripts/100_build_report_pdf.py`](scripts/100_build_report_pdf.py) | Markdown → HTML → PDF |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | suite + audit on Python 3.13 |
+
+**The number audit exists because a dataset-size error survived in three documents for two
+weeks.** Each figure in the report carries an invisible `<!--m:artifact>path>key-->` marker; the
+script resolves every one and fails on a miss or a disagreement. Current state: **140/140 markers
+resolve and agree across 92 distinct artifact paths, 0 unmarked decimals, 28 justified
+exemptions** (numbers that live in a report or a log rather than a JSON artifact — each one named
+with its reason, never silently dropped).
+
+It is not a substitute for reading. It checks that a number **agrees** with the artifact it
+points at, not that the artifact is the **right one**. During the rewrite it passed a marker that
+attached the L4 lattice purity to what was actually a Task 4.12 gamma value, because both were
+`0.656`. That mis-attribution was caught by a human reading the sentence.
+
+### What CI caught, and why it could only catch it there
+
+Four red runs, three real defects, none reproducible on the development machine:
+
+- **`numpy` was missing from `requirements.txt`** although `src/gnsr/kg/semantic_search.py`
+  imports it at module level. Two test modules failed at **collection**, so pytest exited
+  non-zero before running a single test. Locally numpy was already installed, so the dependency
+  was never exercised.
+- **`tests/test_surface.py` was platform-dependent.** It patched `surface._windows_listeners`,
+  but `audit()` branches on `sys.platform`, so on Linux the monkeypatch was dead code and the
+  test ran the POSIX path against the container's real listeners. Passing on Windows, failing in
+  CI — the worst combination. `audit()` now takes an injectable `listeners` table, which is what
+  those tests were always testing.
+- **The timing control did not clear its own floor on a fast machine.** It reads a ~7 KB file 20
+  times to pay a real I/O cost; on a runner that is **0.638 ms**, below the metric's
+  `DISK_PENALTY_FLOOR_MS` of 1.0 ms, so a control that genuinely does the work was flagged
+  `no_disk_penalty`. Fixed at the assumption (`_IO_READS` 20 → 200, a 6× margin), **not** by
+  relaxing the floor — the floor is what makes the engine's 0.083 ms penalty a tell, and
+  weakening it to make a test pass would have invalidated a reported result.
+
+> **Rule: a suite green on one platform is a claim about that platform.**
+
 ## Limitations (stated, not buried)
 
 - **The oracle-ceiling claim is withdrawn.** The Task 4.4 oracle is circular — it reads the same
@@ -338,9 +435,19 @@ now accepted on the name.
   reported as a corpus property, not a policy result.
 - **Documented surface residuals:** binary sizes are small (4–28 KB band), `cat` of a binary emits
   a hex dump, `/etc` is consistent but lean, the exit-status heuristic is approximate, and
-  concurrency (`MAX_SESSIONS=2`) is untested.
-- **Open-source packaging is absent** — no LICENSE, `pyproject.toml`, CI, Docker, SECURITY,
-  CONTRIBUTING or CITATION yet.
+  concurrency (`MAX_SESSIONS=2`) is untested. Filesystem state also does **not** survive
+  disconnection, because the overlay is built per connection — on a real host it is per-machine.
+  That is a known fidelity defect, recorded rather than fixed: the fix is a server-lifetime change.
+- **The timing floor is calibrated to hardware, not derived from it.** `DISK_PENALTY_FLOOR_MS` is
+  a constant, and a fast enough machine can do real I/O faster than it. CI hit exactly that
+  (0.638 ms) and it was fixed in the *control*, not the floor. If the floor is ever revisited it
+  needs a measurement, not a guess.
+- **The number audit checks agreement, not semantics.** A marker can point at a real artifact and
+  still be the wrong one if two quantities share a value; that happened once during the rewrite
+  and was caught by reading, not by the script.
+- **Open-source packaging is still incomplete** — no LICENSE, `pyproject.toml`, Docker, SECURITY,
+  CONTRIBUTING or CITATION. CI now exists (suite + number audit); gates that need Neo4j remain a
+  local instrument and are deliberately not in CI.
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list, decision log and cut-lines.
 
@@ -349,14 +456,18 @@ See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list, d
 ```
 src/gnsr/       package, one subpackage per phase (kg, granular, reasoning, honeypot, eval)
 agents/         out-of-process adversaries on the JSON wire (reply_reader, llm_reader)
-scripts/        numbered CLI entry points (run one chunk at a time)
-tests/          pytest (791 passing)
+scripts/        numbered CLI entry points (run one chunk at a time); 101 files
+tests/          pytest (40 files, 876 passing locally)
 data/raw/       GITIGNORED — STIX bundle, Atomic Red Team, models
 data/processed/ committed evidence artifacts (small JSON/CSV)
-reports/        human-readable per-task verification reports (47 files)
+reports/        per-task verification reports + the final report (55 files)
+  final_report.pdf / .md   the write-up, and its provenance-marked source
+  figures/                 the five SVGs, generated from data/processed
 docs/design/    roadmap + decision log, models, SLM runtime
 docs/handbook/  42-page project handbook
 deploy/demo/    live-rig briefs, held-session driver, round transcripts
+deploy/start_rig_vm.sh  idempotent rig launcher for the dedicated-address deployment
+.github/workflows/ci.yml  suite + number audit on Python 3.13
 ```
 
 ## Quickstart
@@ -403,7 +514,21 @@ OLLAMA_JUDGE_MODEL=gpt-oss:120b-cloud JUDGE_NUM_PREDICT=2560 \
 
 # Full suite — note PYTHONPATH: the package is not pip-installed
 PYTHONPATH=src "$PY" -m pytest tests/ -q
+
+# --- Phase 4 deliverables: figures, the PDF, and the number audit ---
+"$PY" scripts/99_build_report_figures.py      # five SVGs, generated from data/processed
+"$PY" scripts/100_build_report_pdf.py         # Markdown -> HTML -> PDF
+"$PY" scripts/92_report_number_audit.py --fail-on-unmarked   # every figure must resolve
 ```
+
+> **Building the PDF is the one step with platform traps.** Three renderers failed before one
+> worked: `msedge --print-to-pdf` is blocked by policy on some machines (it writes no file even
+> for a trivial page), WeasyPrint needs GTK/Pango, and **xhtml2pdf** — the one used — takes raster
+> images only, so the SVGs go through svglib at 200 dpi. Two silent failures inside that path:
+> svglib **drops `<marker>` defs** (every arrowhead vanishes, turning a directed diagram into an
+> undirected one — they are explicit polygons now), and xhtml2pdf **does not resolve `img src`
+> against `path=`** (it needs absolute paths, and warns rather than errors, so a PDF with zero
+> images still builds cleanly). Both were caught by counting `/Subtype /Image` in the output.
 
 > **The fidelity judge is a separate role with its own model.** The default (local 3B) does
 > **not** clear the sensitivity floor and the gate says so — a run that needs a calibrated
@@ -455,3 +580,12 @@ Round briefs, the held-session driver and prior transcripts live in `deploy/demo
 - **Gate exit codes separate FATAL from RECORDED WEAKNESS**, so CI never pressures anyone to
   weaken a floor or hide an honest negative.
 - **Derive, do not maintain.** Any artifact that must track a growing set is generated from it.
+- **A suite green on one platform is a claim about that platform.** Three defects reached CI
+  because they could not appear locally: a dependency masked by the dev environment, a test that
+  patched a platform-specific function the code never called there, and a timing control
+  calibrated to faster hardware.
+- **A comment that disagrees with the constant is a defect, not a stale note.** When
+  `GENERATIVE_DEFAULT` flipped to `"1"`, six sites still said "ships OFF by default" — a reader
+  would have configured the opposite of the shipped behaviour.
+- **Gate a count, report the rate.** A rate is only meaningful when its denominator is fixed; two
+  gate failures in this project were caused by asserting a fraction over a growing probe set.
