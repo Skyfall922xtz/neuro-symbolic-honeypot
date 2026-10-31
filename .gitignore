@@ -43,3 +43,7 @@ AGENTS.md
 # Charts rendered by hand for a deck. No generator script exists, so they cannot be
 # reproduced from the committed artifacts — the deck build regenerates them instead.
 charts/
+
+# slidep build caches (regenerated from final_deck/slides/*.slide)
+.cache/
+.slidep/
