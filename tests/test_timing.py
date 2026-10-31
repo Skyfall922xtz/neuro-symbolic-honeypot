@@ -39,6 +39,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gnsr.eval.timing import (  # noqa: E402
+    DISK_PENALTY_FLOOR_MS,
     DISK_TOUCHING,
     MEMORY_ONLY,
     CommandTiming,
@@ -59,7 +60,14 @@ from gnsr.honeypot.live_session import VirtualHost  # noqa: E402
 _IO_SOURCE = Path(__file__).resolve()
 # Enough repeated reads that the disk-touching mean sits well above the tell floors
 # (`DISK_PENALTY_FLOOR_MS` = 1.0 ms, `IMPLAUSIBLE_FLOOR_MS` = 0.5 ms) on any warm cache.
-_IO_READS = 20
+#
+# 20 reads was NOT enough, and the assumption behind it was wrong. Measured on a GitHub
+# Actions runner: 20 reads of this ~7 KB file cost 0.638 ms, so a control that genuinely
+# pays for its I/O was flagged `no_disk_penalty` and `implausibly_fast_disk_command`.
+# The floor is a property of the metric; the control has to clear it on the fastest
+# machine that runs the suite, not on the developer's. 200 reads costs ~6 ms on the same
+# runner — a 6x margin — and is still nothing next to the suite's runtime.
+_IO_READS = 200
 
 
 def _honest(host: VirtualHost):
@@ -98,9 +106,10 @@ def test_the_control_that_pays_for_io_is_clean() -> None:
     """
     report = measure(_honest(VirtualHost()), name="control", repeats=5)
     assert report.errors == []
-    # The control's disk-touching mean is real I/O cost, far above the 1.0 ms floor; the
-    # claim is that the metric sees it and raises no tell, which the metric decides.
-    assert report.disk_penalty_ms > 1.0, report.disk_penalty_ms
+    # The control's disk-touching mean is real I/O cost, above the floor the metric itself
+    # uses. Asserting against the constant rather than a literal keeps the test and the
+    # instrument from drifting apart: if the floor moves, this moves with it.
+    assert report.disk_penalty_ms > DISK_PENALTY_FLOOR_MS, report.disk_penalty_ms
     assert report.tells == [], report.tells
     assert report.disk_work_evident is True
 
