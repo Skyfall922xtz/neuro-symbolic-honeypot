@@ -146,6 +146,8 @@ region and 66.0% in the boundary.
 
 ## 4. Methods
 
+![Figure 1. System architecture. Data artifacts feed a rough-fuzzy granular layer; four scoring arms are compared; the controller uses boundary size to pick the next deception action, and the surface reports back into the observation layer.](figures/fig1_architecture.svg)
+
 ### 4.1 Observation representation
 
 Each record becomes an observation vector over coarsened condition attributes: platform
@@ -169,6 +171,8 @@ recomputed.
 | L3 +executor+elevation | 4 | 128 | 30 | 0.497<!--m:metrics_consolidated>granule_lattice>L3 +executor+elevation>mean_purity--> | 14.7 |
 | L4 +network+pipe+path | 7 | 403 | 172 | 0.656<!--m:metrics_consolidated>granule_lattice>L4 +network+pipe+path>mean_purity--> | 4.7 |
 | L5 full condition set | 9 | 830 | 548 | 0.818<!--m:metrics_consolidated>granule_lattice>L5 full condition set>mean_purity--> | 2.3 |
+
+![Figure 2. Mean granule purity and granule count across the five levels of the lattice. Purity rises with specificity while granules shrink, which is why the finest level is nearly useless as a decision aid.](figures/fig2_lattice.svg)
 
 Purity rises monotonically with specificity, which is the expected behaviour and also the
 reason the lattice alone is not a solution. The finest level is nearly pure and nearly
@@ -247,6 +251,8 @@ semantic set measures the budget, not the method. Containment is reported at bud
 | FULL: granular + 3B re-rank | 0.106<!--m:ablation>full_corpus>FULL_ONLINE>closed>top1--> | 0.186<!--m:ablation>full_corpus>FULL_ONLINE>closed>top3--> | 0.327<!--m:ablation>full_corpus>D>closed>containment_at>10--> | 0.106<!--m:ablation>full_corpus>FULL_ONLINE>closed>top1--> |
 | S: semantic retrieval | 0.231<!--m:ablation>full_corpus>S>closed>top1--> | 0.377<!--m:ablation>full_corpus>S>closed>top3--> | 0.495<!--m:ablation>full_corpus>S>closed>containment_at>10--> | 0.209<!--m:ablation>full_corpus>S>open>top1--> |
 
+![Figure 3. Top-1, top-3 and containment@10 by arm under the closed label space. Semantic retrieval leads on every metric; the symbolic and model re-ranks sit on top of the granular score without moving it.](figures/fig3_ablation.svg)
+
 The static floor sits at 0.020<!--m:ablation>full_corpus>A>closed>top1-->. Granular reasoning beats it by a factor of five, so the
 granular layer is doing real work. It nonetheless loses to semantic retrieval on every
 metric, and loses by a wide margin at top-1.
@@ -270,6 +276,8 @@ full test set of 416<!--m:metrics_consolidated>dataset>split_test--> observation
 | semantic procedure | 0.202<!--m:calibration>signals>semantic_procedure>accuracy--> | 0.607<!--m:calibration>signals>semantic_procedure>mean_confidence--> | 0.406<!--m:calibration>signals>semantic_procedure>ece--> | 0.319<!--m:calibration>signals>semantic_procedure>brier--> | 0.699<!--m:calibration>signals>semantic_procedure>aurc--> |
 | fused | 0.243<!--m:calibration>signals>fused>accuracy--> | 0.594<!--m:calibration>signals>fused>mean_confidence--> | 0.352<!--m:calibration>signals>fused>ece--> | 0.292<!--m:calibration>signals>fused>brier--> | 0.635<!--m:calibration>signals>fused>aurc--> |
 
+![Figure 4. AURC by signal, lower is better. Max-product granular is the worst-calibrated signal in the system; consensus is the best-calibrated weak signal, and fusion takes the best AURC overall.](figures/fig4_calibration.svg)
+
 The fused signal is both the most accurate and the best-ranked by selective risk. The
 granular max-product score is the worst, and its ECE of 0.632<!--m:calibration>signals>granular>ece--> explains why: it reports a
 mean confidence of 0.760<!--m:calibration>signals>granular>mean_confidence--> while being correct 12.7% of the time. A system that is confidently
@@ -287,6 +295,8 @@ genuinely well-calibrated weak signal, and the fusion takes advantage of that.
 | fixed stall | 0.000<!--m:metrics_consolidated>closed_loop>fixed stall>completion_rate--> | 0.000<!--m:metrics_consolidated>closed_loop>fixed stall>completion_rate--> | 1.000<!--m:metrics_consolidated>closed_loop>fixed stall>abandon_rate--> | 3.00<!--m:metrics_consolidated>closed_loop>fixed stall>mean_dwell_turns--> |
 | granular adaptive | 0.415<!--m:metrics_consolidated>closed_loop>granular adaptive>completion_rate--> | 0.465<!--m:metrics_consolidated>closed_loop>granular adaptive>coherence_rate--> | 0.585<!--m:metrics_consolidated>closed_loop>granular adaptive>abandon_rate--> | 5.57<!--m:metrics_consolidated>closed_loop>granular adaptive>mean_dwell_turns--> |
 | oracle (upper bound) | 0.423<!--m:metrics_consolidated>closed_loop>oracle (upper bound)>completion_rate--> | 0.474<!--m:metrics_consolidated>closed_loop>oracle (upper bound)>coherence_rate--> | 0.577<!--m:metrics_consolidated>closed_loop>oracle (upper bound)>abandon_rate--> | 5.58<!--m:metrics_consolidated>closed_loop>oracle (upper bound)>mean_dwell_turns--> |
+
+![Figure 5. Session completion rate by policy over 253 sessions. The adaptive controller recovers most of the oracle's advantage; the static and fixed-stall policies complete almost nothing.](figures/fig5_closed_loop.svg)
 
 The adaptive controller recovers 0.415<!--m:metrics_consolidated>closed_loop>granular adaptive>completion_rate--> of the oracle's 0.423<!--m:metrics_consolidated>closed_loop>oracle (upper bound)>completion_rate--> completion rate, which is
 almost all of the available headroom. A static policy that exposes everything immediately
