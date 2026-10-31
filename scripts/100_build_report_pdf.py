@@ -39,25 +39,25 @@ PDF = REPORTS / "final_report.pdf"
 FIG_RE = re.compile(r"!\[(?P<cap>[^\]]*)\]\((?P<src>[^)]+\.svg)\)")
 
 CSS = """
-@page { size: a4 portrait; margin: 1.45cm 1.5cm 1.35cm 1.5cm; }
-body { font-family: "Times New Roman"; font-size: 9.7pt; line-height: 1.33;
+@page { size: a4 portrait; margin: 1.25cm 1.3cm 1.15cm 1.3cm; }
+body { font-family: "Times New Roman"; font-size: 9.25pt; line-height: 1.27;
        color: #1a1a1a; text-align: justify; }
-h1 { font-size: 14.6pt; text-align: center; margin: 0 0 3pt 0; line-height: 1.18; }
-h2 { font-size: 11pt; margin: 10pt 0 3pt 0; }
-h3 { font-size: 9.9pt; margin: 7pt 0 2pt 0; font-style: italic; }
-p  { margin: 0 0 4pt 0; }
+h1 { font-size: 13.6pt; text-align: center; margin: 0 0 2pt 0; line-height: 1.15; }
+h2 { font-size: 10.4pt; margin: 7pt 0 2pt 0; }
+h3 { font-size: 9.4pt; margin: 5pt 0 1.5pt 0; font-style: italic; }
+p  { margin: 0 0 3pt 0; }
 hr { display: none; }
-ul, ol { margin: 0 0 4pt 0; }
-li { margin: 0 0 1pt 0; }
-table { width: 100%; margin: 0 0 5pt 0; font-size: 8.4pt; }
-th { text-align: left; font-size: 8.4pt; }
-td, th { padding: 1.6pt 2.6pt; }
-pre { font-family: "Courier New"; font-size: 7.5pt; line-height: 1.22;
-      background: #f7f7f7; padding: 4pt; margin: 0 0 5pt 0; }
-code { font-family: "Courier New"; font-size: 8.1pt; }
-figure { margin: 6pt 0 7pt 0; text-align: center; }
-figcaption { font-size: 8.1pt; line-height: 1.26; text-align: justify; color: #333; }
-blockquote { margin: 0 0 5pt 0; padding: 2pt 7pt; background: #fafafa; font-style: italic; }
+ul, ol { margin: 0 0 3pt 0; }
+li { margin: 0 0 0.5pt 0; }
+table { width: 100%; margin: 0 0 4pt 0; font-size: 7.9pt; }
+th { text-align: left; font-size: 7.9pt; }
+td, th { padding: 1.2pt 2.2pt; }
+pre { font-family: "Courier New"; font-size: 7.2pt; line-height: 1.18;
+      background: #f7f7f7; padding: 3pt; margin: 0 0 4pt 0; }
+code { font-family: "Courier New"; font-size: 7.9pt; }
+figure { margin: 4pt 0 5pt 0; text-align: center; }
+figcaption { font-size: 7.8pt; line-height: 1.22; text-align: justify; color: #333; }
+blockquote { margin: 0 0 4pt 0; padding: 2pt 6pt; background: #fafafa; font-style: italic; }
 blockquote p { margin: 0; }
 """
 
