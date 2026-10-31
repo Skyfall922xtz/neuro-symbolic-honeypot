@@ -126,9 +126,17 @@ def _reachable_on(local: str, host: str) -> bool:
     return local in WILDCARDS or local == host
 
 
-def audit(host: str, allow: set[int], probe: bool = False) -> dict:
-    """Every listener that would answer on `host`, minus the persona's own ports."""
-    listeners = _windows_listeners() if sys.platform == "win32" else _posix_listeners()
+def audit(host: str, allow: set[int], probe: bool = False,
+          listeners: list[tuple[str, int, int]] | None = None) -> dict:
+    """Every listener that would answer on `host`, minus the persona's own ports.
+
+    `listeners` is injectable so the audit logic can be tested on any platform. The
+    discovery functions are platform-specific, and a test that patched only the Windows
+    one silently exercised the POSIX path on Linux: it passed on Windows and failed in
+    CI, which is the worst combination.
+    """
+    if listeners is None:
+        listeners = _windows_listeners() if sys.platform == "win32" else _posix_listeners()
     names = _process_names()
     exposed: list[dict] = []
     seen: set[int] = set()
