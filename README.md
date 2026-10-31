@@ -445,9 +445,10 @@ Four red runs, three real defects, none reproducible on the development machine:
 - **The number audit checks agreement, not semantics.** A marker can point at a real artifact and
   still be the wrong one if two quantities share a value; that happened once during the rewrite
   and was caught by reading, not by the script.
-- **Open-source packaging is still incomplete** — no LICENSE, `pyproject.toml`, Docker, SECURITY,
-  CONTRIBUTING or CITATION. CI now exists (suite + number audit); gates that need Neo4j remain a
-  local instrument and are deliberately not in CI.
+- **Open-source packaging is still incomplete** — no `pyproject.toml`, Docker, SECURITY,
+  CONTRIBUTING or CITATION. `LICENSE` (Apache-2.0) and `NOTICE` now exist, and CI runs the
+  suite + number audit; gates that need Neo4j or the renderer model remain a local instrument
+  and are deliberately not in CI.
 
 See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list, decision log and cut-lines.
 
@@ -561,6 +562,25 @@ GNSR_MAX_LLM_CALLS_PER_SESSION=0 PYTHONPATH=src "$PY" scripts/48_live_dashboard_
 The two model roles are **independent flags**: `--slm` enables the advisory ranking arm,
 `--slm-planner` hands the *decision* to the model (`--slm-planner` alone is a planner-only rig).
 Round briefs, the held-session driver and prior transcripts live in `deploy/demo/`.
+
+## Licence
+
+**Apache-2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+Apache-2.0 rather than MIT because this repo redistributes ATT&CK-derived and
+Atomic Red Team-derived data, and Apache's attribution and patent terms cover data
+provenance where MIT is silent. `NOTICE` carries the required attributions:
+
+- **MITRE ATT&CK®** is a registered trademark of The MITRE Corporation. The derived graph,
+  embedding index and labels follow MITRE's terms, not this repository's licence.
+- **Atomic Red Team™** (Red Canary) is Apache-2.0; the derived dataset and frozen split
+  inherit that.
+- **No model weights are distributed.** `data/raw/` is gitignored, so each model's licence
+  attaches to the download and to you. Nothing in `LICENSE` grants rights to any weights.
+- **Secret scanners will flag one file, intentionally.** `src/gnsr/honeypot/live_session.py`
+  embeds a synthetic SSH private key as honeypot bait; its decoded body reads
+  `synthetic-key-not-usable-anywhere`. Captured transcripts contain the same string. A true
+  positive for the pattern, a false positive for a secret.
 
 ## Conventions
 

@@ -1,0 +1,64 @@
+Granular Neuro-Symbolic Reasoning for an Adaptive SSH Honeypot
+Copyright 2026 Amir
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+--------------------------------------------------------------------------------
+THIRD-PARTY DATA AND TRADEMARKS
+--------------------------------------------------------------------------------
+
+MITRE ATT&CK(R)
+  This project consumes the MITRE ATT&CK(R) STIX 2.1 bundle (release v19.2, pinned in
+  src/gnsr/common/config.py) and derives a knowledge graph, a technique embedding index,
+  and technique labels from it. ATT&CK is a registered trademark of The MITRE
+  Corporation. The ATT&CK data is distributed by MITRE under its own terms of use
+  (CC BY 4.0 for the STIX/enterprise data); those terms apply to the derived artifacts
+  in data/processed/ as well as to the source bundle. This project is not affiliated
+  with, endorsed by, or sponsored by The MITRE Corporation.
+
+Atomic Red Team(TM)
+  The behavioural corpus in this project is derived from Atomic Red Team(TM), maintained
+  by Red Canary and distributed under the Apache License 2.0. The derived dataset
+  (1,878 records / 344 techniques) and the frozen train/test split in data/processed/
+  inherit that licence. Atomic Red Team is a trademark of Red Canary.
+
+Apache-2.0 was chosen over MIT for this repository specifically because it carries
+attribution and patent terms that cover redistributed data provenance, which MIT is
+silent on. Both upstream sources are attribution-required.
+
+--------------------------------------------------------------------------------
+MODEL WEIGHTS ARE NOT DISTRIBUTED
+--------------------------------------------------------------------------------
+
+No model weights are included in this repository. data/raw/ is gitignored, and every
+model used here (the embedding model bge-m3, the reply/planner models, the fidelity
+judges) is downloaded separately by the user. Each model's licence therefore attaches
+to that download and to the user, not to this repository or its Apache-2.0 grant.
+Nothing in LICENSE grants rights to any model weights.
+
+--------------------------------------------------------------------------------
+SECRET SCANNERS WILL FLAG ONE FILE, AND IT IS INTENTIONAL
+--------------------------------------------------------------------------------
+
+src/gnsr/honeypot/live_session.py embeds a synthetic SSH private key at
+/root/.ssh/id_ed25519. It is honeypot bait: the key material is a fixed, publicly known
+string whose decoded body reads "synthetic-key-not-usable-anywhere". It is not a
+credential, it does not authenticate anywhere, and it exists so that an attacker who
+reads the fake filesystem finds a plausible-looking artefact.
+
+Captured transcripts under data/processed/rounds/ and deploy/demo/rounds/ contain that
+same bait key because they record sessions against the decoy.
+
+If you mirror this repository, expect secret scanning to report
+`BEGIN OPENSSH PRIVATE KEY` in those files. That is a true positive for the pattern and
+a false positive for a secret.
+
+--------------------------------------------------------------------------------
+WHAT THIS REPOSITORY IS NOT
+--------------------------------------------------------------------------------
+
+This is a research artefact from a course project. The deception surface is a
+simulated Ubuntu host implemented in Python; it executes nothing, touches no real
+filesystem, and is intended to be run on loopback or an isolated lab network. It is not
+a production honeypot, and the deployment notes in README.md describe a controlled
+local demonstration rather than an internet-facing service.

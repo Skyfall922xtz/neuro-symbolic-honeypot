@@ -165,9 +165,21 @@ def main() -> int:
         # MODEL-LOAD, a lifecycle cost, not the per-turn render the DoS budget guards.
         # keep_alive keeps the model hot in a real engagement; the loop below measures
         # the steady-state budget and cold-start is reported separately and honestly.
+        #
+        # The warm-up must actually SUCCEED before the measured loop starts. One attempt
+        # is not enough: on a cold model the first call can exceed the renderer's own
+        # timeout and return None, leaving the model UNLOADED, so the first MEASURED turn
+        # pays the ~6 s load and blows the 2 s budget. That is exactly what this gate did
+        # — it passed on a warm machine and failed on a cold one, while its output claimed
+        # cold start was "uncounted". Retry until a render comes back, bounded, and count
+        # the whole wait as cold start.
         _t0 = time.perf_counter()
-        rend.render("uname -a", {"summary": "warm", "action": "read"})
-        cold_ms = (time.perf_counter() - _t0) * 1000
+        cold_ms = 0.0
+        for _attempt in range(6):
+            cold_ms = (time.perf_counter() - _t0) * 1000
+            if rend.render("uname -a", {"summary": "warm", "action": "read"}):
+                cold_ms = (time.perf_counter() - _t0) * 1000
+                break
         benign = ["cat /etc/hostname", "id", "uname -a", "whoami", "ls /"]
         rendered = 0
         leaked = False
