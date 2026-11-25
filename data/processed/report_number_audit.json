@@ -4,7 +4,7 @@
  "corpus_artifacts": 35,
  "markers_checked": 140,
  "distinct_paths": 92,
- "exempted_non_metric": 28,
+ "exempted_non_metric": 33,
  "failures": [],
  "unmarked_decimals": [],
  "status": "pass"

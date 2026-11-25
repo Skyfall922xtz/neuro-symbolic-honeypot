@@ -8,45 +8,45 @@ Suite at the time of this run: see `pytest -q` output
 |---|---|---|---|---|---|
 | `03_verify_task_1_1.py` | 1.1 | 29/29 | 0.7s | pass | hermetic |
 | `06_verify_task_1_2.py` | 1.2 | 14/14 | 3.3s | pass | Neo4j container (docker compose -f docker/docker-compose.neo4j.yml up -d) |
-| `08_verify_task_1_4.py` | 1.4 | 14/14 | 0.1s | pass | hermetic |
-| `11_verify_task_1_3.py` | 1.3 | 15/15 | 0.9s | pass | hermetic |
-| `13_verify_task_2_0.py` | 2.0 | 12/12 | 0.1s | pass | hermetic |
+| `08_verify_task_1_4.py` | 1.4 | 14/14 | 0.2s | pass | hermetic |
+| `11_verify_task_1_3.py` | 1.3 | 15/15 | 1.7s | pass | hermetic |
+| `13_verify_task_2_0.py` | 2.0 | 12/12 | 0.2s | pass | hermetic |
 | `15_verify_task_2_1.py` | 2.1 | 17/17 | 0.1s | pass | hermetic |
 | `17_verify_task_2_2.py` | 2.2 | 9/9 | 0.2s | pass | hermetic |
 | `19_verify_task_2_3.py` | 2.3 | 12/12 | 0.3s | pass | hermetic |
-| `21_verify_task_2_4.py` | 2.4 | 11/11 | 1.6s | pass | hermetic |
-| `23_verify_task_3_1.py` | 3.1 | 13/13 | 0.1s | pass | hermetic |
-| `25_verify_task_3_2.py` | 3.2 | 19/19 | 12.7s | pass | hermetic |
-| `27_verify_task_3_3.py` | 3.3 | 20/20 | 2.1s | pass | hermetic |
-| `30_verify_task_3_4.py` | 3.4 | 31/31 | 1.7s | pass | hermetic |
-| `31_verify_task_1_5.py` | 1.5 | 29/29 | 0.6s | pass | hermetic |
-| `34_verify_task_1_6.py` | 1.6 | 17/17 | 1.9s | pass | hermetic |
-| `37_verify_task_4_1.py` | 4.1 | 21/21 | 2.2s | pass | hermetic |
-| `39_verify_task_4_3.py` | 4.3 | 48/48 | 0.1s | pass | hermetic |
-| `43_verify_task_4_4.py` | 4.4 | 38/38 | 40.5s | pass | hermetic |
-| `45_verify_task_4_5.py` | 4.5 | 30/30 | 0.1s | pass | hermetic |
-| `50_verify_task_4_7.py` | 4.7 | 36/36 | 0.1s | pass | hermetic |
-| `52_verify_task_4_9.py` | 4.9 | 27/27 | 0.1s | pass | hermetic |
+| `21_verify_task_2_4.py` | 2.4 | 11/11 | 1.8s | pass | hermetic |
+| `23_verify_task_3_1.py` | 3.1 | 13/13 | 0.2s | pass | hermetic |
+| `25_verify_task_3_2.py` | 3.2 | 19/19 | 13.0s | pass | hermetic |
+| `27_verify_task_3_3.py` | 3.3 | 20/20 | 3.0s | pass | hermetic |
+| `30_verify_task_3_4.py` | 3.4 | 31/31 | 2.4s | pass | hermetic |
+| `31_verify_task_1_5.py` | 1.5 | 29/29 | 0.9s | pass | hermetic |
+| `34_verify_task_1_6.py` | 1.6 | 17/17 | 2.6s | pass | hermetic |
+| `37_verify_task_4_1.py` | 4.1 | 21/21 | 2.3s | pass | hermetic |
+| `39_verify_task_4_3.py` | 4.3 | 48/48 | 0.2s | pass | hermetic |
+| `43_verify_task_4_4.py` | 4.4 | 38/38 | 53.4s | pass | hermetic |
+| `45_verify_task_4_5.py` | 4.5 | 30/30 | 0.3s | pass | hermetic |
+| `50_verify_task_4_7.py` | 4.7 | 36/36 | 0.3s | pass | hermetic |
+| `52_verify_task_4_9.py` | 4.9 | 27/27 | 0.2s | pass | hermetic |
 | `54_verify_task_4_10.py` | 4.10 | 20/20 | 0.1s | pass | hermetic |
-| `56_verify_task_4_11.py` | 4.11 | 24/24 | 0.1s | pass | hermetic |
-| `58_verify_task_4_13.py` | 4.13 | 47/47 | 0.2s | pass | hermetic |
-| `59_verify_task_4_14.py` | 4.14 | 30/30 | 0.3s | pass | hermetic |
-| `60_verify_task_4_15.py` | 4.15 | 42/42 | 1.1s | pass | hermetic |
-| `61_verify_task_4_16.py` | 4.16 | 64/64 | 1.2s | pass | hermetic |
-| `64_verify_task_4_17.py` | 4.17 | 104/104 | 1.3s | pass | hermetic |
-| `66_verify_task_4_18.py` | 4.18 | 76/76 | 0.9s | pass | hermetic |
-| `67_verify_task_4_19.py` | 4.19 | 33/33 | 1.7s | pass | hermetic |
-| `68_verify_task_4_20.py` | 4.20 | 71/71 | 1.1s | pass | hermetic |
-| `69_verify_task_4_21.py` | 4.21 | 16/16 | 0.8s | pass | hermetic |
-| `70_verify_p1_renderer.py` | 70 p1 renderer | 19/19 | 12.4s | pass | hermetic |
-| `72_verify_render_ablation.py` | 72 render ablation | — | 28.2s | pass | hermetic |
-| `75_verify_generative_render.py` | 75 generative render | 29/29 | 6.0s | pass | hermetic |
-| `78_verify_reactive_adversary.py` | 78 reactive adversary | 14/14 | 0.3s | pass | hermetic |
-| `80_verify_llm_adversary.py` | 80 llm adversary | 20/20 | 0.8s | pass | hermetic |
-| `83_verify_fidelity_judge.py` | 83 fidelity judge | 20/23 (3 recorded) | 0.2s | pass | hermetic |
-| `84_verify_capstone_findings.py` | 84 capstone findings | 81/81 | 7.8s | pass | hermetic |
-| `85_verify_deception_visibility.py` | 85 deception visibility | 7/7 | 2.7s | pass | hermetic |
-| `87b_verify_consistency.py` | 87b consistency | 89/89 | 5.2s | pass | hermetic |
+| `56_verify_task_4_11.py` | 4.11 | 24/24 | 0.2s | pass | hermetic |
+| `58_verify_task_4_13.py` | 4.13 | 47/47 | 0.4s | pass | hermetic |
+| `59_verify_task_4_14.py` | 4.14 | 30/30 | 0.7s | pass | hermetic |
+| `60_verify_task_4_15.py` | 4.15 | 42/42 | 1.9s | pass | hermetic |
+| `61_verify_task_4_16.py` | 4.16 | 64/64 | 2.3s | pass | hermetic |
+| `64_verify_task_4_17.py` | 4.17 | 104/104 | 1.8s | pass | hermetic |
+| `66_verify_task_4_18.py` | 4.18 | 76/76 | 1.4s | pass | hermetic |
+| `67_verify_task_4_19.py` | 4.19 | 33/33 | 2.1s | pass | hermetic |
+| `68_verify_task_4_20.py` | 4.20 | 71/71 | 1.5s | pass | hermetic |
+| `69_verify_task_4_21.py` | 4.21 | 16/16 | 1.2s | pass | hermetic |
+| `70_verify_p1_renderer.py` | 70 p1 renderer | 19/19 | 12.7s | pass | hermetic |
+| `72_verify_render_ablation.py` | 72 render ablation | — | 26.0s | pass | hermetic |
+| `75_verify_generative_render.py` | 75 generative render | 29/29 | 6.3s | pass | hermetic |
+| `78_verify_reactive_adversary.py` | 78 reactive adversary | 14/14 | 0.4s | pass | hermetic |
+| `80_verify_llm_adversary.py` | 80 llm adversary | 20/20 | 1.3s | pass | hermetic |
+| `83_verify_fidelity_judge.py` | 83 fidelity judge | 20/23 (3 recorded) | 0.1s | pass | hermetic |
+| `84_verify_capstone_findings.py` | 84 capstone findings | 81/81 | 8.3s | pass | hermetic |
+| `85_verify_deception_visibility.py` | 85 deception visibility | 7/7 | 3.2s | pass | hermetic |
+| `87b_verify_consistency.py` | 87b consistency | 89/89 | 5.5s | pass | hermetic |
 | `89_verify_scope_configs.py` | 89 scope configs | 35/35 | 0.1s | pass | hermetic |
 
 ## Passes that carry a recorded weakness

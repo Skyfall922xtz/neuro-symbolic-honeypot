@@ -8,7 +8,7 @@
       "checks_passed": 29,
       "checks_total": 29,
       "recorded_weaknesses": 0,
-      "seconds": 0.67,
+      "seconds": 0.73,
       "requires": "hermetic",
       "tail": [
         "[PASS] golden: T1059 is top-level with >=1 sub-technique",
@@ -24,7 +24,7 @@
       "checks_passed": 14,
       "checks_total": 14,
       "recorded_weaknesses": 0,
-      "seconds": 3.31,
+      "seconds": 3.33,
       "requires": "Neo4j container (docker compose -f docker/docker-compose.neo4j.yml up -d)",
       "tail": [
         "[PASS] golden: (T1055.011)-[:SUBTECHNIQUE_OF]->(T1055)  matches 1",
@@ -40,7 +40,7 @@
       "checks_passed": 14,
       "checks_total": 14,
       "recorded_weaknesses": 0,
-      "seconds": 0.14,
+      "seconds": 0.18,
       "requires": "hermetic",
       "tail": [
         "[PASS] stats: no technique missing from KG",
@@ -56,7 +56,7 @@
       "checks_passed": 15,
       "checks_total": 15,
       "recorded_weaknesses": 0,
-      "seconds": 0.87,
+      "seconds": 1.68,
       "requires": "hermetic",
       "tail": [
         "[PASS] self-retrieval: 'OS Credential Dumping' -> T1003                                   got T1003",
@@ -72,7 +72,7 @@
       "checks_passed": 12,
       "checks_total": 12,
       "recorded_weaknesses": 0,
-      "seconds": 0.15,
+      "seconds": 0.19,
       "requires": "hermetic",
       "tail": [
         "[PASS] report emitted                                       task_2_0_report.md",
@@ -104,7 +104,7 @@
       "checks_passed": 9,
       "checks_total": 9,
       "recorded_weaknesses": 0,
-      "seconds": 0.2,
+      "seconds": 0.25,
       "requires": "hermetic",
       "tail": [
         "[PASS] certain granules are mostly single-tactic                  certain single=465 multi=83",
@@ -120,7 +120,7 @@
       "checks_passed": 12,
       "checks_total": 12,
       "recorded_weaknesses": 0,
-      "seconds": 0.27,
+      "seconds": 0.3,
       "requires": "hermetic",
       "tail": [
         "[PASS] approximations.json matches recomputation",
@@ -136,7 +136,7 @@
       "checks_passed": 11,
       "checks_total": 11,
       "recorded_weaknesses": 0,
-      "seconds": 1.59,
+      "seconds": 1.84,
       "requires": "hermetic",
       "tail": [
         "[PASS] recommendation is the full set (justified by the curves)",
@@ -152,7 +152,7 @@
       "checks_passed": 13,
       "checks_total": 13,
       "recorded_weaknesses": 0,
-      "seconds": 0.14,
+      "seconds": 0.21,
       "requires": "hermetic",
       "tail": [
         "[PASS] report emitted                               task_3_1_report.md",
@@ -168,7 +168,7 @@
       "checks_passed": 19,
       "checks_total": 19,
       "recorded_weaknesses": 0,
-      "seconds": 12.66,
+      "seconds": 12.97,
       "requires": "hermetic",
       "tail": [
         "[PASS] get_reasoner('auto') picks the server if listening, else the stub  server down -> stub",
@@ -184,7 +184,7 @@
       "checks_passed": 20,
       "checks_total": 20,
       "recorded_weaknesses": 0,
-      "seconds": 2.09,
+      "seconds": 3.01,
       "requires": "hermetic",
       "tail": [
         "[PASS] Task 3.3 report was written                                             task_3_3_report.md",
@@ -200,7 +200,7 @@
       "checks_passed": 31,
       "checks_total": 31,
       "recorded_weaknesses": 0,
-      "seconds": 1.74,
+      "seconds": 2.42,
       "requires": "hermetic",
       "tail": [
         "[PASS] Task 3.4 report was written                                         task_3_4_report.md",
@@ -216,7 +216,7 @@
       "checks_passed": 29,
       "checks_total": 29,
       "recorded_weaknesses": 0,
-      "seconds": 0.61,
+      "seconds": 0.89,
       "requires": "hermetic",
       "tail": [
         "[PASS] procedures include actor-level behavioural text",
@@ -232,7 +232,7 @@
       "checks_passed": 17,
       "checks_total": 17,
       "recorded_weaknesses": 0,
-      "seconds": 1.85,
+      "seconds": 2.6,
       "requires": "hermetic",
       "tail": [
         "[PASS] evaluation used the full held-out split",
@@ -248,7 +248,7 @@
       "checks_passed": 21,
       "checks_total": 21,
       "recorded_weaknesses": 0,
-      "seconds": 2.18,
+      "seconds": 2.3,
       "requires": "hermetic",
       "tail": [
         "[PASS] report names the closed-loop follow-up",
@@ -264,7 +264,7 @@
       "checks_passed": 48,
       "checks_total": 48,
       "recorded_weaknesses": 0,
-      "seconds": 0.13,
+      "seconds": 0.2,
       "requires": "hermetic",
       "tail": [
         "[PASS] report documents the offline subsampling protocol",
@@ -280,7 +280,7 @@
       "checks_passed": 38,
       "checks_total": 38,
       "recorded_weaknesses": 0,
-      "seconds": 40.46,
+      "seconds": 53.37,
       "requires": "hermetic",
       "tail": [
         "[PASS] report states that only the response policy varies",
@@ -296,7 +296,7 @@
       "checks_passed": 30,
       "checks_total": 30,
       "recorded_weaknesses": 0,
-      "seconds": 0.13,
+      "seconds": 0.34,
       "requires": "hermetic",
       "tail": [
         "[PASS] report documents 'semantic'",
@@ -312,7 +312,7 @@
       "checks_passed": 36,
       "checks_total": 36,
       "recorded_weaknesses": 0,
-      "seconds": 0.13,
+      "seconds": 0.34,
       "requires": "hermetic",
       "tail": [
         "[PASS] report discusses: consensus",
@@ -328,7 +328,7 @@
       "checks_passed": 27,
       "checks_total": 27,
       "recorded_weaknesses": 0,
-      "seconds": 0.09,
+      "seconds": 0.17,
       "requires": "hermetic",
       "tail": [
         "[PASS] report discusses: no inferred intent",
@@ -344,7 +344,7 @@
       "checks_passed": 20,
       "checks_total": 20,
       "recorded_weaknesses": 0,
-      "seconds": 0.09,
+      "seconds": 0.14,
       "requires": "hermetic",
       "tail": [
         "[PASS] both decay channels implemented (commands + wall clock)",
@@ -360,7 +360,7 @@
       "checks_passed": 24,
       "checks_total": 24,
       "recorded_weaknesses": 0,
-      "seconds": 0.09,
+      "seconds": 0.16,
       "requires": "hermetic",
       "tail": [
         "[PASS] backend writes through the shell's own channel",
@@ -376,7 +376,7 @@
       "checks_passed": 47,
       "checks_total": 47,
       "recorded_weaknesses": 0,
-      "seconds": 0.16,
+      "seconds": 0.41,
       "requires": "hermetic",
       "tail": [
         "[PASS] detectability module cites IJNSA",
@@ -392,7 +392,7 @@
       "checks_passed": 30,
       "checks_total": 30,
       "recorded_weaknesses": 0,
-      "seconds": 0.27,
+      "seconds": 0.7,
       "requires": "hermetic",
       "tail": [
         "[PASS] report states: seam",
@@ -408,7 +408,7 @@
       "checks_passed": 42,
       "checks_total": 42,
       "recorded_weaknesses": 0,
-      "seconds": 1.07,
+      "seconds": 1.91,
       "requires": "hermetic",
       "tail": [
         "[PASS] report states: breadcrumb",
@@ -424,7 +424,7 @@
       "checks_passed": 64,
       "checks_total": 64,
       "recorded_weaknesses": 0,
-      "seconds": 1.21,
+      "seconds": 2.32,
       "requires": "hermetic",
       "tail": [
         "[PASS] report states: identification",
@@ -440,7 +440,7 @@
       "checks_passed": 104,
       "checks_total": 104,
       "recorded_weaknesses": 0,
-      "seconds": 1.33,
+      "seconds": 1.81,
       "requires": "hermetic",
       "tail": [
         "[PASS] and that it is cumulative",
@@ -456,7 +456,7 @@
       "checks_passed": 76,
       "checks_total": 76,
       "recorded_weaknesses": 0,
-      "seconds": 0.88,
+      "seconds": 1.42,
       "requires": "hermetic",
       "tail": [
         "[PASS] and `piped` is threaded into the command table",
@@ -472,7 +472,7 @@
       "checks_passed": 33,
       "checks_total": 33,
       "recorded_weaknesses": 0,
-      "seconds": 1.66,
+      "seconds": 2.15,
       "requires": "hermetic",
       "tail": [
         "[PASS] task report states: lower bound",
@@ -488,7 +488,7 @@
       "checks_passed": 71,
       "checks_total": 71,
       "recorded_weaknesses": 0,
-      "seconds": 1.12,
+      "seconds": 1.48,
       "requires": "hermetic",
       "tail": [
         "[PASS] report states: shell semantics",
@@ -504,7 +504,7 @@
       "checks_passed": 16,
       "checks_total": 16,
       "recorded_weaknesses": 0,
-      "seconds": 0.78,
+      "seconds": 1.19,
       "requires": "hermetic",
       "tail": [
         "[ok  ] the live capture covers every probe (command + transport) \u2014 41 = 36 command + 5 transport",
@@ -520,7 +520,7 @@
       "checks_passed": 19,
       "checks_total": 19,
       "recorded_weaknesses": 0,
-      "seconds": 12.39,
+      "seconds": 12.67,
       "requires": "hermetic",
       "tail": [
         "[ok  ] rendering into the LIVE engine introduces ZERO probe tells \u2014 0 tells over 36 probes",
@@ -536,7 +536,7 @@
       "checks_passed": null,
       "checks_total": null,
       "recorded_weaknesses": 0,
-      "seconds": 28.25,
+      "seconds": 25.98,
       "requires": "hermetic",
       "tail": [
         "[ok  ] mean_final_survivors: |delta| = 0.0",
@@ -552,7 +552,7 @@
       "checks_passed": 29,
       "checks_total": 29,
       "recorded_weaknesses": 0,
-      "seconds": 5.99,
+      "seconds": 6.28,
       "requires": "hermetic",
       "tail": [
         "[ok  ] generative mode introduces ZERO probe tells on the frozen surface \u2014 0 tells over 36 probes",
@@ -568,7 +568,7 @@
       "checks_passed": 14,
       "checks_total": 14,
       "recorded_weaknesses": 0,
-      "seconds": 0.27,
+      "seconds": 0.37,
       "requires": "hermetic",
       "tail": [
         "[ok  ] rendering is inert even for the reply-reading adversary \u2014 max |delta| = 0.0 over 11 metrics, 85 sessions (copy-mode rendering preserves reply CONTENT)",
@@ -584,7 +584,7 @@
       "checks_passed": 20,
       "checks_total": 20,
       "recorded_weaknesses": 0,
-      "seconds": 0.83,
+      "seconds": 1.27,
       "requires": "hermetic",
       "tail": [
         "[ok  ] an identity-leaking reply is still rejected by the generated-output contract",
@@ -600,7 +600,7 @@
       "checks_passed": 20,
       "checks_total": 23,
       "recorded_weaknesses": 3,
-      "seconds": 0.19,
+      "seconds": 0.08,
       "requires": "hermetic",
       "tail": [
         "[ok  ] the Task 5.4 defect is explained, not just worked around \u2014 the local 3B judge flagged 2/21 fabrications in the combined-prompt era and scores 0.10 sensitivity here, below the majority-class floor \u2014 so Task 5.4's \"underpowered\" fidelity channel was INSENSITIVE, and more replies would not have repaired it",
@@ -616,7 +616,7 @@
       "checks_passed": 81,
       "checks_total": 81,
       "recorded_weaknesses": 0,
-      "seconds": 7.76,
+      "seconds": 8.34,
       "requires": "hermetic",
       "tail": [
         "[ok  ] F8 (REJECTED) debian_version is bookworm/sid, which is CORRECT for Ubuntu 22.04",
@@ -632,7 +632,7 @@
       "checks_passed": 7,
       "checks_total": 7,
       "recorded_weaknesses": 0,
-      "seconds": 2.73,
+      "seconds": 3.16,
       "requires": "hermetic",
       "tail": [
         "[ok  ] the deception is EXPRESSED: >=7% of replies differ from static \u2014 8/19 = 42%",
@@ -648,7 +648,7 @@
       "checks_passed": 89,
       "checks_total": 89,
       "recorded_weaknesses": 0,
-      "seconds": 5.24,
+      "seconds": 5.53,
       "requires": "hermetic",
       "tail": [
         "[PASS] /dev/full reports ENOSPC",
@@ -664,7 +664,7 @@
       "checks_passed": 35,
       "checks_total": 35,
       "recorded_weaknesses": 0,
-      "seconds": 0.1,
+      "seconds": 0.08,
       "requires": "hermetic",
       "tail": [
         "[ok  ] RF+KG reproduces the committed ablation (open) \u2014 scope=0.1080 ablation=0.1080",

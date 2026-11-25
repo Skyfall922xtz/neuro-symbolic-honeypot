@@ -19,8 +19,7 @@ action.
 The result is mixed and is reported as mixed. Granular reasoning loses to a semantic
 retrieval baseline on accuracy (0.111<!--m:ablation>full_corpus>D>closed>top1--> against 0.231<!--m:ablation>full_corpus>S>closed>top1--> top-1 in the closed label space). A
 fused scorer reaches 0.243<!--m:calibration>signals>fused>accuracy--> and has the best selective risk curve of five signals (AURC
-0.635<!--m:calibration>signals>fused>aurc--> against 0.805<!--m:calibration>signals>granular>aurc-->). The controller recovers most of an oracle's advantage, completing
-41.5% of sessions against 42.3%, where a static policy completes 2.0%.
+0.635<!--m:calibration>signals>fused>aurc--> against 0.805<!--m:calibration>signals>granular>aurc-->). The adaptive controller completes 41.5% of sessions where a static policy completes 2.0% and a fixed stall completes none. An earlier reading of this result as "most of an oracle's advantage" is withdrawn: the oracle reads the same observable the controller reads, so the gap-to-oracle comparison is circular (Section 6.1). The defensible adaptive-gain measure is the tactic-coherence difference of +3.32<!--nom:tactic-coherence turn difference, task 4.4--> turns.
 
 Most of the work was not building the system. It was discovering that the instruments
 measuring it were broken. A fidelity judge scored 0.095<!--m:fidelity_judge_calibration>judges>0>sensitivity--> sensitivity while sitting below the
@@ -249,6 +248,19 @@ it slightly worse at 0.106<!--m:ablation>full_corpus>FULL_ONLINE>closed>top1-->.
 
 ### 5.3 Calibration and selective prediction
 
+> **Status of this table (added 2026-10-31, after the original report was written).**
+> The ECE and Brier columns below were computed on the frozen 416-record test set AFTER
+> the similarity floor and the aggregation rule had been selected on those same records.
+> They are the original, test-selected analysis and are retained here as the historical
+> measurement, because every number in this report carries a provenance marker that
+> resolves to the artifacts that produced it. The headline result was later re-measured
+> under a leak-free nested protocol (TUNE 584 / VALID 878 / TEST 416, seed 42, every
+> parameter fixed before the test partition was opened): **ECE 0.606<!--nom:leak-free re-measurement, application folder calibration_provenance_recheck.md--> (possibility)
+> against 0.036<!--nom:leak-free re-measurement, application folder calibration_provenance_recheck.md--> (consensus), 16.7x, disjoint bootstrap intervals, n=416.** The qualitative
+> finding survives and the corrected figures are what the application documents cite.
+> Full protocol and numbers: `calibration_provenance_recheck.md` in the application
+> folder. Do not quote the ECE column below as a current result.
+
 Accuracy is the wrong sole measure for a system whose output is a set.
 
 | signal | accuracy | mean confidence | ECE | Brier | AURC |
@@ -264,7 +276,7 @@ Accuracy is the wrong sole measure for a system whose output is a set.
 The fused signal is the most accurate and the best ranked by selective risk. Max-product is
 the worst: it reports a mean confidence of 0.760<!--m:calibration>signals>granular>mean_confidence--> while being correct 12.7% of the time. A
 system that is confidently wrong cannot decide when to abstain. Consensus has barely better
-accuracy and an ECE of 0.022<!--m:calibration>signals>granular_consensus>ece-->, better than every other signal including the fused one.
+accuracy and, in the original selected analysis, an ECE of 0.022<!--m:calibration>signals>granular_consensus>ece-->, better than every other signal including the fused one (superseded by the leak-free re-measurement in the notice above; the ordering consensus best, fused next, max-product worst is confirmed there).
 
 A calibration number is only citable with a discrimination number next to it, because a
 constant predictor is perfectly calibrated and useless. Every ECE here is reported with AURC
@@ -294,8 +306,8 @@ are prompt-sensitive rather than results.
 ### 5.5 Where the errors are
 
 Errors concentrate in the boundary. The ambiguous region holds 344<!--m:metrics_consolidated>dataset>distinct_techniques--> observations at 0.0698<!--m:boundary_error>by_region>ambiguous>accuracy-->
-accuracy; the certain region holds 54 at 0.3704<!--m:boundary_error>by_region>certain>accuracy-->. The certain region is 15% of observations
-and produces 9.6% of errors; the boundary is 85% and produces 90.4%.
+accuracy; the certain region holds 54 at 0.3704<!--m:boundary_error>by_region>certain>accuracy-->. The certain region is 13.6% of observations
+and produces 9.6% of errors; the boundary is 86.4% and produces 90.4%.
 
 A share-only reading misleads, because the regions differ in size by six. The rate
 comparison is the honest one: the boundary is 1.48<!--m:boundary_error>by_region>_rate_lift>error_rate_ratio_boundary_over_lower--> times as error-prone per observation, and
@@ -335,7 +347,7 @@ the action catalogue holds one action per family, so the oracle and a coherence-
 policy compute the same thing. Dwell time measures use of an observable, not reasoning
 quality. The baselines-versus-adaptive comparison stands; the gap-to-ceiling reading does
 not, and the honest statement of the adaptive gain is the tactic-coherence difference of
-+3.32<!--nom:tactic-coherence turn difference, task 4.4--> turns.
++3.32<!--nom:tactic-coherence turn difference, task 4.4--><!--nom:tactic-coherence turn difference, task 4.4--> turns.
 
 ### 6.2 The fidelity null was a blind instrument, not a null
 
@@ -343,7 +355,7 @@ The fidelity question was first reported as "below the instrument's resolution".
 measurement killed that reading. Asked about six replies no real host can produce — a
 tripled `whoami`, a success message for `true` — the default 3B judge answered
 `plausible=true` to all six. On a 67<!--m:fidelity_benchmark>n_items-->-item labelled benchmark (46<!--m:fidelity_benchmark>n_plausible--> positives captured from a
-real surface, 21<!--m:fidelity_benchmark>n_unplausible--> negatives across ten defect classes) the judges score:
+real surface, 21<!--m:fidelity_benchmark>n_unplausible--> negatives across 12 defect classes) the judges score:
 
 | judge | sensitivity | specificity | balanced accuracy |
 |---|---|---|---|
@@ -576,8 +588,7 @@ memorisation failure the granular layer hit in its first iteration.
 ## 9. Conclusion
 
 A rough-fuzzy granular layer produces a useful uncertainty estimate, and that estimate is
-actionable: a controller driven by boundary size recovers almost all of an oracle's
-advantage, completing 41.5% of sessions against 42.3%, where a static policy completes 2.0%.
+actionable: a controller driven by boundary size completes 41.5% of sessions where a static policy completes 2.0% and a fixed stall none, and on the defensible tactic-coherence measure it gains +3.32<!--nom:tactic-coherence turn difference, task 4.4--> turns over the coherence-constrained reference.
 
 Granular reasoning does not beat semantic retrieval on accuracy, and the project's premise
 that it would is not supported. What the granular signal contributes is calibration under

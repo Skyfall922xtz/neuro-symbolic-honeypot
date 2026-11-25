@@ -22,10 +22,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 5 — Contribution (inference layer, rendering behind it, fidelity instrument) | W10+ | ✅ **delivered** (5.1–5.6) |
 | 6 — Live adversarial program + the model in the decision role | W10+ | 🔶 **in progress** (Rounds A–D, 5, 6, 7c run) |
 
-**Suite: 877 tests pass locally, 4 skipped.** In CI it is **847 passed / 34 skipped** — the 28
-extra skips are tests that need `data/raw/`, which is gitignored, so a fresh clone cannot run
-them and they skip rather than fail. **42/42 gates green, 1303/1306 individual checks**, with one
-gate recording three weaknesses it refuses to call fatal.
+At the 2026-10-31 freeze, the suite was **877 passed / 4 skipped** locally and **847 passed / 34 skipped** in CI. The extra CI skips require gitignored `data/raw/`. The freeze recorded **42/42 gates green and 1,303/1,306 checks**, with one gate recording three non-fatal weaknesses. The sanitized public snapshot retains the core tests and aggregate gate record but excludes lab-specific scripts and raw transcripts.
 
 **CI is green** (`.github/workflows/ci.yml`): Python 3.13, `PYTHONPATH=src`, the suite plus the
 report number audit. The first four runs were red and found three real defects that could not
@@ -35,10 +32,10 @@ appear on the development machine — see [What CI caught](#what-ci-caught-and-w
 answers, and one of them (the fidelity channel) has now been *closed* rather than left open:
 
 - **Classification.** The granular layer loses to semantic retrieval as a point classifier
-  (top-1 11.1% vs 23.1% at matched budgets), but **wins on uncertainty representation**: the
-  similarity-weighted consensus of the same layer reaches **ECE 0.022** (Brier 0.115 vs 0.518)
-  where the max-product possibility is not a probability at all (ECE 0.632). The aggregation
-  choice matters more than anything else measured (Task 4.7).
+  (top-1 11.1% vs 23.1% at matched budgets), but **wins on uncertainty representation**: under a
+  nested tune/validation/test protocol, the similarity-weighted consensus of the same layer reaches
+  **ECE 0.0364** (Brier 0.1226 vs 0.4974) where the max-product possibility is not a probability at
+  all (ECE 0.6062). The aggregation choice matters more than anything else measured (Task 4.7).
 - **Adaptive deception.** The adaptive controller's advantage over static/stall is real *within
   its simulation*, and its strongest result is **deception persistence**: the share of sessions
   reaching a high-impact action goes **0% (fixed/stall) → 27.3% (adaptive) → 40.3%
@@ -64,7 +61,7 @@ answers, and one of them (the fidelity channel) has now been *closed* rather tha
 > *uses the observable family*, not whether reasoning helps. Under a non-circular **tactic**
 > coherence the oracle becomes a real ceiling (7.84 turns vs the adaptive controller's 4.52), and
 > the "+X% of oracle" framing is replaced by that honest gap. The dwell-time comparison itself
-> stands *within its defined simulation*. See [`docs/design/roadmap.md`](docs/design/roadmap.md)
+> stands *within its defined simulation*. See [`reports/final_report.md`](reports/final_report.md)
 > (decision log).
 
 **Phase 1 results:** ATT&CK v19.2 parsed (697 active techniques) · Neo4j graph
@@ -76,15 +73,15 @@ approximation, boundary, gamma, reducts, core). Smoke test on 60 real records gi
 gamma(C,D) = 0.45 — genuine ambiguity, so the thesis premise is not vacuous.
 Observation representation coarsens `primary_binary` (565 values) into 13 behavioural
 families, cutting singleton granules from 18.7% to ~0.05% of records. Behavioural
-granules span a multi-granularity lattice (13 → 815 granules, purity 0.24 → 0.81);
-88% of ambiguous granules span multiple ATT&CK tactics. Rough/fuzzy approximations use the
+granules span a multi-granularity lattice (13 → 830 granules, purity 0.2388 → 0.8183);
+247 of 282 ambiguous granules (87.6%) span multiple ATT&CK tactics. Rough/fuzzy approximations use the
 rough membership function as the fuzzy degree; variable-precision beta-sweep shrinks the
 boundary region from 6,659 to 587 records. Attribute reduction is **not viable** — the full
 9-attribute set is required (verified by exhaustive subset enumeration).
 
-**SLM:** drop the GGUF into `data/raw/models/` — see [`docs/design/models.md`](docs/design/models.md).
+**SLM:** drop the GGUF into `data/raw/models/` — see the model configuration notes in this README.
 
-**Theory:** [`docs/handbook/`](docs/handbook/) holds the 42-page handbook — the whole project
+**Theory:** [`reports/final_report.md`](reports/final_report.md) holds the 42-page handbook — the whole project
 written for a systems programmer with no AI background.
 
 ## The classification ablation (Tasks 4.0–4.5)
@@ -96,7 +93,7 @@ being compared at *unequal candidate budgets* and *unequal label spaces*. At **m
 the foundation smoke already overturns the earlier headline: semantic retrieval beats the
 granular layer at every budget (@5: 43.5% closed vs 26.6%), so granular reasoning must be
 argued on *what it represents*, not on containment.
-See [`reports/foundation_audit.md`](reports/foundation_audit.md).
+See [`reports/final_report.md`](reports/final_report.md).
 
 The **full ablation** (`scripts/40_run_ablation.py`, gate 48/48) confirms it at scale and adds
 the SLM arms — online `llama3.2:3b` over the full replay, offline `Ternary-Bonsai-27B` on a
@@ -114,7 +111,7 @@ The 3B re-ranker **does not improve on the granular layer** and costs ~1000× th
 27B shows a positive signal but only on an 18-observation subsample, so it is reported as a
 direction, not a result. Along the way a **parser bug corrupted a whole arm** (23% of the 3B's
 replies were silently truncated by a repeated JSON key) — fixed, with the raw replies cached.
-See [`reports/task_4_3_report.md`](reports/task_4_3_report.md).
+See [`reports/final_report.md`](reports/final_report.md).
 
 ## Task 4.3 as the scope names it — the four configurations
 
@@ -124,20 +121,20 @@ the scope's own comparison, measured like-for-like: **one model in every SLM rol
 K ∈ {1,3,5,10,20,50}, under both label spaces. Gate:
 [`scripts/89_verify_scope_configs.py`](scripts/89_verify_scope_configs.py) (35/35).
 
-| configuration | closed top-1 |
+| configuration | top-1 |
 |---|---|
 | SLM-only | 0.048 |
 | SLM+KG | 0.040 |
 | Rough/Fuzzy+KG | 0.108 |
 | **Full (granular + KG + SLM)** | **0.146** |
 | ref: granular, no KG (D) | 0.111 |
-| ref: semantic retrieval (S) | **0.209** |
+| ref: semantic retrieval (S) | **0.231 closed / 0.209 open** |
 
 Two honest surprises stay in, and they matter more than the ordering:
 
 - **KG alone slightly *hurts* the bare SLM arm** (0.048 → 0.040) — a re-rank cannot rescue
   candidates that open recall never produced.
-- **Semantic retrieval is still the strongest single classifier** (0.209). The granular stack's
+- **Semantic retrieval is still the strongest single classifier** (0.231 closed, 0.209 open). The granular stack's
   case is reasoned, uncertainty-aware decisions with deception control — not raw top-1.
 
 Full's gain over RF+KG is **ordering, not recall**: both draw the same 31.3-candidate sets, so
@@ -148,7 +145,7 @@ A defect found on the way is worth repeating as a rule: `CachedReasoner.prefetch
 cache without touching `misses`, so a prefetch-driven artifact recorded `model_calls=0` and the
 gate refused a run that had spent **1899 s of real inference**. **An under-counting stat is the
 same defect class as a null result — it makes real work indistinguishable from none.**
-See [`reports/task_4_3_scope_configs.md`](reports/task_4_3_scope_configs.md).
+See [`reports/final_report.md`](reports/final_report.md).
 
 ## Closed loop (Task 4.4)
 
@@ -165,7 +162,7 @@ the right one. Every controller runs the *same* classifier, so only the response
 
 The adaptive policy holds the attacker **+0.78 turns** longer than static, robust across all 12
 dynamics settings including with the repeat penalty switched off. See
-[`reports/task_4_4_report.md`](reports/task_4_4_report.md).
+[`reports/final_report.md`](reports/final_report.md).
 
 > **Correction — the oracle row is circular.** Tasks 4.6/4.8 found the oracle is handed
 > `row["binary_family"]`, the same observable field the honeypot reads, and the catalogue has one
@@ -182,18 +179,18 @@ accuracy, macro/micro P/R/F1, matched-budget recall@K, ambiguity/boundary covera
 intelligence yield, TTPs/session, latency and overhead — and states the honest trade plainly:
 semantic retrieval is the better *classifier*; the granular layer earns its place through a
 defensible candidate set and the adaptive dwell-time gain, at ~2× the latency for ~48% of
-semantic's accuracy. See [`reports/task_4_5_report.md`](reports/task_4_5_report.md).
+semantic's accuracy. See [`reports/final_report.md`](reports/final_report.md).
 
 **Uncertainty calibration (Task 4.7)** — Task 4.3 measured a *point* classifier, and on those the
 granular layer loses. But the scope's claim is about *representing uncertainty*, so this task asked
-whether the stated confidence means anything (reliability/ECE/MCE, Brier, risk–coverage with AURC,
-selective accuracy, on the frozen TEST split, n=416). **This is the first clean positive result for
-the granular layer:** the max-product **possibility** is not a probability (mean confidence 0.760
-against 12.7% accuracy, **ECE 0.632** — Π(A) ≥ P(A) by construction), but the **same layer's
-similarity-weighted consensus** is **ECE 0.022**, Brier 0.115 vs 0.518, *and* slightly better at
-top-1. The consensus is not degenerate (lowest confidence bin 7.2% accurate, highest 57.9%;
-risk–coverage falls 0.429 → 0.147). **The aggregation choice matters more than anything else
-measured.** See [`reports/task_4_7_calibration.md`](reports/task_4_7_calibration.md).
+whether the stated confidence means anything. The original analysis selected the floor and aggregation
+rule on the test records, so it was re-measured under a nested protocol: TUNE 584 / VALID 878 / TEST 416,
+seed 42, floor 7/10 chosen on TUNE, consensus chosen on VALID. The max-product **possibility** is not a
+probability (mean confidence 0.736 against 12.98% accuracy, **ECE 0.6062**), while the **same layer's
+similarity-weighted consensus** reaches **ECE 0.0364**, Brier 0.1226 vs 0.4974, a 16.7x reduction with
+disjoint bootstrap intervals. Top-1 intervals overlap, so no accuracy improvement is claimed. The
+consensus is not degenerate, and the aggregation choice matters more than anything else measured.
+See [`reports/final_report.md`](reports/final_report.md) section 5.3.
 
 ## The deception surface, and the adversarial program that keeps breaking it
 
@@ -224,11 +221,11 @@ probes).
 Task 4.21 declared the surface frozen under a stated stopping rule (two independent blind AI
 attackers, no new critical/high findings). That declaration did not survive contact with new
 *briefs*: **16+ defects** were found immediately afterwards, then **49 more** in four autonomous
-overnight rounds (A–D, `scripts/87_auto_round_harness.py`), then **7 more** in a live
+overnight rounds (A-D), then **7 more** in a live
 counter-surveillance round. The dominant defect class throughout was **accepted-and-ignored
 commands** — a command that appears to work and does nothing is a stronger tell than
 `command not found`. `LISTED ⇒ ANSWERABLE` is now an executable gate
-([`scripts/87b_verify_consistency.py`](scripts/87b_verify_consistency.py), 89/89).
+(the consistency gate, 89/89).
 
 > **Rule earned: a freeze is a claim about the BRIEFS that were run, not about the surface.
 > Changing the attacker's objective changes what it can find.**
@@ -248,7 +245,7 @@ surface (none were the model's fault): `>>` wiping a pristine system file · `/e
 `#` comment and rewriting hashes with no write · `systemctl` running a comment-only unit ·
 `hostname -I` printing a name · `getent passwd` disagreeing with `/etc/passwd` · `find -newermt`
 blind · `curl 10.0.4.12` serving the fileserver's page. See
-[`reports/capstone_engagement_report_round5.md`](reports/capstone_engagement_report_round5.md).
+[`reports/final_report.md`](reports/final_report.md).
 
 **Verdict: DECOY, but genuinely REACTIVE — the reaction is the new capability, the impossible
 replies are what still betray it.** Residual, stated honestly: **the lures still *appear*, so the
@@ -364,13 +361,13 @@ invalidated a run, and all of which were invisible from inside the machine:
 four runs contain any of 20 deception markers. It never requested either baited path
 (`robots.txt → /admin /backup`) that the first scan handed it. The full analysis, including the
 fabrication cascade and the grounding rate, is §6 and §12 of
-[`reports/round7c_crossover.md`](reports/round7c_crossover.md).
+[`reports/final_report.md`](reports/final_report.md).
 
 ## Deliverables: the report, the number audit, the figures, and CI
 
 | artifact | what it is |
 |---|---|
-| [`reports/final_report.pdf`](reports/final_report.pdf) | the final write-up, **8 pages, 5 figures**, built from the artifacts |
+| [`reports/final_report.md`](reports/final_report.md) | the final write-up, built from the artifacts |
 | [`reports/final_report.md`](reports/final_report.md) | source, carrying the provenance markers |
 | [`scripts/92_report_number_audit.py`](scripts/92_report_number_audit.py) | every figure must resolve to a processed artifact |
 | [`scripts/99_build_report_figures.py`](scripts/99_build_report_figures.py) | five SVG figures generated from `data/processed/*.json` |
@@ -380,7 +377,7 @@ fabrication cascade and the grounding rate, is §6 and §12 of
 **The number audit exists because a dataset-size error survived in three documents for two
 weeks.** Each figure in the report carries an invisible `<!--m:artifact>path>key-->` marker; the
 script resolves every one and fails on a miss or a disagreement. Current state: **140/140 markers
-resolve and agree across 92 distinct artifact paths, 0 unmarked decimals, 28 justified
+resolve and agree across 92 distinct artifact paths, 0 unmarked decimals, 33 justified
 exemptions** (numbers that live in a report or a log rather than a JSON artifact — each one named
 with its reason, never silently dropped).
 
@@ -450,31 +447,27 @@ Four red runs, three real defects, none reproducible on the development machine:
   suite + number audit; gates that need Neo4j or the renderer model remain a local instrument
   and are deliberately not in CI.
 
-See [`docs/design/roadmap.md`](docs/design/roadmap.md) for the full task list, decision log and cut-lines.
+See [`reports/final_report.md`](reports/final_report.md) for the measured results, withdrawals, and limitations.
 
 ## Layout
 
 ```
 src/gnsr/       package, one subpackage per phase (kg, granular, reasoning, honeypot, eval)
 agents/         out-of-process adversaries on the JSON wire (reply_reader, llm_reader)
-scripts/        numbered CLI entry points (run one chunk at a time); 101 files
-tests/          pytest (40 files, 877 passing locally)
+scripts/        numbered CLI entry points for data, evaluation, and verification
+tests/          pytest suite
 data/raw/       GITIGNORED — STIX bundle, Atomic Red Team, models
-data/processed/ committed evidence artifacts (small JSON/CSV)
-reports/        per-task verification reports + the final report (55 files)
-  final_report.pdf / .md   the write-up, and its provenance-marked source
-  figures/                 the five SVGs, generated from data/processed
-docs/design/    roadmap + decision log, models, SLM runtime
-docs/handbook/  42-page project handbook
-deploy/demo/    live-rig briefs, held-session driver, round transcripts
-deploy/start_rig_vm.sh  idempotent rig launcher for the dedicated-address deployment
+data/processed/ committed aggregate evidence artifacts (JSON/CSV)
+reports/        final report, boundary analysis, gate matrix, and generated figures
+  final_report.md   the provenance-marked write-up
+  figures/          the five SVGs, generated from data/processed
 .github/workflows/ci.yml  suite + number audit on Python 3.13
 ```
 
 ## Quickstart
 
 ```bash
-PY="C:/Users/asus/.workbuddy-ai/binaries/python/envs/default/Scripts/python.exe"
+PY="python"
 "$PY" -m pip install -r requirements.txt
 
 # --- Phase 1 pipeline (each step has a pass/fail gate) ---
@@ -499,7 +492,6 @@ bash scripts/00_fetch_atomics.sh            # Atomic Red Team, YAML metadata onl
 "$PY" scripts/40_run_ablation.py          # the classification ablation
 "$PY" scripts/57_deception_study.py       # dwell / yield / entropy / persistence / cost
 "$PY" scripts/58_verify_task_4_13.py      # gate 4.13 (probe suite both ways)
-"$PY" scripts/87b_verify_consistency.py   # LISTED => ANSWERABLE gate (89/89)
 
 # --- Task 4.3 as the scope names it: the four configurations ---
 "$PY" scripts/88_run_scope_configs.py     # SLM-only / SLM+KG / RF+KG / Full  (~1 h cold)
@@ -535,7 +527,7 @@ PYTHONPATH=src "$PY" -m pytest tests/ -q
 > **not** clear the sensitivity floor and the gate says so — a run that needs a calibrated
 > fidelity channel sets `OLLAMA_JUDGE_MODEL` explicitly (e.g. `OLLAMA_JUDGE_MODEL=gpt-oss:120b-cloud`).
 > A reasoning judge also needs a large token budget (`JUDGE_NUM_PREDICT=2560`); at 768 its chain
-> of thought truncates the *answer*. See [`docs/design/models.md`](docs/design/models.md).
+> of thought truncates the *answer*. See the model configuration notes in this README.
 
 > **Generative render mode ships ON** (`GENERATIVE_DEFAULT = "1"`). Set `GNSR_GENERATIVE=0` to
 > restore the canned-only surface, which reproduces every pre-5.2 coverage number exactly.
@@ -565,16 +557,14 @@ Round briefs, the held-session driver and prior transcripts live in `deploy/demo
 
 ## Licence
 
-**Apache-2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+**Apache-2.0 for the original project code** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
-Apache-2.0 rather than MIT because this repo redistributes ATT&CK-derived and
-Atomic Red Team-derived data, and Apache's attribution and patent terms cover data
-provenance where MIT is silent. `NOTICE` carries the required attributions:
+Third-party data remains under its original terms:
 
 - **MITRE ATT&CK®** is a registered trademark of The MITRE Corporation. The derived graph,
-  embedding index and labels follow MITRE's terms, not this repository's licence.
-- **Atomic Red Team™** (Red Canary) is Apache-2.0; the derived dataset and frozen split
-  inherit that.
+  embedding index and labels follow MITRE's Terms of Use, not this repository's licence.
+- **Atomic Red Team™** (Red Canary) is MIT-licensed; the derived dataset and frozen split
+  retain the upstream copyright and permission notice.
 - **No model weights are distributed.** `data/raw/` is gitignored, so each model's licence
   attaches to the download and to you. Nothing in `LICENSE` grants rights to any weights.
 - **Secret scanners will flag one file, intentionally.** `src/gnsr/honeypot/live_session.py`

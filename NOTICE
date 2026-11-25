@@ -1,7 +1,7 @@
 Granular Neuro-Symbolic Reasoning for an Adaptive SSH Honeypot
-Copyright 2026 Amir
+Copyright 2026 Amir Unyerbyek
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+This product's original source code is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 --------------------------------------------------------------------------------
 THIRD-PARTY DATA AND TRADEMARKS
@@ -10,21 +10,50 @@ THIRD-PARTY DATA AND TRADEMARKS
 MITRE ATT&CK(R)
   This project consumes the MITRE ATT&CK(R) STIX 2.1 bundle (release v19.2, pinned in
   src/gnsr/common/config.py) and derives a knowledge graph, a technique embedding index,
-  and technique labels from it. ATT&CK is a registered trademark of The MITRE
-  Corporation. The ATT&CK data is distributed by MITRE under its own terms of use
-  (CC BY 4.0 for the STIX/enterprise data); those terms apply to the derived artifacts
-  in data/processed/ as well as to the source bundle. This project is not affiliated
-  with, endorsed by, or sponsored by The MITRE Corporation.
+  and technique labels from it. ATT&CK is a registered trademark of The MITRE Corporation.
+  ATT&CK data is distributed under MITRE's own Terms of Use, not under this repository's
+  Apache-2.0 license. Those terms apply to the source bundle and to derived artifacts.
+
+  MITRE license notice:
+  "© 2026 The MITRE Corporation. This work is reproduced and distributed with the
+  permission of The MITRE Corporation."
+
+  The MITRE Corporation grants a non-exclusive, royalty-free license to use ATT&CK for
+  research, development, and commercial purposes, provided that MITRE's copyright
+  designation and license are reproduced in any copy. ATT&CK is provided "AS IS" and is
+  not a guarantee of complete defensive coverage. This project is not affiliated with,
+  endorsed by, or sponsored by The MITRE Corporation.
+
+  Terms of Use: https://attack.mitre.org/resources/legal-and-branding/terms-of-use/
 
 Atomic Red Team(TM)
   The behavioural corpus in this project is derived from Atomic Red Team(TM), maintained
-  by Red Canary and distributed under the Apache License 2.0. The derived dataset
-  (1,878 records / 344 techniques) and the frozen train/test split in data/processed/
-  inherit that licence. Atomic Red Team is a trademark of Red Canary.
+  by Red Canary and distributed under the MIT License. The derived dataset and frozen
+  train/test split retain the upstream copyright and permission notice. Atomic Red Team
+  is a trademark of Red Canary.
 
-Apache-2.0 was chosen over MIT for this repository specifically because it carries
-attribution and patent terms that cover redistributed data provenance, which MIT is
-silent on. Both upstream sources are attribution-required.
+  The MIT License
+  Copyright (c) 2018 Red Canary, Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+
+  Upstream license: https://github.com/redcanaryco/atomic-red-team/blob/master/LICENSE.txt
 
 --------------------------------------------------------------------------------
 MODEL WEIGHTS ARE NOT DISTRIBUTED
@@ -32,7 +61,7 @@ MODEL WEIGHTS ARE NOT DISTRIBUTED
 
 No model weights are included in this repository. data/raw/ is gitignored, and every
 model used here (the embedding model bge-m3, the reply/planner models, the fidelity
-judges) is downloaded separately by the user. Each model's licence therefore attaches
+judges) is downloaded separately by the user. Each model's license therefore attaches
 to that download and to the user, not to this repository or its Apache-2.0 grant.
 Nothing in LICENSE grants rights to any model weights.
 
@@ -44,9 +73,9 @@ src/gnsr/honeypot/live_session.py embeds a synthetic SSH private key at
 /root/.ssh/id_ed25519. It is honeypot bait: the key material is a fixed, publicly known
 string whose decoded body reads "synthetic-key-not-usable-anywhere". It is not a
 credential, it does not authenticate anywhere, and it exists so that an attacker who
-reads the fake filesystem finds a plausible-looking artefact.
+reads the fake filesystem finds a plausible-looking artifact.
 
-Captured transcripts under data/processed/rounds/ and deploy/demo/rounds/ contain that
+Captured transcripts under data/processed/rounds/ and deploy/demo/rounds/ may contain that
 same bait key because they record sessions against the decoy.
 
 If you mirror this repository, expect secret scanning to report
@@ -54,10 +83,10 @@ If you mirror this repository, expect secret scanning to report
 a false positive for a secret.
 
 --------------------------------------------------------------------------------
-WHAT THIS REPOSITORY IS NOT
+WHAT THIS REPPOSITORY IS NOT
 --------------------------------------------------------------------------------
 
-This is a research artefact from a course project. The deception surface is a
+This is a research artifact from a course project. The deception surface is a
 simulated Ubuntu host implemented in Python; it executes nothing, touches no real
 filesystem, and is intended to be run on loopback or an isolated lab network. It is not
 a production honeypot, and the deployment notes in README.md describe a controlled
