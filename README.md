@@ -8,9 +8,6 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 > **Core research question:** Can granular reasoning improve uncertain attacker-behaviour /
 > TTP classification and adaptive deception in a neuro-symbolic honeypot?
 
-*Repo: [`Skyfall922xtz/neuro-symbolic-honeypot`](https://github.com/Skyfall922xtz/neuro-symbolic-honeypot)
-(renamed from `Granular-Neuro-Symbolic-Reasoning-for-Adaptive-Honeypots`; old URLs redirect).*
-
 ## Status
 
 | Phase | Window | State |
@@ -20,7 +17,7 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 | 3 — Reasoning engine | W6–7 | ✅ **complete** (3.1–3.4) |
 | 4 — Evaluation, deception surface, and the write-up | W8–10 | ✅ **complete** (4.0–4.26, incl. the final report, the number audit and CI) |
 | 5 — Contribution (inference layer, rendering behind it, fidelity instrument) | W10+ | ✅ **delivered** (5.1–5.6) |
-| 6 — Live adversarial program + the model in the decision role | W10+ | 🔶 **in progress** (Rounds A–D, 5, 6, 7c run) |
+| 6 — Live adversarial program + the model in the decision role | W10+ | ✅ **complete** (Rounds A–D, 5, 6, 7, 7b, 7c; closed for the final report and release) |
 
 At the 2026-10-31 freeze, the suite was **877 passed / 4 skipped** locally and **847 passed / 34 skipped** in CI. The extra CI skips require gitignored `data/raw/`. The freeze recorded **42/42 gates green and 1,303/1,306 checks**, with one gate recording three non-fatal weaknesses. The sanitized public snapshot retains the core tests and aggregate gate record but excludes lab-specific scripts and raw transcripts.
 
