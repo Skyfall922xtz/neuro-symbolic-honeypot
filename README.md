@@ -8,6 +8,10 @@ classify uncertain attacker behaviour and generate context-aware deceptive respo
 > **Core research question:** Can granular reasoning improve uncertain attacker-behaviour /
 > TTP classification and adaptive deception in a neuro-symbolic honeypot?
 
+**Repository:** https://github.com/Skyfall922xtz/neuro-symbolic-honeypot
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24561250.svg)](https://doi.org/10.5281/zenodo.24561250)
+
 ## Status
 
 | Phase | Window | State |
