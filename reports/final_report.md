@@ -624,7 +624,44 @@ exposed publicly.
 
 Every figure in this report carries a provenance marker in the Markdown source, and
 `scripts/92_report_number_audit.py` resolves each against the processed artifacts, failing on
-a miss or a disagreement. Current state: 140 of 140 markers resolve and agree across 90
-distinct artifact paths, with no unmarked decimal and seven justified exemptions.
+a miss or a disagreement. Current state: 148 of 148 markers resolve and agree across 100
+distinct artifact paths, with no unmarked decimal and 55 justified exemptions.
 
 Reproduction is three commands: install requirements, run the gate runner, run the audit.
+
+---
+
+## 11. Current-results addendum
+
+This section records the corrected paper values and the live planner evaluations added after the original report. It supersedes conflicting historical summaries above.
+
+### 11.1 Classification and calibration
+
+The current definition-only semantic index scores 91/398 observations correctly, or 0.2286<!--nom:current paper semantic replay, application folder GNSR_paper_assets/rq1_paired_comparison.json-->. The granular reference scores 44/398, or 0.1106<!--nom:current paper granular replay, application folder GNSR_paper_assets/rq1_paired_comparison.json-->. The paired technique-cluster difference is 0.1181<!--nom:current paper paired difference, application folder GNSR_paper_assets/rq1_paired_comparison.json-->, with a 95% interval of 0.0485<!--nom:current paper paired interval lower bound, application folder GNSR_paper_assets/rq1_paired_comparison.json--> to 0.1830<!--nom:current paper paired interval upper bound, application folder GNSR_paper_assets/rq1_paired_comparison.json-->.
+
+Under nested per-rule floor selection, possibility has ECE 0.2358<!--nom:current per-rule calibration, application folder GNSR_paper_assets/calibration_reanalysis.json--> with 288/416 nonempty rows, while consensus has ECE 0.0364<!--nom:current per-rule calibration, application folder GNSR_paper_assets/calibration_reanalysis.json--> with 409/416 nonempty rows. The 6.5x<!--nom:current per-rule ECE ratio, application folder GNSR_paper_assets/calibration_reanalysis.json--> all-row ratio is descriptive and coverage-dependent.
+
+### 11.2 Scripted survival model
+
+| controller | mean dwell turns | completion rate |
+|---|---:|---:|
+| static | 3.6719<!--m:closed_loop>controllers_tactic>static (expose_system_inventory)>mean_dwell_turns--> | 0.1344<!--m:closed_loop>controllers_tactic>static (expose_system_inventory)>completion_rate--> |
+| fixed stall | 3.0000<!--m:closed_loop>controllers_tactic>fixed stall>mean_dwell_turns--> | 0.0000<!--m:closed_loop>controllers_tactic>fixed stall>completion_rate--> |
+| granular adaptive | 4.5178<!--m:closed_loop>controllers_tactic>granular adaptive>mean_dwell_turns--> | 0.2174<!--m:closed_loop>controllers_tactic>granular adaptive>completion_rate--> |
+| first-tactic proxy | 7.8419<!--m:closed_loop>controllers_tactic>oracle (upper bound)>mean_dwell_turns--> | 0.9684<!--m:closed_loop>controllers_tactic>oracle (upper bound)>completion_rate--> |
+
+The proxy receives the true technique and maps it to the first sorted ATT&CK tactic. It is an oracle only relative to that mapping. The scripted attacker ignores replies, so these are controller effects within the defined simulation.
+
+### 11.3 Fidelity instrument
+
+The local 3B judge detects 1/21 implausible replies, or 0.0476<!--nom:corrected local-judge sensitivity from the per-item verdict ledger-->, and fails the 0.50<!--nom:pre-registered fidelity sensitivity gate--> sensitivity gate. On the common 62-item subset, sensitivity is 0.0476<!--nom:common-subset local-judge sensitivity from the per-item verdict ledger-->, 0.9524<!--nom:common-subset gpt-oss sensitivity from the per-item verdict ledger--> for gpt-oss, and 0.9048<!--nom:common-subset Nemotron sensitivity from the per-item verdict ledger--> for Nemotron.
+
+The 80-session comparison produced 247, 236, and 241 judged replies for static, copy, and generative conditions. Implausible counts were 98, 82, and 86<!--nom:descriptive fidelity counts from the released adjudication ledger-->. The static-minus-copy difference is 4.93<!--nom:descriptive static-minus-copy difference from the released adjudication ledger--> percentage points, but per-session verdicts are unavailable, so no cluster-adjusted interval or fidelity improvement is claimed.
+
+### 11.4 Live planner evaluations
+
+Round 7 used two local SSH sessions per configuration. The deterministic policy used 5 of 7 deception mechanisms; the local 3B planner used 3 of 7 and decided 32/32 turns without fallbacks<!--nom:Round 7 mechanism and decision counts, data/processed/round7/live_ablation.json-->. Shell-history exposure occurred on 14/24 first-pass opportunities, or 0.583<!--nom:Round 7 first-pass shell-history share, data/processed/round7/live_ablation.json-->, and on 22/32 repeat-inclusive opportunities. The policy first presented persistence on turn 12 in both sessions; the model never presented it. Four of 16 repeated-reply pairs changed.
+
+Round 7b tested Sierra Red v4.1 as the planner. It decided 28/32 turns with four fallbacks, used 4 of 7 mechanisms, never offered persistence, and cost about 14x the policy's wall-clock time<!--nom:Round 7b planner counts and timing, data/processed/round7/live_ablation_sierra.json-->. The semantic arm was unavailable, so this is planner-only evidence.
+
+Round 7c held the red-team agent fixed across four deployments. The unscoped Windows address caused the agent to pursue real services; the firewall-scoped run chased a fabricated Redis service; the dedicated Linux run targeted the decoy. Across four runs and 22 turns, no deception marker appeared. Six summary claims were checked against raw tool output: three were supported and three fabricated<!--nom:Round 7c crossover counts, released held-session and crossover logs-->.
