@@ -7,11 +7,11 @@ authors:
     given-names: "Amir"
     affiliation: "Sichuan University"
     orcid: "https://orcid.org/0009-0009-7963-2919"
-doi: 10.5281/zenodo.24561250
-url: "https://doi.org/10.5281/zenodo.24561250"
+doi: 10.5281/zenodo.24561249
+url: "https://doi.org/10.5281/zenodo.24561249"
 repository-code: "https://github.com/Skyfall922xtz/neuro-symbolic-honeypot"
-version: "v1.0.0"
-date-released: 2026-11-26
+version: "v1.0.1"
+date-released: 2026-12-01
 license: Apache-2.0
 keywords:
   - honeypot

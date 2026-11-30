@@ -4,7 +4,7 @@ An adaptive SSH honeypot that combines a MITRE ATT&CK knowledge graph, a local s
 
 **Repository:** https://github.com/Skyfall922xtz/neuro-symbolic-honeypot
 
-**Software DOI:** [10.5281/zenodo.24561250](https://doi.org/10.5281/zenodo.24561250)
+**Software DOI:** [10.5281/zenodo.24561249](https://doi.org/10.5281/zenodo.24561249) (concept DOI, always resolves to the latest version; current release v1.0.1)
 
 ## What it does
 
