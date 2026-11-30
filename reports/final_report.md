@@ -3,6 +3,8 @@
 **Amir** — Department of Computer Science, CS0447
 October 2026
 
+> **Development-era report.** This document preserves the original project record and its provenance markers. Current paper values are summarized in the repository README: semantic replay top-1 is 0.2286<!--nom:current paper semantic replay, application folder GNSR_paper_assets/rq1_paired_comparison.json-->, per-rule ECE is 0.2358<!--nom:current per-rule calibration, application folder GNSR_paper_assets/calibration_reanalysis.json--> for possibility and 0.0364<!--nom:current per-rule calibration, application folder GNSR_paper_assets/calibration_reanalysis.json--> for consensus, and the first-tactic proxy replaces the earlier oracle framing. Historical tables below are retained for traceability and must not be quoted as current results when a supersession note applies.
+
 ---
 
 ## Abstract
